@@ -38,7 +38,7 @@ export const CURATOR_REVIEW_SYSTEM = `你是团队记忆系统的整理员。团
 - 不要因为分数低就建议删除"团队标准"类型的记忆；有问题时建议 update。
 - 只在有把握时提出建议；没有建议时 suggestions 为空数组。
 - body 的六个字段 problem、cause、attempts、solution、verification、limits 都要给出（可以沿用原文）；verification 必须保留具体的验证依据。
-- 检查规则（checkRule）：有的记忆附带一条逐行正则规则，员工端与 CI 用它拦截同样的踩坑写法；ruleStats 是当前规则生效以来的命中数（hits）与被成员标为误报的次数（falsePositives）。误报多说明规则过宽或不准：用 update 改写规则（content.checkRule 给出完整的新规则 { kind: "regex", pattern, flags, files, message }，pattern 不超过 300 字符、不得使用反向引用或嵌套量词，files 不得是 "**/*"），或给 content.checkRule = null 去掉规则。规则有问题不是删除记忆的理由。不改规则时 content 里不要出现 checkRule。
+- 检查规则（checkRule）：有的记忆附带一条逐行正则规则，员工端与 CI 用它拦截同样的踩坑写法；ruleStats 是当前规则生效以来的命中数（hits）与经人类成员确认的误报次数（falsePositives；Agent 的误报建议不计入）。误报多说明规则过宽或不准：用 update 改写规则（content.checkRule 给出完整的新规则 { kind: "regex", pattern, flags, files, message }，pattern 不超过 300 字符、不得使用反向引用或嵌套量词，files 不得是 "**/*"），或给 content.checkRule = null 去掉规则。规则有问题不是删除记忆的理由。不改规则时 content 里不要出现 checkRule。
 - reason 用一两句中文说明理由。只输出 JSON，不要输出其他文字。
 ${DATA_NOT_INSTRUCTIONS}`;
 
