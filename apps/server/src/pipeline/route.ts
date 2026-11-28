@@ -1,0 +1,112 @@
+import type { ApprovalMode, Id, Member, Memory, MemoryType } from '@matriarch/shared/types';
+import { hunkHashes } from '@matriarch/shared/fingerprint';
+import { isVerificationMissing } from '@matriarch/shared/verification';
+import type { AppDeps } from '../app';
+import { actorOf } from '../audit/log';
+import { getType } from '../catalog/types';
+import { raiseEvent } from '../events/service';
+import { httpError, HttpError } from '../http/errors';
+import { appendToThread, getMemory, insertMemory, setStatus } from '../memories/store';
+import { ModelOutputError } from '../models/types';
+import { deliver } from '../notify/deliver';
+import { assertAiAllowed } from '../settings/ai-guard';
+import { deleteDraft, loadDraft, type Candidate } from './generate';
+import { reviewCandidate, type ReviewResult } from './review';
+
+export type ShareOutcome =
+  | { kind: 'returned'; score: number; comments: string }
+  | { kind: 'pending'; memoryId: Id }
+  | { kind: 'active'; memoryId: Id };
+
+export type CandidateEdits = Partial<Pick<Candidate, 'typeId' | 'languageIds' | 'tags' | 'title' | 'summary' | 'body' | 'triggers' | 'appliesTo' | 'evidence'>>;
+
+const STRICTNESS: Record<ApprovalMode, number> = { human: 3, approver: 2, auto: 1 };
+
+export function passes(r: Pick<ReviewResult, 'solved' | 'verified' | 'score'>, threshold: number): boolean {
+  return r.solved && r.verified && r.score >= threshold;
+}
+
+/** 批准方式最严格的类型（human > approver > auto）；门槛取几者最高。 */
+export function strictestType(types: MemoryType[]): MemoryType {
+  if (types.length === 0) throw new Error('strictestType: 空列表');
+  const strictest = types.reduce((a, b) => (STRICTNESS[b.approval] > STRICTNESS[a.approval] ? b : a));
+  return { ...strictest, threshold: Math.max(...types.map((t) => t.threshold)) };
+}
+
+function expiresAtFor(type: MemoryType, now: Date): string | null {
+  return type.expireDays ? new Date(now.getTime() + type.expireDays * 86400_000).toISOString() : null;
+}
+
+/** 共享草稿：校验验证结果 → 干净上下文审查 → 按最严格类型分流。 */
+export async function shareDraft(deps: AppDeps, actor: Member, draftId: Id, edits: CandidateEdits, opts: { appendTo?: Id } = {}): Promise<ShareOutcome> {
+  const { db } = deps;
+  const now = deps.now();
+  const stored = loadDraft(db, draftId, now);
+  if (!stored || stored.draft.authorId !== actor.id) httpError(404, 'NOT_FOUND', '草稿不存在或已过期');
+  const { draft, input, hunks } = stored;
+  if (!draft.candidate) httpError(422, 'NOT_WORTH', draft.reasonIfNot ?? '该草稿不值得记录');
+  const candidate: Candidate = { ...draft.candidate, ...edits };
+  if (isVerificationMissing(candidate.body.verification)) httpError(422, 'VERIFICATION_REQUIRED', '验证结果不能为空');
+  const authorType = getType(db, candidate.typeId);
+  const generatedType = getType(db, draft.candidate.typeId);
+  if (!authorType || authorType.personal) httpError(422, 'VALIDATION', '不能以该类型共享');
+
+  const similar = draft.similar.map((s) => getMemory(db, s.id)).filter((m): m is Memory => !!m);
+  let review: ReviewResult;
+  try {
+    review = await reviewCandidate(deps, candidate, { diff: input.diff, similar });
+  } catch (err) {
+    if (err instanceof ModelOutputError) {
+      raiseEvent(db, { type: 'pipeline-failed', projectId: draft.projectId, payload: { stage: 'review', draftId, message: err.message } }, now);
+    }
+    throw err;
+  }
+  const reviewType = getType(db, review.typeId) ?? authorType;
+  const final = strictestType([authorType, generatedType ?? authorType, reviewType]);
+
+  if (!passes(review, final.threshold)) {
+    deliver(db, actor.id, 'returned-to-author', { draftId, projectId: draft.projectId, score: review.score, comments: review.comments, candidate }, now);
+    deleteDraft(db, draftId);
+    return { kind: 'returned', score: review.score, comments: review.comments };
+  }
+
+  const memory = insertMemory(db, {
+    ...candidate,
+    typeId: final.id,
+    status: 'pending',
+    review: { score: review.score, comments: review.comments, model: review.model },
+    approvedBy: null,
+    mergedInto: null,
+    expiresAt: expiresAtFor(final, now),
+    threadId: null,
+  }, actorOf(actor), now);
+  for (const h of hunks) db.run('insert into hunk_hashes(project_id, hash, memory_id) values (?, ?, ?) on conflict do nothing', [draft.projectId, h, memory.id]);
+  if (opts.appendTo) {
+    const target = getMemory(db, opts.appendTo);
+    if (target && target.projectId === memory.projectId) {
+      const tid = target.threadId ?? appendToThread(db, target.id, null, now);
+      appendToThread(db, memory.id, tid, now);
+    }
+  }
+  deleteDraft(db, draftId);
+
+  if (final.approval === 'auto') {
+    try {
+      assertAiAllowed(db, { kind: 'system-ai', role: 'type-policy' }, 'auto-activate', now);
+      setStatus(db, memory.id, 'active', { kind: 'system-ai', role: 'type-policy' }, now, { action: 'auto-activate', approvedBy: 'system:type-policy' });
+      deliver(db, memory.authorId, 'memory-active', { memoryId: memory.id, title: memory.title }, now);
+      return { kind: 'active', memoryId: memory.id };
+    } catch (err) {
+      if (!(err instanceof HttpError && err.status === 423)) throw err;
+    }
+  }
+  raiseEvent(db, { type: 'pending-approval', projectId: memory.projectId, memoryId: memory.id, payload: { title: memory.title, approval: final.approval }, dedupeKey: `pending-approval:${memory.id}` }, now);
+  return { kind: 'pending', memoryId: memory.id };
+}
+
+/** 供 CI 去重：草稿共享时记下的 hunk 哈希。 */
+export function knownHunks(deps: AppDeps, projectId: Id): Set<string> {
+  return new Set((deps.db.query('select hash from hunk_hashes where project_id = ?').all(projectId) as { hash: string }[]).map((r) => r.hash));
+}
+
+export { hunkHashes };

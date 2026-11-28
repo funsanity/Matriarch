@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import type { z } from 'zod';
 import type { Id, Member, Memory } from '@matriarch/shared/types';
+import { hunkHashes } from '@matriarch/shared/fingerprint';
 import { normalizeError } from '@matriarch/shared/triggers';
 import { isVerificationMissing } from '@matriarch/shared/verification';
 import type { AppDeps } from '../app';
@@ -124,7 +125,7 @@ export async function generateDraft(deps: AppDeps, author: Member, raw: CaptureI
     draft.id,
     author.id,
     draft.projectId,
-    JSON.stringify({ draft, input }),
+    JSON.stringify({ draft, input, hunks: hunkHashes(raw.diff) }),
     now.toISOString(),
     new Date(now.getTime() + DRAFT_TTL_MS).toISOString(),
   ]);
@@ -133,8 +134,20 @@ export async function generateDraft(deps: AppDeps, author: Member, raw: CaptureI
 }
 
 /** 读取未过期草稿（含截断后的输入，供审查使用）。 */
-export function loadDraft(db: Database, id: Id, now: Date): { draft: Draft; input: CaptureInput } | null {
+export interface StoredDraft {
+  draft: Draft;
+  input: CaptureInput;
+  /** 原始（未截断）diff 的 hunk 指纹，共享通过后写入 hunk_hashes。 */
+  hunks: string[];
+}
+
+export function deleteDraft(db: Database, id: Id): void {
+  db.run('delete from drafts where id = ?', [id]);
+}
+
+export function loadDraft(db: Database, id: Id, now: Date): StoredDraft | null {
   const row = db.query('select payload, expires_at from drafts where id = ?').get(id) as { payload: string; expires_at: string } | null;
   if (!row || row.expires_at < now.toISOString()) return null;
-  return JSON.parse(row.payload);
+  const stored = JSON.parse(row.payload) as StoredDraft;
+  return { ...stored, hunks: stored.hunks ?? [] };
 }

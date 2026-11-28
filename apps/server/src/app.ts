@@ -9,7 +9,13 @@ import { HttpError } from './http/errors';
 import { registerMemberRoutes } from './members/routes';
 import { registerMemoryRoutes } from './memories/routes';
 import { ModelNotConfiguredError, ModelOutputError, type ModelRegistry } from './models/types';
+import { registerApproveRoutes } from './pipeline/approve-routes';
+import { registerCaptureRoutes } from './pipeline/capture-routes';
+import { registerCiRoutes } from './pipeline/ci-routes';
 import { registerDraftRoutes } from './pipeline/drafts-routes';
+import { drainQueue } from './pipeline/queue';
+import { registerShareRoutes } from './pipeline/share-routes';
+import { onAiResumed } from './settings/ai-guard';
 import { registerModelRoutes } from './models/routes';
 import { registerSearchRoutes } from './search/routes';
 import { registerSettingsRoutes } from './settings/routes';
@@ -67,6 +73,15 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   registerSettingsRoutes(app);
   registerModelRoutes(app);
   registerDraftRoutes(app);
+  registerShareRoutes(app);
+  registerCaptureRoutes(app);
+  registerCiRoutes(app);
+  registerApproveRoutes(app);
+
+  // AI 恢复后处理暂停期间排队的提交
+  onAiResumed(deps.db, () => {
+    drainQueue(deps).catch((err) => console.error('drain capture queue failed', err));
+  });
 
   app.notFound((c) => c.json({ code: 'NOT_FOUND', message: 'not found' }, 404));
   return app;

@@ -5,6 +5,7 @@ import { assertCan, requireAuth } from '../auth/middleware';
 import { getProject } from '../catalog/projects';
 import { httpError } from '../http/errors';
 import { generateDraft, loadDraft } from './generate';
+import { takeCaptureQuota } from './quota';
 
 export const CaptureBody = z.object({
   projectId: z.string().min(1),
@@ -24,6 +25,7 @@ export function registerDraftRoutes(app: Hono<AppEnv>): void {
     const input = CaptureBody.parse(await c.req.json());
     if (!getProject(deps.db, input.projectId)) httpError(404, 'NOT_FOUND');
     assertCan(c, me, 'memory.create', input.projectId);
+    takeCaptureQuota(deps, me, input.projectId);
     return c.json({ draft: await generateDraft(deps, me, input) });
   });
 

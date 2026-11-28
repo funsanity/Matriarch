@@ -1,0 +1,101 @@
+import { z } from 'zod';
+import type { Id, Memory } from '@matriarch/shared/types';
+import type { AppDeps } from '../app';
+import { getType, listTypes } from '../catalog/types';
+import { listLanguages } from '../catalog/languages';
+import { callJson } from '../models/json';
+import { ModelNotConfiguredError } from '../models/types';
+import { assertAiAllowed } from '../settings/ai-guard';
+import type { Candidate } from './generate';
+
+export interface ReviewResult {
+  score: number;
+  solved: boolean;
+  verified: boolean;
+  typeId: Id;
+  comments: string;
+  triggersOk: boolean;
+  model: string;
+}
+
+export const REVIEW_SYSTEM = `你是团队记忆系统的独立审查员。你会收到一条候选记忆、对应的代码变更（diff）、它声称的验证结果，以及库里已有的相似记忆。你看不到它是如何产生的，也不需要知道。
+
+硬性前提（任何一条不满足，solved 或 verified 置为 false，score 不超过 40）：
+- solved：候选描述的问题确实已被 diff 中的改动解决，而不是尝试、推测或计划。
+- verified：verification 字段给出了具体、可核实的验证依据（真机、单测名、复现步骤通过等），而不是空话。
+
+在满足前提的基础上按以下标准打 0–100 分：
+- 可复用性：别人以后会不会再遇到；显而易见或一次性的问题给低分。
+- 与证据一致：描述与 diff 是否吻合；与 diff 矛盾直接低分。
+- 准确性：根因与解决办法是否站得住。
+- 是否重复：与相似记忆讲的是同一件事且没有新信息时给低分，并在 comments 里说明。
+- 是否含敏感信息：含密钥、令牌、密码、个人信息时给 0 分。
+- 触发条件是否合理：文件路径与报错特征能否在相关场景准确命中、不会大量误报；不合理时 triggersOk=false。
+
+同时从给定类型列表中确认或修正记忆类型（type）。comments 用一两句中文说明主要扣分点。只输出一个 JSON 对象。`;
+
+export const ReviewOutput = z.object({
+  score: z.number().min(0).max(100),
+  solved: z.boolean(),
+  verified: z.boolean(),
+  type: z.string().default(''),
+  comments: z.string().default(''),
+  triggersOk: z.boolean().default(true),
+});
+
+export const REVIEW_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['score', 'solved', 'verified', 'type', 'comments', 'triggersOk'],
+  properties: {
+    score: { type: 'number' },
+    solved: { type: 'boolean' },
+    verified: { type: 'boolean' },
+    type: { type: 'string' },
+    comments: { type: 'string' },
+    triggersOk: { type: 'boolean' },
+  },
+} as const;
+
+function describe(deps: AppDeps, c: Pick<Memory, 'typeId' | 'languageIds' | 'title' | 'summary' | 'body' | 'triggers' | 'appliesTo' | 'evidence'>) {
+  const langs = listLanguages(deps.db);
+  return {
+    type: getType(deps.db, c.typeId)?.name ?? '',
+    languages: c.languageIds.map((id) => langs.find((l) => l.id === id)?.name).filter(Boolean),
+    title: c.title,
+    summary: c.summary,
+    body: c.body,
+    triggers: c.triggers,
+    appliesTo: c.appliesTo,
+    evidence: c.evidence,
+  };
+}
+
+/** 干净上下文审查：只传候选、diff、相似记忆全文与验证结果。 */
+export function buildReviewUser(deps: AppDeps, c: Candidate, ctx: { diff: string; similar: Memory[] }): string {
+  const typeNames = listTypes(deps.db).filter((t) => !t.personal).map((t) => t.name);
+  return [
+    `可选类型：${typeNames.join('、')}`,
+    `## 候选记忆\n${JSON.stringify(describe(deps, c), null, 2)}`,
+    `## 声称的验证结果\n${c.body.verification}`,
+    `## 代码变更（diff）\n${ctx.diff || '（无）'}`,
+    `## 已有相似记忆\n${ctx.similar.length ? ctx.similar.map((m) => JSON.stringify({ id: m.id, ...describe(deps, m) }, null, 2)).join('\n\n') : '（无）'}`,
+  ].join('\n\n');
+}
+
+export async function reviewCandidate(deps: AppDeps, c: Candidate, ctx: { diff: string; similar: Memory[] }): Promise<ReviewResult> {
+  assertAiAllowed(deps.db, { kind: 'system-ai', role: 'reviewer' }, 'review', deps.now());
+  if (!deps.models) throw new ModelNotConfiguredError('reviewer');
+  const adapter = deps.models.get('reviewer');
+  const out = await callJson(adapter, { system: REVIEW_SYSTEM, user: buildReviewUser(deps, c, ctx), schema: REVIEW_SCHEMA }, ReviewOutput);
+  const type = listTypes(deps.db).find((t) => !t.personal && t.name === out.type.trim());
+  return {
+    score: Math.round(out.score),
+    solved: out.solved,
+    verified: out.verified,
+    typeId: type?.id ?? c.typeId,
+    comments: out.comments,
+    triggersOk: out.triggersOk,
+    model: adapter.label,
+  };
+}

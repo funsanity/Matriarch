@@ -6,14 +6,17 @@ import { openDb } from './db/index';
 import { seed } from './db/seed';
 import { expireDue } from './memories/store';
 import { dbModelRegistry } from './models/registry';
+import { drainQueue } from './pipeline/queue';
 
 const config = loadServerConfig(process.env);
 mkdirSync(config.dataDir, { recursive: true });
 const db = openDb(join(config.dataDir, 'matriarch.sqlite'));
 seed(db);
 const models = dbModelRegistry(db, { tmpBase: join(config.dataDir, 'tmp'), fakeDir: process.env.MATRIARCH_FAKE_MODELS });
-const app = createApp({ db, now: () => new Date(), publicUrl: config.publicUrl, models });
+const deps = { db, now: () => new Date(), publicUrl: config.publicUrl, models };
+const app = createApp(deps);
 expireDue(db);
+drainQueue(deps).catch((err) => console.error('drain capture queue failed', err));
 setInterval(() => expireDue(db), 3600_000);
 const server = Bun.serve({ port: config.port, fetch: app.fetch });
 console.log(`Matriarch server listening on http://localhost:${server.port}`);
