@@ -5,6 +5,7 @@ import type { Member } from '@matriarch/shared/types';
 import { registerAuditRoutes } from './audit/routes';
 import { registerAuthRoutes } from './auth/routes';
 import { registerCatalogRoutes } from './catalog/routes';
+import { registerEventRoutes } from './events/routes';
 import { HttpError } from './http/errors';
 import { registerMemberRoutes } from './members/routes';
 import { registerMemoryRoutes } from './memories/routes';
@@ -77,6 +78,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   registerCaptureRoutes(app);
   registerCiRoutes(app);
   registerApproveRoutes(app);
+  registerEventRoutes(app);
 
   // AI 恢复后处理暂停期间排队的提交
   onAiResumed(deps.db, () => {

@@ -1,3 +1,4 @@
+import type { Database } from 'bun:sqlite';
 import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { can } from '@matriarch/shared/permissions';
@@ -42,7 +43,12 @@ export function requirePerm(
 }
 
 export function assertCan(c: Context<AppEnv>, member: Member, perm: Permission, projectId: Id | null): void {
-  const role = projectId ? projectRoleOf(c.get('deps').db, member.id, projectId) : null;
+  assertCanIn(c.get('deps').db, member, perm, projectId);
+}
+
+/** 不依赖请求上下文的权限断言（服务层使用）。 */
+export function assertCanIn(db: Database, member: Member, perm: Permission, projectId: Id | null): void {
+  const role = projectId ? projectRoleOf(db, member.id, projectId) : null;
   if (!can(member, perm, role)) {
     const humanOnly = member.kind === 'agent' && can({ ...member, kind: 'human' }, perm, role);
     httpError(403, humanOnly ? 'HUMAN_ONLY' : 'FORBIDDEN');

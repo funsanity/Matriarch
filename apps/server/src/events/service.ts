@@ -1,6 +1,14 @@
 import type { Database } from 'bun:sqlite';
-import type { EventType, Id } from '@matriarch/shared/types';
+import { can } from '@matriarch/shared/permissions';
+import type { EventType, Id, Member } from '@matriarch/shared/types';
+import { actorOf } from '../audit/log';
+import { assertCanIn } from '../auth/middleware';
+import { getType } from '../catalog/types';
 import { newId } from '../db';
+import { httpError } from '../http/errors';
+import { projectRoleOf } from '../members/repo';
+import { getMemory, setStatus } from '../memories/store';
+import { approveMemory } from '../pipeline/approve-routes';
 
 export interface RaiseEventInput {
   type: EventType;
@@ -28,4 +36,84 @@ export function closeEventsFor(db: Database, memoryId: Id, type: EventType, reso
   db.run("update events set status = 'resolved', resolution = ?, resolved_by = ?, resolved_at = ? where memory_id = ? and type = ? and status = 'open'", [
     resolution, resolvedBy, now.toISOString(), memoryId, type,
   ]);
+}
+
+export interface EventRow {
+  id: Id;
+  type: EventType;
+  projectId: Id;
+  memoryId: Id | null;
+  memoryTitle: string | null;
+  payload: unknown;
+  status: 'open' | 'resolved';
+  resolution: string | null;
+  resolvedBy: Id | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+function eventFromRow(r: any): EventRow {
+  return {
+    id: r.id,
+    type: r.type,
+    projectId: r.project_id,
+    memoryId: r.memory_id,
+    memoryTitle: r.title ?? null,
+    payload: JSON.parse(r.payload),
+    status: r.status,
+    resolution: r.resolution,
+    resolvedBy: r.resolved_by,
+    createdAt: r.created_at,
+    resolvedAt: r.resolved_at,
+  };
+}
+
+export function getEvent(db: Database, id: Id): EventRow | null {
+  const r = db.query('select e.*, m.title from events e left join memories m on m.id = e.memory_id where e.id = ?').get(id);
+  return r ? eventFromRow(r) : null;
+}
+
+/** 只返回成员有 event.resolve 权限的项目的事件。 */
+export function listEvents(db: Database, member: Member, filter: { projectId?: Id; type?: EventType; open?: boolean } = {}): EventRow[] {
+  const where: string[] = [];
+  const args: (string | number)[] = [];
+  if (filter.projectId) (where.push('e.project_id = ?'), args.push(filter.projectId));
+  if (filter.type) (where.push('e.type = ?'), args.push(filter.type));
+  if (filter.open !== undefined) (where.push('e.status = ?'), args.push(filter.open ? 'open' : 'resolved'));
+  const rows = db.query(
+    `select e.*, m.title from events e left join memories m on m.id = e.memory_id ${where.length ? `where ${where.join(' and ')}` : ''} order by e.created_at desc limit 500`,
+  ).all(...args) as any[];
+  const allowed = new Map<Id, boolean>();
+  const ok = (projectId: Id) => {
+    if (!allowed.has(projectId)) allowed.set(projectId, can(member, 'event.resolve', projectRoleOf(db, member.id, projectId)));
+    return allowed.get(projectId)!;
+  };
+  return rows.filter((r) => ok(r.project_id)).map(eventFromRow);
+}
+
+export type ResolveAction = 'approve' | 'reject' | 'dismiss' | 'recycle' | 'note';
+
+/** 处理事件：approve/reject 仅用于待审核；recycle 把记忆送进回收站；dismiss/note 只关闭事件。 */
+export function resolveEvent(db: Database, id: Id, actor: Member, action: ResolveAction, note: string | undefined, now: Date = new Date()): EventRow {
+  const ev = getEvent(db, id);
+  if (!ev) httpError(404, 'NOT_FOUND');
+  assertCanIn(db, actor, 'event.resolve', ev.projectId);
+  if (ev.status !== 'open') httpError(409, 'CONFLICT', '事件已处理');
+  if ((action === 'approve' || action === 'reject') && ev.type !== 'pending-approval') httpError(422, 'VALIDATION', '只有待审核事件可以批准或驳回');
+  if ((action === 'approve' || action === 'reject' || action === 'recycle') && !ev.memoryId) httpError(422, 'VALIDATION', '事件没有关联记忆');
+  db.transaction(() => {
+    if (action === 'approve') {
+      approveMemory(db, actor, ev.memoryId!, now);
+    } else if (action === 'reject' || action === 'recycle') {
+      const m = getMemory(db, ev.memoryId!);
+      if (!m) httpError(404, 'NOT_FOUND');
+      assertCanIn(db, actor, 'memory.delete', m.projectId);
+      if (getType(db, m.typeId)?.name === '团队标准' && actor.kind !== 'human') httpError(403, 'HUMAN_ONLY', '删除团队标准只能由人类执行');
+      if (m.status !== 'recycled') setStatus(db, m.id, 'recycled', actorOf(actor), now, { action: action === 'reject' ? 'reject' : 'delete' });
+    }
+    const resolution = note?.trim() ? `${action}: ${note.trim()}` : action;
+    db.run("update events set status = 'resolved', resolution = ?, resolved_by = ?, resolved_at = ? where id = ? and status = 'open'", [resolution, actor.id, now.toISOString(), id]);
+    if (action === 'reject' || action === 'recycle') closeEventsFor(db, ev.memoryId!, 'pending-approval', action, actor.id, now);
+  })();
+  return getEvent(db, id)!;
 }

@@ -4,9 +4,9 @@ import { httpError } from '../http/errors';
 import { getMemory, setStatus } from '../memories/store';
 import { getAudit, type Actor } from './log';
 
-const UNDOABLE = new Set(['approve', 'auto-activate', 'delete']);
+const UNDOABLE = new Set(['approve', 'auto-activate', 'delete', 'reject']);
 
-/** 撤销一条审计记录对应的操作（一期：批准、自动生效、删除）。 */
+/** 撤销一条审计记录对应的操作（一期：批准、自动生效、删除、驳回）。 */
 export function undo(db: Database, auditId: Id, actor: Actor, now: Date = new Date()): void {
   const entry = getAudit(db, auditId);
   if (!entry) httpError(404, 'NOT_FOUND');
@@ -18,8 +18,8 @@ export function undo(db: Database, auditId: Id, actor: Actor, now: Date = new Da
   const before = entry.before as { status: string; approvedBy: string | null };
   if (m.status !== after.status) httpError(409, 'CONFLICT', '记忆状态已变化，不能撤销');
   db.transaction(() => {
-    if (entry.action === 'delete') {
-      setStatus(db, m.id, before.status as any, actor, now, { action: 'undo-delete' });
+    if (entry.action === 'delete' || entry.action === 'reject') {
+      setStatus(db, m.id, before.status as any, actor, now, { action: `undo-${entry.action}` });
     } else {
       setStatus(db, m.id, 'pending', actor, now, { action: `undo-${entry.action}`, approvedBy: null });
     }
