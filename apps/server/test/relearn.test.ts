@@ -169,3 +169,16 @@ test('AI 全局暂停时漏召回改写保持排队，恢复后处理', async ()
   expect(await drainTriggers(ctx.s.deps)).toBe(1);
   expect(listProposals(db, { projectId: ctx.project.id })[0]).toMatchObject({ kind: 'relearn', status: 'proposed' });
 });
+
+test('I1 改写的模型调用期间开启全局暂停 → 直接模式也只产生建议', async () => {
+  const { db, m } = await setup();
+  patchSettings(db, { executionMode: 'direct' });
+  installCurator(ctx.s, () => {
+    setAiPaused(db, true, human);
+    return relearnOut();
+  });
+  const p = await relearnMemory(ctx.s.deps, m.id, { errorText: ERR, files: FILES, task: TASK });
+  expect(p).toMatchObject({ status: 'proposed', mustConfirm: true });
+  expect(p!.mustReason).toContain('暂停');
+  expect(getMemory(db, m.id)!.version).toBe(1);
+});

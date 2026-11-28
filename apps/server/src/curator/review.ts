@@ -100,12 +100,13 @@ export function mustReasonFor(db: Database, s: Settings, kind: ProposalKind, mem
   const hot = affected.filter((m) => likesTotal(db, m.id) >= s.spotCheck.popular || favoritesCount(db, m.id) >= s.spotCheck.popular);
   if (hot.length) reasons.push(`热门记忆（点赞或收藏 ≥ ${s.spotCheck.popular}）：${hot.map((m) => `《${m.title}》`).join('、')}`);
   if (s.aiRolePaused.curator) reasons.push('整理 AI 已被抽查护栏自动暂停');
+  if (s.aiPaused) reasons.push('AI 自动操作已全部暂停');
   return reasons.length ? reasons.join('；') : null;
 }
 
-/** 是否直接执行：执行模式为 direct 且没有必须确认的原因。 */
+/** 是否直接执行：执行模式为 direct、没有必须确认的原因、且 AI 未被暂停（全局或整理角色；模型调用期间可能刚被暂停）。 */
 export function decideExecution(_db: Database, p: Pick<Proposal, 'mustReason'>, s: Settings): { direct: boolean; mustReason: string | null } {
-  return { direct: s.executionMode === 'direct' && !p.mustReason && !s.aiRolePaused.curator, mustReason: p.mustReason };
+  return { direct: s.executionMode === 'direct' && !p.mustReason && !s.aiRolePaused.curator && !s.aiPaused, mustReason: p.mustReason };
 }
 
 interface Validated { kind: ProposalKind; memories: Memory[]; content: Suggestion['content']; reason: string }

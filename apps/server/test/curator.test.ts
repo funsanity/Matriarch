@@ -140,3 +140,18 @@ test('同一记忆两次复审结论不同 → review_flips = 1；整理评价�
   expect(r.review_flips).toBe(1);
   expect(JSON.parse(r.curator_verdict)).toMatchObject({ health: 20, kinds: ['delete'] });
 });
+
+test('I1 模型调用期间开启全局暂停 → 直接模式也不执行，只产生待确认建议', async () => {
+  const { db, a, b, run } = await setup();
+  patchSettings(db, { executionMode: 'direct' });
+  installCurator((ids) => {
+    setAiPaused(db, true, { kind: 'human', memberId: 'x' });
+    return { assessments: assess(ids), suggestions: [{ kind: 'merge', ids: [a.id, b.id], reason: '重复' }] };
+  });
+  const sum = await reviewMemories(ctx.s.deps, [a.id, b.id], run());
+  expect(sum.applied).toBe(0);
+  const p = listProposals(db, { projectId: ctx.project.id })[0]!;
+  expect(p.status).toBe('proposed');
+  expect(p.mustReason).toContain('暂停');
+  expect(getMemory(db, b.id)!.status).toBe('active');
+});
