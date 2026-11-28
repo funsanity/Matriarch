@@ -126,6 +126,15 @@ test('search_memory 的 types / languages 过滤生效（按名称）', async ()
   expect(off).toContain('离线时未按类型 / 语言过滤');
 });
 
+test('capture_memory：range 里以 - 开头的 ref 被拒绝', async () => {
+  const ctx = await serverWithAgent(t.repo);
+  s = ctx.s;
+  const c = await connect(ctx.binding);
+  const r = await c.callTool({ name: 'capture_memory', arguments: { summary_of_attempts: 'x', diff_scope: 'range', range: '--all..HEAD' } });
+  expect(r.isError).toBe(true);
+  expect(text(r)).toContain('--all');
+});
+
 test('get_memory：第 9 次返回额度提示；证据文件被删时返回标注并产生事件', async () => {
   const ctx = await serverWithAgent(t.repo);
   s = ctx.s;

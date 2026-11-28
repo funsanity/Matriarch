@@ -5,7 +5,7 @@ import { resolveBinding } from '../config/binding';
 import { RecallIndex } from '../local/recall-index';
 import { resolveProjectId } from '../local/sync';
 import { PersonalStore, emptyBody } from '../personal/store';
-import { collectDiff, type DiffScope } from './git';
+import { collectDiff, scopeError, type DiffScope } from './git';
 import { listSessions, readSessionExcerpt } from './sessions';
 
 export interface CaptureIo {
@@ -33,12 +33,15 @@ export function parseScope(args: string[]): DiffScope | string {
   const ci = args.indexOf('--commit');
   if (ci !== -1) {
     const next = args[ci + 1];
-    return next && !next.startsWith('--') ? { kind: 'commit', sha: next } : { kind: 'commit' };
+    const scope: DiffScope = next && !next.startsWith('--') ? { kind: 'commit', sha: next } : { kind: 'commit' };
+    return scopeError(scope) ?? scope;
   }
   const ri = args.indexOf('--range');
   if (ri !== -1) {
     const [from, to] = (args[ri + 1] ?? '').split('..');
-    return from && to ? { kind: 'range', from, to } : '需要 --range <起>..<止>';
+    if (!from || !to) return '需要 --range <起>..<止>';
+    const scope: DiffScope = { kind: 'range', from, to };
+    return scopeError(scope) ?? scope;
   }
   return '需要 --uncommitted、--commit [sha] 或 --range a..b 之一';
 }

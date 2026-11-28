@@ -18,6 +18,18 @@ const UNTRACKED_MAX_BYTES = 200 * 1024;
 const GIT_TIMEOUT = 15_000;
 const REF = /^[\w./~^@{}-]{1,200}$/;
 
+/** 可安全交给 git 的 ref：限定字符，且不能以 - 开头（否则会被 git 当成选项，如 --output=…）。 */
+export function isSafeRef(ref: string): boolean {
+  return REF.test(ref) && !ref.startsWith('-');
+}
+
+/** 范围里有不安全的 ref 时返回说明，否则 null。 */
+export function scopeError(scope: DiffScope): string | null {
+  const refs = scope.kind === 'commit' ? (scope.sha ? [scope.sha] : []) : scope.kind === 'range' ? [scope.from, scope.to] : [];
+  const bad = refs.find((r) => !isSafeRef(r));
+  return bad === undefined ? null : `无效的 git ref：${bad}（不能以 - 开头，只能含字母、数字与 ./~^@{}-）`;
+}
+
 /** 按 diff --git 边界截到上限，避免切断半个文件。 */
 export function capDiff(diff: string, max = DIFF_MAX_BYTES): string {
   if (Buffer.byteLength(diff) <= max) return diff;
@@ -70,12 +82,11 @@ export function collectDiff(repoRoot: string, scope: DiffScope): { diff: string;
     const tracked = gitOut(repoRoot, ['diff', '--no-color', 'HEAD'], GIT_TIMEOUT, false) ?? gitOut(repoRoot, ['diff', '--no-color', '--cached'], GIT_TIMEOUT, false) ?? '';
     return { diff: capDiff(tracked + untrackedDiff(repoRoot)), commits: [] };
   }
+  if (scopeError(scope)) return { diff: '', commits: [] };
   if (scope.kind === 'commit') {
     const sha = scope.sha ?? 'HEAD';
-    if (!REF.test(sha)) return { diff: '', commits: [] };
     return { diff: capDiff(gitOut(repoRoot, ['show', '--no-color', '--format=', sha], GIT_TIMEOUT, false) ?? ''), commits: commitsIn(repoRoot, ['-1', sha]) };
   }
-  if (!REF.test(scope.from) || !REF.test(scope.to)) return { diff: '', commits: [] };
   const range = `${scope.from}..${scope.to}`;
   return { diff: capDiff(gitOut(repoRoot, ['diff', '--no-color', range], GIT_TIMEOUT, false) ?? ''), commits: commitsIn(repoRoot, [range]) };
 }
