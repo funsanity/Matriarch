@@ -54,7 +54,7 @@ test('迁移幂等：重复 openDb 同一文件不报错', () => {
   const path = `${process.cwd()}/temp/db-test-${Date.now()}.sqlite`;
   openDb(path).close();
   const db = openDb(path);
-  expect((db.query('select max(version) v from schema_version').get() as any).v).toBe(2);
+  expect((db.query('select max(version) v from schema_version').get() as any).v).toBe(3);
   db.close();
   require('node:fs').rmSync(path, { force: true });
   for (const s of ['-wal', '-shm']) require('node:fs').rmSync(path + s, { force: true });
@@ -83,13 +83,36 @@ test('一期库升级到 v2：保留数据，新列为空，新表存在', async
   );
   old.close();
   const db = openDb(file);
-  expect((db.query('select max(version) as v from schema_version').get() as any).v).toBe(2);
+  expect((db.query('select max(version) as v from schema_version').get() as any).v).toBe(3);
   const m = db.query("select health, health_parts, reviewed_at, review_flips from memories where id = 'M1'").get() as any;
   expect(m.health).toBeNull();
   expect(m.review_flips).toBe(0);
   for (const t of ['proposals', 'review_runs', 'spot_checks', 'briefs', 'memory_vectors', 'curator_commands']) {
     expect((db.query(`select count(*) as n from ${t}`).get() as any).n).toBe(0);
   }
+});
+
+test('v2 库升级到 v3：已有令牌补上唯一 id，last_used_at 为空，登录失败表存在', async () => {
+  const { Database } = await import('bun:sqlite');
+  const { mkdtempSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const v1 = (await import('../src/db/schema.sql', { with: { type: 'text' } })).default as unknown as string;
+  const v2 = (await import('../src/db/schema-v2.sql', { with: { type: 'text' } })).default as unknown as string;
+  const file = join(mkdtempSync(join(tmpdir(), 'mtr-db-')), 'v2.sqlite');
+  const old = new Database(file, { create: true });
+  old.run('create table schema_version (version integer not null)');
+  old.exec(v1);
+  old.exec(v2);
+  old.run('insert into schema_version(version) values (1), (2)');
+  old.run("insert into members(id, name, kind, created_at) values ('A', 'a', 'human', 'x')");
+  old.run("insert into tokens(hash, member_id, kind, created_at) values ('h1', 'A', 'session', 'x'), ('h2', 'A', 'agent', 'x')");
+  old.close();
+  const db = openDb(file);
+  const rows = db.query('select id, last_used_at from tokens order by hash').all() as any[];
+  expect(rows.every((r) => typeof r.id === 'string' && r.id.length > 0 && r.last_used_at === null)).toBe(true);
+  expect(new Set(rows.map((r) => r.id)).size).toBe(2);
+  expect((db.query('select count(*) n from login_failures').get() as any).n).toBe(0);
 });
 
 test('二期通知类型已写入默认配置', () => {

@@ -5,7 +5,8 @@ import type { AppEnv } from '../app';
 import { httpError } from '../http/errors';
 import { getMember, getMemberByName } from '../members/repo';
 import { requireAuth, SESSION_COOKIE } from './middleware';
-import { consumeHandoff, HANDOFF_TTL_MS, issueToken, revokeToken, SESSION_TTL_MS } from './tokens';
+import { clearLoginFailures, clientIp, isLoginLocked, loginKeys, recordLoginFailure } from './login-limit';
+import { consumeHandoff, HANDOFF_TTL_MS, issueToken, revokeMemberTokens, revokeToken, SESSION_TTL_MS } from './tokens';
 
 const LoginBody = z.object({ name: z.string().min(1), password: z.string().min(1) });
 const PasswordBody = z.object({ oldPassword: z.string(), newPassword: z.string().min(4) });
@@ -17,11 +18,16 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
   app.post('/api/v1/auth/login', async (c) => {
     const { db, now } = c.get('deps');
     const body = LoginBody.parse(await c.req.json());
+    // 同一用户名或同一 IP 连续失败 5 次锁 10 分钟（锁定期内即使密码正确也拒绝）
+    const keys = loginKeys(body.name, clientIp(c));
+    if (isLoginLocked(db, keys, now())) httpError(429, 'TOO_MANY_ATTEMPTS', '登录失败次数过多，请 10 分钟后再试');
     const member = getMemberByName(db, body.name);
     const cred = member && (db.query('select password_hash from credentials where member_id = ?').get(member.id) as any);
     if (!member || member.disabled || member.kind !== 'human' || !cred || !(await Bun.password.verify(body.password, cred.password_hash))) {
+      recordLoginFailure(db, keys, now());
       httpError(401, 'UNAUTHENTICATED', '账号或密码错误');
     }
+    clearLoginFailures(db, keys);
     const token = issueToken(db, member.id, 'session', now(), { ttlMs: SESSION_TTL_MS });
     setCookie(c, SESSION_COOKIE, token, { httpOnly: true, sameSite: 'Lax', path: '/', maxAge: SESSION_TTL_MS / 1000 });
     return c.json({ token, member });
@@ -42,6 +48,8 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
     if (!cred || !(await Bun.password.verify(body.oldPassword, cred.password_hash))) httpError(403, 'FORBIDDEN', '原密码错误');
     db.run('update credentials set password_hash = ? where member_id = ?', [await Bun.password.hash(body.newPassword), member.id]);
     db.run('update members set using_default_password = 0 where id = ?', [member.id]);
+    // 吊销该成员的其他会话（当前会话保留）
+    revokeMemberTokens(db, member.id, ['session', 'handoff'], c.get('token'));
     return c.json({ ok: true });
   });
 

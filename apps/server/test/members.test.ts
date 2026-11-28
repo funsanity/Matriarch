@@ -102,3 +102,85 @@ test('Agent 管理员不能创建人类、不能设密码或管理员权限、�
   expect((await ops.patch('/settings', { captureDailyLimit: 2 })).status).toBe(423);
   expect((await admin.post('/members', { name: 'b5', kind: 'agent', ownerId: adminId })).status).toBe(200);
 });
+
+test('停用人类成员 → 吊销其名下 Agent 的令牌（重新启用后旧令牌仍无效）', async () => {
+  s = await startTestServer();
+  const admin = api(s, await s.login('admin', '7410'));
+  const a = (await admin.post('/members', { name: 'A', kind: 'human', password: 'pass-a' })).body;
+  const botToken = (await admin.post(`/members/${a.defaultAgent.id}/tokens`)).body.token;
+  expect((await api(s, botToken).get('/me')).status).toBe(200);
+  expect((await admin.patch(`/members/${a.member.id}`, { disabled: true })).status).toBe(200);
+  expect((await api(s, botToken).get('/me')).status).toBe(401);
+  await admin.patch(`/members/${a.member.id}`, { disabled: false });
+  expect((await api(s, botToken).get('/me')).status).toBe(401);
+});
+
+test('负责人被停用（即使未经接口）时其 Agent 令牌 401', async () => {
+  s = await startTestServer();
+  const admin = api(s, await s.login('admin', '7410'));
+  const a = (await admin.post('/members', { name: 'A', kind: 'human', password: 'pass-a' })).body;
+  const botToken = await s.agentToken(a.defaultAgent.id);
+  s.db.run('update members set disabled = 1 where id = ?', [a.member.id]);
+  expect((await api(s, botToken).get('/me')).status).toBe(401);
+});
+
+test('管理员重置人类密码 → 吊销其全部会话', async () => {
+  s = await startTestServer();
+  const admin = api(s, await s.login('admin', '7410'));
+  const a = (await admin.post('/members', { name: 'A', kind: 'human', password: 'pass-a' })).body;
+  const ta = await s.login('A', 'pass-a');
+  expect((await admin.patch(`/members/${a.member.id}`, { password: 'new-pass' })).status).toBe(200);
+  expect((await api(s, ta).get('/me')).status).toBe(401);
+});
+
+test('令牌列表与吊销：本人（含自己名下 Agent）或管理员可用，其他普通成员 403；不返回明文', async () => {
+  s = await startTestServer();
+  const admin = api(s, await s.login('admin', '7410'));
+  const a = (await admin.post('/members', { name: 'A', kind: 'human', password: 'pass-a' })).body;
+  await admin.post('/members', { name: 'B', kind: 'human', password: 'pass-b' });
+  const asA = api(s, await s.login('A', 'pass-a'));
+  const asB = api(s, await s.login('B', 'pass-b'));
+  const t1 = (await asA.post(`/members/${a.defaultAgent.id}/tokens`, { label: 'laptop' })).body.token;
+  const t2 = (await asA.post(`/members/${a.defaultAgent.id}/tokens`)).body.token;
+  await api(s, t1).get('/me');
+
+  const list = await asA.get(`/members/${a.defaultAgent.id}/tokens`);
+  expect(list.status).toBe(200);
+  expect(list.body.tokens).toHaveLength(2);
+  for (const t of list.body.tokens) {
+    expect(Object.keys(t).sort()).toEqual(['createdAt', 'id', 'kind', 'lastUsedAt']);
+    expect(t.kind).toBe('agent');
+  }
+  expect(JSON.stringify(list.body)).not.toContain(t1);
+  expect(JSON.stringify(list.body)).not.toContain(t2);
+  const used = list.body.tokens.filter((t: any) => t.lastUsedAt !== null);
+  expect(used).toHaveLength(1);
+  expect(typeof used[0].lastUsedAt).toBe('string');
+
+  // 自己的会话也能列出
+  const mine = await asA.get(`/members/${a.member.id}/tokens`);
+  expect(mine.status).toBe(200);
+  expect(mine.body.tokens.map((t: any) => t.kind)).toEqual(['session']);
+
+  // 其他普通成员 403
+  expect((await asB.get(`/members/${a.defaultAgent.id}/tokens`)).status).toBe(403);
+  expect((await asB.get(`/members/${a.member.id}/tokens`)).status).toBe(403);
+  expect((await asB.del(`/members/${a.defaultAgent.id}/tokens/${used[0].id}`)).status).toBe(403);
+
+  // 本人吊销 t1 → t1 401，t2 仍可用
+  expect((await asA.del(`/members/${a.defaultAgent.id}/tokens/${used[0].id}`)).status).toBe(200);
+  expect((await api(s, t1).get('/me')).status).toBe(401);
+  expect((await api(s, t2).get('/me')).status).toBe(200);
+  expect((await asA.del(`/members/${a.defaultAgent.id}/tokens/${used[0].id}`)).status).toBe(404);
+
+  // Agent 本人也可列出自己的令牌
+  expect((await api(s, t2).get(`/members/${a.defaultAgent.id}/tokens`)).status).toBe(200);
+
+  // 管理员可列出并吊销；令牌 id 必须属于路径里的成员
+  const left = (await admin.get(`/members/${a.defaultAgent.id}/tokens`)).body.tokens;
+  expect(left).toHaveLength(1);
+  expect((await admin.del(`/members/${a.member.id}/tokens/${left[0].id}`)).status).toBe(404);
+  expect((await admin.del(`/members/${a.defaultAgent.id}/tokens/${left[0].id}`)).status).toBe(200);
+  expect((await api(s, t2).get('/me')).status).toBe(401);
+  expect((await admin.get('/members/nope/tokens')).status).toBe(404);
+});

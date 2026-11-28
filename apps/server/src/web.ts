@@ -10,7 +10,7 @@ export function serveOptions(app: Hono<AppEnv>, development = process.env.NODE_E
   // 写请求可能要等模型生成与审查（数分钟），对它们关闭 Bun 的空闲超时（默认 10 秒会直接断开连接）
   const api = (req: Request, server: { timeout(req: Request, seconds: number): void }) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') server.timeout(req, 0);
-    return app.fetch(req);
+    return app.fetch(req, server); // server 作为 env：登录限速取对端 IP
   };
   const routes: Record<string, unknown> = { '/api/*': api };
   for (const p of WEB_PATHS) {

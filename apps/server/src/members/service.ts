@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import type { Id, Member, MemberKind, RoleName } from '@matriarch/shared/types';
-import { issueToken } from '../auth/tokens';
+import { issueToken, revokeMemberTokens } from '../auth/tokens';
 import { newId } from '../db/index';
 import { httpError } from '../http/errors';
 import { getMember, getMemberByName, memberFromRow, projectRoleOf } from './repo';
@@ -77,11 +77,17 @@ export function updateMember(db: Database, id: Id, patch: UpdateMemberInput): Me
     db.run('update members set name = ? where id = ?', [patch.name, id]);
   }
   if (patch.disabled !== undefined) db.run('update members set disabled = ? where id = ?', [patch.disabled ? 1 : 0, id]);
+  // 停用人类：吊销其会话与其名下 Agent 的全部令牌（重新启用后需重新签发）
+  if (patch.disabled === true && m.kind === 'human') {
+    revokeMemberTokens(db, id, ['session', 'handoff']);
+    for (const a of ownedAgents(db, id)) revokeMemberTokens(db, a.id, ['agent']);
+  }
   if (patch.isAdmin !== undefined) db.run('update members set is_admin = ? where id = ?', [patch.isAdmin ? 1 : 0, id]);
   if (patch.gitEmails !== undefined) db.run('update members set git_emails = ? where id = ?', [JSON.stringify(patch.gitEmails), id]);
   if (patch.password !== undefined) {
     if (m.kind !== 'human') httpError(422, 'VALIDATION', 'Agent 成员不能设置密码');
     db.run('update credentials set password_hash = ? where member_id = ?', [Bun.password.hashSync(patch.password), id]);
+    revokeMemberTokens(db, id, ['session', 'handoff']); // 管理员重置密码：旧会话全部失效
   }
   return getMember(db, id)!;
 }

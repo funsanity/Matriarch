@@ -82,3 +82,57 @@ test('会话令牌 30 天后失效', async () => {
   s.advance(31 * 24 * 3600 * 1000);
   expect((await fetch(`${s.url}/api/v1/me`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(401);
 });
+
+const login = (name: string, password: string) => post(`${s.url}/api/v1/auth/login`, { name, password });
+
+test('同一用户名连续 5 次密码错误 → 第 6 次即使密码正确也 429，10 分钟后可登录', async () => {
+  s = await startTestServer();
+  for (let i = 0; i < 5; i++) expect((await login('admin', 'nope')).status).toBe(401);
+  const locked = await login('admin', '7410');
+  expect(locked.status).toBe(429);
+  expect((await locked.json()).code).toBe('TOO_MANY_ATTEMPTS');
+  s.advance(9 * 60_000);
+  expect((await login('admin', '7410')).status).toBe(429);
+  s.advance(61_000);
+  expect((await login('admin', '7410')).status).toBe(200);
+});
+
+test('成功登录清零失败计数；不存在的用户名同样计数', async () => {
+  s = await startTestServer();
+  for (let i = 0; i < 4; i++) await login('admin', 'nope');
+  expect((await login('admin', '7410')).status).toBe(200);
+  for (let i = 0; i < 4; i++) expect((await login('admin', 'nope')).status).toBe(401);
+  expect((await login('admin', '7410')).status).toBe(200);
+  for (let i = 0; i < 5; i++) expect((await login('ghost', 'nope')).status).toBe(401);
+  expect((await login('ghost', 'nope')).status).toBe(429);
+});
+
+test('同一 IP 连续 5 次失败（不同用户名）→ 锁定该 IP', async () => {
+  s = await startTestServer();
+  for (let i = 0; i < 5; i++) expect((await login(`ghost-${i}`, 'nope')).status).toBe(401);
+  expect((await login('admin', '7410')).status).toBe(429);
+  s.advance(10 * 60_000 + 1);
+  expect((await login('admin', '7410')).status).toBe(200);
+});
+
+test('IP 取不到时只按用户名限速', async () => {
+  const { createApp } = await import('../src/app');
+  s = await startTestServer();
+  const app = createApp(s.deps); // 不经 Bun.serve：没有连接信息
+  const call = (name: string, password: string) =>
+    app.fetch(new Request('http://x/api/v1/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, password }) }));
+  for (let i = 0; i < 5; i++) expect((await call(`ghost-${i}`, 'nope')).status).toBe(401);
+  expect((await call('admin', '7410')).status).toBe(200);
+  for (let i = 0; i < 5; i++) await call('admin', 'nope');
+  expect((await call('admin', '7410')).status).toBe(429);
+});
+
+test('改密码后吊销该成员其他会话，当前会话保留', async () => {
+  s = await startTestServer();
+  const current = await s.login('admin', '7410');
+  const other = await s.login('admin', '7410');
+  const me = (t: string) => fetch(`${s.url}/api/v1/me`, { headers: { authorization: `Bearer ${t}` } });
+  expect((await post(`${s.url}/api/v1/auth/password`, { oldPassword: '7410', newPassword: 'better-pass' }, current)).status).toBe(200);
+  expect((await me(other)).status).toBe(401);
+  expect((await me(current)).status).toBe(200);
+});
