@@ -32,7 +32,7 @@ function extractObject(text: string): string | null {
 }
 
 /** 容错解析模型输出：去掉 ```json 围栏与前后说明文字，并用 zod 校验。 */
-export function parseModelJson<T>(raw: string, schema: z.ZodType<T>): T {
+export function parseModelJson<S extends z.ZodTypeAny>(raw: string, schema: S): z.output<S> {
   const text = (raw ?? '').trim();
   if (!text) throw new ModelOutputError('模型输出为空', raw);
   const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1];
@@ -46,7 +46,7 @@ export function parseModelJson<T>(raw: string, schema: z.ZodType<T>): T {
 }
 
 /** 调用模型并解析为结构化结果；输出不合格或调用失败时重试，最多 1 + retries 次。 */
-export async function callJson<T>(adapter: ModelAdapter, req: ModelRequest, schema: z.ZodType<T>, retries = 2): Promise<T> {
+export async function callJson<S extends z.ZodTypeAny>(adapter: ModelAdapter, req: ModelRequest, schema: S, retries = 2): Promise<z.output<S>> {
   let last: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {

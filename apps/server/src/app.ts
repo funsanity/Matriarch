@@ -8,7 +8,8 @@ import { registerCatalogRoutes } from './catalog/routes';
 import { HttpError } from './http/errors';
 import { registerMemberRoutes } from './members/routes';
 import { registerMemoryRoutes } from './memories/routes';
-import type { ModelRegistry } from './models/types';
+import { ModelNotConfiguredError, ModelOutputError, type ModelRegistry } from './models/types';
+import { registerDraftRoutes } from './pipeline/drafts-routes';
 import { registerModelRoutes } from './models/routes';
 import { registerSearchRoutes } from './search/routes';
 import { registerSettingsRoutes } from './settings/routes';
@@ -44,6 +45,12 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     if (err instanceof ZodError) {
       return c.json({ code: 'VALIDATION', message: err.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') }, 422);
     }
+    if (err instanceof ModelNotConfiguredError) {
+      return c.json({ code: 'MODEL_NOT_CONFIGURED', message: err.message }, 503);
+    }
+    if (err instanceof ModelOutputError) {
+      return c.json({ code: 'MODEL_OUTPUT', message: err.message }, 502);
+    }
     if (err instanceof SyntaxError) {
       return c.json({ code: 'VALIDATION', message: 'invalid JSON' }, 422);
     }
@@ -59,6 +66,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   registerSearchRoutes(app);
   registerSettingsRoutes(app);
   registerModelRoutes(app);
+  registerDraftRoutes(app);
 
   app.notFound((c) => c.json({ code: 'NOT_FOUND', message: 'not found' }, 404));
   return app;

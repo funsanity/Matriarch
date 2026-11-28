@@ -1,0 +1,95 @@
+import { z } from 'zod';
+import type { CaptureInput } from './truncate';
+
+export const GENERATE_SYSTEM = `你是团队记忆系统的"生成 AI"。你会收到一次编码工作的代码变更（diff）、会话摘录、报错和提交说明，判断其中是否有值得写成团队记忆的经验，有就写成一条候选记忆。
+
+硬性要求：
+1. 多数情况应回答"不值得记"（worth=false）。只有别人以后大概率会再次踩到、且答案不显而易见的坑才值得记。
+2. 只为【已解决并已验证】的问题生成。问题未解决、只是尝试、推测、计划、或没有验证依据 → worth=false，并在 reasonIfNot 用一句中文说明原因。
+3. 证据（evidence）只能引用 diff 或会话中实际出现的文件路径，使用仓库相对路径，不得编造。
+4. triggers.errorSignatures 只能摘自会话或报错原文中真实出现的报错文本（可去掉行号、地址等易变部分）；没有报错就留空。
+5. triggers.keywords 给 3–8 个检索关键词。
+6. appliesTo 仅当 diff 或会话明确提到依赖包与版本时填写，否则留空数组。
+7. body 六段用中文写清楚：problem 问题现象、cause 根因、attempts 尝试过但无效的做法（按序号）、solution 解决办法、verification 如何验证（必须具体，例如"iPhone 14 真机通过"、"单测 xxx 通过"）、limits 适用限制。
+8. title 不超过 40 字，summary 不超过 120 字，能让人一眼判断是否相关。
+9. type 与 languages 只能从给定列表中选择。
+10. 不要包含密钥、令牌、密码、个人信息。
+
+只输出一个 JSON 对象。`;
+
+const Body = z.object({
+  problem: z.string(),
+  cause: z.string(),
+  attempts: z.string(),
+  solution: z.string(),
+  verification: z.string(),
+  limits: z.string().default(''),
+});
+
+const Worth = z.object({
+  worth: z.literal(true),
+  type: z.string().default(''),
+  languages: z.array(z.string()).default([]),
+  tags: z.array(z.string()).default([]),
+  title: z.string().trim().min(1).max(200),
+  summary: z.string().trim().min(1).max(500),
+  body: Body,
+  triggers: z.object({ errorSignatures: z.array(z.string()).default([]), keywords: z.array(z.string()).default([]) }).default({}),
+  appliesTo: z.array(z.object({ pkg: z.string(), range: z.string() })).default([]),
+  evidence: z.array(z.object({ path: z.string(), lines: z.string().optional() })).default([]),
+});
+const NotWorth = z.object({ worth: z.literal(false), reasonIfNot: z.string().default('') });
+
+export const GenerateOutput = z.discriminatedUnion('worth', [Worth, NotWorth]);
+export type GenerateOutput = z.output<typeof GenerateOutput>;
+
+const strArr = { type: 'array', items: { type: 'string' } };
+export const GENERATE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['worth'],
+  properties: {
+    worth: { type: 'boolean' },
+    reasonIfNot: { type: 'string' },
+    type: { type: 'string' },
+    languages: strArr,
+    tags: strArr,
+    title: { type: 'string' },
+    summary: { type: 'string' },
+    body: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['problem', 'cause', 'attempts', 'solution', 'verification', 'limits'],
+      properties: Object.fromEntries(['problem', 'cause', 'attempts', 'solution', 'verification', 'limits'].map((k) => [k, { type: 'string' }])),
+    },
+    triggers: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['errorSignatures', 'keywords'],
+      properties: { errorSignatures: strArr, keywords: strArr },
+    },
+    appliesTo: {
+      type: 'array',
+      items: { type: 'object', additionalProperties: false, required: ['pkg', 'range'], properties: { pkg: { type: 'string' }, range: { type: 'string' } } },
+    },
+    evidence: {
+      type: 'array',
+      items: { type: 'object', additionalProperties: false, required: ['path'], properties: { path: { type: 'string' }, lines: { type: 'string' } } },
+    },
+  },
+} as const;
+
+function section(title: string, text: string | undefined): string {
+  return text && text.trim() ? `## ${title}\n${text}\n\n` : '';
+}
+
+export function buildGenerateUser(input: CaptureInput, typeNames: string[], languageNames: string[]): string {
+  return [
+    `可选 type：${typeNames.join('、')}\n可选 languages：${languageNames.join('、') || '（无）'}\n使用的工具：${input.tool ?? '未知'}\n\n`,
+    section('Agent 自述', input.agentSummary),
+    section('报错原文', input.errorText),
+    section('提交说明', input.commitMessages?.join('\n')),
+    section('代码变更（diff）', input.diff || '（无）'),
+    section('会话摘录', input.session),
+  ].join('');
+}
