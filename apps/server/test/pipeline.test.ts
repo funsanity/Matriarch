@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { updateType } from '../src/catalog/types';
+import { resumeQueue } from '../src/pipeline/queue';
 import { DIFF, genOutput, pipelineServer, SESSION_SECRET } from './pipeline-helpers';
 
 let ctx: Awaited<ReturnType<typeof pipelineServer>>;
@@ -107,6 +108,25 @@ test('AI 暂停时 /capture 入队；恢复后自动处理队列', async () => {
   for (let i = 0; i < 50 && (ctx.s.db.query('select count(*) n from capture_queue').get() as any).n > 0; i++) await Bun.sleep(20);
   expect((ctx.s.db.query('select count(*) n from capture_queue').get() as any).n).toBe(0);
   expect((ctx.s.db.query("select count(*) n from memories where status = 'pending'").get() as any).n).toBe(1);
+});
+
+test('AI 每日额度用尽时排队的捕获，在次日每小时任务里自动处理', async () => {
+  ctx = await pipelineServer();
+  await ctx.admin.patch('/settings', { aiLimits: { perDay: 1 } });
+  const a = await ctx.human('A', 'member');
+  expect((await ctx.capture(a.bot)).body.kind).not.toBe('queued');
+  const r = await ctx.capture(a.bot);
+  expect(r.body.kind).toBe('queued');
+  const queued = () => (ctx.s.db.query('select count(*) n from capture_queue').get() as any).n;
+  const genCalls = ctx.models.gen.requests.length;
+  // 当天额度仍用尽：不处理，也不调用模型
+  expect(await resumeQueue(ctx.s.deps)).toBe(0);
+  expect(queued()).toBe(1);
+  expect(ctx.models.gen.requests.length).toBe(genCalls);
+  ctx.s.advance(24 * 3600_000);
+  expect(await resumeQueue(ctx.s.deps)).toBe(1);
+  expect(queued()).toBe(0);
+  expect(ctx.models.gen.requests.length).toBe(genCalls + 1);
 });
 
 test('每日创建上限：超限 → 429 QUOTA_EXCEEDED；/capture/quota 返回已用与上限', async () => {

@@ -10,7 +10,7 @@ import { purgeExpiredDrafts } from './pipeline/generate';
 import { recomputeHealth } from './curator/health';
 import { tickScheduler } from './curator/scheduler';
 import { drainTriggers, onTriggerQueued } from './curator/triggers';
-import { drainQueue } from './pipeline/queue';
+import { drainQueue, resumeQueue } from './pipeline/queue';
 import { purgeOldReads } from './reads/retention';
 import { getSettings } from './settings/store';
 import { serveOptions } from './web';
@@ -30,6 +30,7 @@ const hourly = () => {
   recomputeHealth(db);
   tickScheduler(deps).catch((err) => console.error('scheduled review failed', err));
   drainTriggers(deps).catch((err) => console.error('drain review triggers failed', err));
+  resumeQueue(deps).catch((err) => console.error('resume capture queue failed', err));
 };
 onTriggerQueued(db, () => setTimeout(() => drainTriggers(deps).catch((err) => console.error('drain review triggers failed', err)), 0));
 hourly();
