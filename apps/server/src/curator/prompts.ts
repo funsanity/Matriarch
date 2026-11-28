@@ -1,0 +1,95 @@
+import { z } from 'zod';
+
+/** 复审（整理）AI 的系统提示：设计 §9 复审问题清单。干净上下文：只看记忆本身、使用统计与相似记忆。 */
+export const CURATOR_REVIEW_SYSTEM = `你是团队记忆系统的整理员。团队的 AI 编程助手会读取这些记忆来避开踩过的坑。你的目标是让记忆库"越整理越精简"：少而准，每一条都有用。
+
+你会收到一批记忆（每条以 "### 记忆 <id>" 开头，附使用统计、证据状态、健康分）以及与它们相似的其他记忆（"### 相似 <id>"）。对本批每一条记忆逐条回答复审问题清单：
+1. 这条记忆的作用是什么，解决了什么？（purpose）
+2. 是否仍然有效？（stillValid）
+3. 有没有相似的？讲同一件事的应当合并。
+4. 有没有更好的方法？内容过时或不准确时给出更新后的内容。
+5. 是否和其他记忆冲突？
+6. 能不能删除？没有复用价值、已失效、或与别的记忆完全重复且没有新信息时删除。
+7. 能不能和同类经验一起提炼为团队标准？同一条通用规则在多条记忆里反复出现时建议升级。
+
+输出一个 JSON 对象：
+- assessments：本批每条记忆一项 { id, health(0–100，你对这条记忆价值与可靠性的评价), purpose, stillValid, notes }。
+- suggestions：零个或多个建议 { kind, ids, reason, content }。kind 取值：
+  - merge：ids[0] 是保留的目标，其余并入它；content 可给出合并后的目标内容，没有新内容时为 null。
+  - delete：ids 只有一条。
+  - update：ids 只有一条；content 必须给出修改后的字段（只写要改的字段）。
+  - expire：ids 只有一条，用于与时间或版本相关、已不再适用但值得留档的记忆。
+  - promote：ids 为两条或以上来源；content 必须给出完整的团队标准（title、summary、body、triggers）。
+规则：
+- ids 只能使用提示中出现过的记忆 id，不得编造。
+- 不要因为分数低就建议删除"团队标准"类型的记忆；有问题时建议 update。
+- 只在有把握时提出建议；没有建议时 suggestions 为空数组。
+- body 的六个字段 problem、cause、attempts、solution、verification、limits 都要给出（可以沿用原文）；verification 必须保留具体的验证依据。
+- reason 用一两句中文说明理由。只输出 JSON，不要输出其他文字。`;
+
+export const BodySchema = z.object({
+  problem: z.string().default(''),
+  cause: z.string().default(''),
+  attempts: z.string().default(''),
+  solution: z.string().default(''),
+  verification: z.string().default(''),
+  limits: z.string().default(''),
+});
+export const TriggersSchema = z.object({
+  files: z.array(z.string()).default([]),
+  errorSignatures: z.array(z.string()).default([]),
+  keywords: z.array(z.string()).default([]),
+});
+export const ContentSchema = z
+  .object({ title: z.string().min(1), summary: z.string().min(1), body: BodySchema, triggers: TriggersSchema })
+  .partial();
+
+export const SuggestionSchema = z.object({
+  kind: z.enum(['merge', 'delete', 'update', 'expire', 'promote']),
+  ids: z.array(z.string()).min(1),
+  reason: z.string().default(''),
+  content: ContentSchema.nullable().optional(),
+});
+export type Suggestion = z.infer<typeof SuggestionSchema>;
+
+export const CuratorReviewOutput = z.object({
+  assessments: z
+    .array(z.object({ id: z.string(), health: z.number().min(0).max(100), purpose: z.string().default(''), stillValid: z.boolean().default(true), notes: z.string().default('') }))
+    .default([]),
+  suggestions: z.array(SuggestionSchema).default([]),
+});
+
+const str = { type: 'string' } as const;
+const strs = { type: 'array', items: str } as const;
+export const CONTENT_JSON_SCHEMA = {
+  type: ['object', 'null'],
+  properties: {
+    title: str,
+    summary: str,
+    body: { type: 'object', properties: { problem: str, cause: str, attempts: str, solution: str, verification: str, limits: str } },
+    triggers: { type: 'object', properties: { files: strs, errorSignatures: strs, keywords: strs } },
+  },
+} as const;
+export const SUGGESTIONS_JSON_SCHEMA = {
+  type: 'array',
+  items: {
+    type: 'object',
+    required: ['kind', 'ids', 'reason', 'content'],
+    properties: { kind: { type: 'string', enum: ['merge', 'delete', 'update', 'expire', 'promote'] }, ids: strs, reason: str, content: CONTENT_JSON_SCHEMA },
+  },
+} as const;
+export const CURATOR_REVIEW_SCHEMA = {
+  type: 'object',
+  required: ['assessments', 'suggestions'],
+  properties: {
+    assessments: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['id', 'health', 'purpose', 'stillValid', 'notes'],
+        properties: { id: str, health: { type: 'number' }, purpose: str, stillValid: { type: 'boolean' }, notes: str },
+      },
+    },
+    suggestions: SUGGESTIONS_JSON_SCHEMA,
+  },
+} as const;

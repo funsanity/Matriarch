@@ -1,0 +1,86 @@
+import type { Database } from 'bun:sqlite';
+import type { Id, MemoryContent, Proposal } from '@matriarch/shared/types';
+import { isVerificationMissing } from '@matriarch/shared/verification';
+import type { Actor } from '../audit/log';
+import { closeEventsFor } from '../events/service';
+import { httpError } from '../http/errors';
+import { deleteMemory, expireMemory, mergeMemories, promoteToStandard, updateContent } from '../memories/ops';
+import { getMemory } from '../memories/store';
+import { getProposal, setProposalStatus } from './proposals';
+
+/** 建议产生后记忆被改过版本、删除或合并 → 返回原因（过时）。 */
+export function staleReason(db: Database, p: Proposal): string | null {
+  for (const id of p.memoryIds) {
+    const m = getMemory(db, id);
+    if (!m) return `记忆 ${id} 已不存在`;
+    if (m.status !== 'active' && m.status !== 'pending') return `记忆《${m.title}》已${m.status === 'merged' ? '被合并' : m.status === 'recycled' ? '被删除' : '过期'}`;
+    const base = p.baseVersions[id];
+    if (base !== undefined && m.version !== base) return `记忆《${m.title}》在建议产生后被修改过（v${base} → v${m.version}）`;
+  }
+  return null;
+}
+
+const decider = (actor: Actor): Id | null => (actor.kind === 'system-ai' ? null : actor.memberId);
+
+/** 正文改写时缺少验证说明，沿用原记忆的验证说明（验证必填）。 */
+function keepVerification(db: Database, id: Id, c: Partial<MemoryContent> | null): Partial<MemoryContent> | undefined {
+  if (!c) return undefined;
+  if (c.body && isVerificationMissing(c.body.verification)) {
+    const cur = getMemory(db, id);
+    if (cur) return { ...c, body: { ...c.body, verification: cur.body.verification } };
+  }
+  return c;
+}
+
+/**
+ * 执行一条建议。过时（版本 / 状态与产生时不同）→ 标为 stale 并 409，不做任何修改。
+ * 成功后建议为 applied，关联的 review-suggestion 事件关闭。
+ */
+export function applyProposal(db: Database, proposal: Proposal, actor: Actor, now: Date = new Date()): Proposal {
+  const p = getProposal(db, proposal.id) ?? proposal;
+  if (p.status !== 'proposed') httpError(409, 'CONFLICT', `建议已${p.status === 'applied' ? '执行' : '处理'}`);
+  const stale = staleReason(db, p);
+  if (stale) {
+    setProposalStatus(db, p.id, 'stale', { decidedBy: decider(actor), now });
+    closeEventsFor(db, p.memoryIds[0]!, 'review-suggestion', `stale:${p.id}`, decider(actor) ?? 'system', now, `review-suggestion:${p.id}`);
+    httpError(409, 'STALE', `建议已过时：${stale}`);
+  }
+  return db.transaction(() => {
+    let auditId: Id;
+    const [first, ...rest] = p.memoryIds as [Id, ...Id[]];
+    switch (p.kind) {
+      case 'merge':
+        auditId = mergeMemories(db, actor, first, rest, { content: keepVerification(db, first, p.content), now }).auditId;
+        break;
+      case 'promote': {
+        const c = p.content as MemoryContent | null;
+        if (!c?.title || !c.summary || !c.body || !c.triggers) httpError(422, 'VALIDATION', '升级建议缺少完整内容');
+        auditId = promoteToStandard(db, actor, p.memoryIds, keepVerification(db, first, c) as MemoryContent, { now }).auditId;
+        break;
+      }
+      case 'update':
+      case 'relearn':
+        if (!p.content) httpError(422, 'VALIDATION', '更新建议缺少内容');
+        auditId = updateContent(db, actor, first, keepVerification(db, first, p.content)!, p.baseVersions[first] ?? getMemory(db, first)!.version, p.kind, now).auditId;
+        break;
+      case 'delete':
+        auditId = deleteMemory(db, actor, first, now).auditId;
+        break;
+      case 'expire':
+        auditId = expireMemory(db, actor, first, now).auditId;
+        break;
+    }
+    closeEventsFor(db, first, 'review-suggestion', 'apply', decider(actor) ?? 'system', now, `review-suggestion:${p.id}`);
+    return setProposalStatus(db, p.id, 'applied', { auditId, decidedBy: decider(actor), now });
+  })();
+}
+
+/** 拒绝建议：关闭事件。 */
+export function rejectProposal(db: Database, proposal: Proposal, actor: Actor, note: string | undefined, now: Date = new Date()): Proposal {
+  const p = getProposal(db, proposal.id) ?? proposal;
+  if (p.status !== 'proposed') httpError(409, 'CONFLICT', '建议已处理');
+  return db.transaction(() => {
+    closeEventsFor(db, p.memoryIds[0]!, 'review-suggestion', note?.trim() ? `reject: ${note.trim()}` : 'reject', decider(actor) ?? 'system', now, `review-suggestion:${p.id}`);
+    return setProposalStatus(db, p.id, 'rejected', { decidedBy: decider(actor), now });
+  })();
+}

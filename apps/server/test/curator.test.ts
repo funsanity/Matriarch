@@ -1,0 +1,152 @@
+import { afterEach, expect, test } from 'bun:test';
+import { getTypeByName } from '../src/catalog/types';
+import { reviewMemories } from '../src/curator/review';
+import { createRun } from '../src/curator/runs';
+import { listProposals } from '../src/curator/proposals';
+import { getMemory, insertMemory } from '../src/memories/store';
+import { FakeAdapter } from '../src/models/fake';
+import type { ModelRequest } from '../src/models/types';
+import { patchSettings, setAiPaused, setAiRolePaused } from '../src/settings/store';
+import { newMemory } from './helpers';
+import { pipelineServer } from './pipeline-helpers';
+
+let ctx: Awaited<ReturnType<typeof pipelineServer>>;
+afterEach(() => ctx?.s.stop());
+const sys = { kind: 'system-ai', role: 'reviewer' } as const;
+
+/** 本批记忆的 id（提示里每条以 "### 记忆 <id>" 开头）。 */
+export const batchIds = (req: ModelRequest) => [...req.user.matchAll(/^### 记忆 (\S+)/gm)].map((m) => m[1]!);
+
+function installCurator(respond: (ids: string[], req: ModelRequest) => unknown) {
+  const cur = new FakeAdapter([(req: ModelRequest) => JSON.stringify(respond(batchIds(req), req))]);
+  const prev = ctx.s.deps.models!;
+  ctx.s.deps.models = { has: () => true, get: (role) => (role === 'curator' ? cur : prev.get(role)) };
+  return cur;
+}
+
+const assess = (ids: string[], health = 70) => ids.map((id) => ({ id, health, purpose: '说明用途', stillValid: true, notes: '' }));
+
+async function setup() {
+  ctx = await pipelineServer();
+  const db = ctx.s.db;
+  const a = insertMemory(db, newMemory(ctx.s, ctx.project.id, { title: '请求超时要重试三次' }), sys);
+  const b = insertMemory(db, newMemory(ctx.s, ctx.project.id, { title: '请求超时重试 3 次' }), sys);
+  const run = () => createRun(db, 'manual', { projectId: ctx.project.id }, null, 1, new Date());
+  return { db, a, b, run };
+}
+
+test('两条重复记忆：确认模式产生 merge 建议与 review-suggestion 事件，记忆不变', async () => {
+  const { db, a, b, run } = await setup();
+  installCurator((ids) => ({ assessments: assess(ids), suggestions: [{ kind: 'merge', ids: [a.id, b.id], reason: '讲同一件事' }] }));
+  const sum = await reviewMemories(ctx.s.deps, [a.id, b.id], run());
+  expect(sum).toMatchObject({ reviewed: 2, applied: 0, dropped: 0, netReduction: 0, potentialReduction: 1, modelCalls: 1 });
+  expect(sum.suggestions.merge).toBe(1);
+  const ps = listProposals(db, { projectId: ctx.project.id, status: 'proposed' });
+  expect(ps).toHaveLength(1);
+  expect(ps[0]!.baseVersions).toEqual({ [a.id]: 1, [b.id]: 1 });
+  expect(getMemory(db, b.id)!.status).toBe('active');
+  const ev = db.query("select * from events where type = 'review-suggestion'").get() as any;
+  expect(JSON.parse(ev.payload).proposalId).toBe(ps[0]!.id);
+  expect(getMemory(db, a.id)!.reviewedAt).toBeTruthy();
+});
+
+test('直接执行模式：merge 立即执行，netReduction=1，审计 actor 为整理 AI', async () => {
+  const { db, a, b, run } = await setup();
+  patchSettings(db, { executionMode: 'direct' });
+  installCurator((ids) => ({ assessments: assess(ids), suggestions: [{ kind: 'merge', ids: [a.id, b.id], reason: '重复' }] }));
+  const sum = await reviewMemories(ctx.s.deps, [a.id, b.id], run());
+  expect(sum).toMatchObject({ applied: 1, netReduction: 1 });
+  expect(getMemory(db, b.id)!.status).toBe('merged');
+  const g = db.query("select actor from audit_log where action = 'merge'").get() as any;
+  expect(JSON.parse(g.actor)).toEqual({ kind: 'system-ai', role: 'curator' });
+  expect(listProposals(db, { projectId: ctx.project.id })[0]!.status).toBe('applied');
+});
+
+test('热门记忆（点赞 ≥ 3）被建议删除：直接模式下仍待确认并说明原因', async () => {
+  const { db, a, b, run } = await setup();
+  patchSettings(db, { executionMode: 'direct' });
+  for (const n of ['L1', 'L2', 'L3']) {
+    const h = await ctx.human(n, 'member');
+    await h.client.post(`/memories/${a.id}/like`);
+  }
+  installCurator((ids) => ({ assessments: assess(ids), suggestions: [{ kind: 'delete', ids: [a.id], reason: '过时' }] }));
+  const sum = await reviewMemories(ctx.s.deps, [a.id, b.id], run());
+  expect(sum.applied).toBe(0);
+  const p = listProposals(db, { projectId: ctx.project.id })[0]!;
+  expect(p.status).toBe('proposed');
+  expect(p.mustConfirm).toBe(true);
+  expect(p.mustReason).toContain('热门');
+  expect(getMemory(db, a.id)!.status).toBe('active');
+});
+
+test('团队标准被建议删除：一律待确认', async () => {
+  const { db, run } = await setup();
+  patchSettings(db, { executionMode: 'direct' });
+  const std = insertMemory(db, newMemory(ctx.s, ctx.project.id, { title: '标准', typeId: getTypeByName(db, '团队标准')!.id }), sys);
+  installCurator((ids) => ({ assessments: assess(ids, 10), suggestions: [{ kind: 'delete', ids: [std.id], reason: '分数低' }] }));
+  await reviewMemories(ctx.s.deps, [std.id], run());
+  const p = listProposals(db, { projectId: ctx.project.id })[0]!;
+  expect(p.status).toBe('proposed');
+  expect(p.mustReason).toContain('团队标准');
+});
+
+test('建议引用其他项目私有记忆或不存在的 id → 丢弃，dropped 计数', async () => {
+  const { db, a, run } = await setup();
+  const p2 = (await ctx.admin.post('/projects', { code: 'p2', name: 'p2' })).body.project;
+  const secret = insertMemory(db, newMemory(ctx.s, p2.id, { title: '别的项目' }), sys);
+  installCurator((ids) => ({
+    assessments: assess(ids),
+    suggestions: [
+      { kind: 'merge', ids: [a.id, secret.id], reason: 'x' },
+      { kind: 'delete', ids: ['NOPE'], reason: 'x' },
+      { kind: 'update', ids: [a.id], reason: '缺内容' }, // update 没给 content
+    ],
+  }));
+  const sum = await reviewMemories(ctx.s.deps, [a.id], run());
+  expect(sum.dropped).toBe(3);
+  expect(listProposals(db, { projectId: ctx.project.id })).toHaveLength(0);
+  expect(listProposals(db, { projectId: p2.id })).toHaveLength(0);
+  expect(getMemory(db, secret.id)!.status).toBe('active');
+});
+
+test('每 5 条一次调用：12 条 → 3 次；请求不含会话原文与生成提示，带相似记忆', async () => {
+  const { db, run } = await setup();
+  const ids: string[] = [];
+  for (let i = 0; i < 12; i++) ids.push(insertMemory(db, newMemory(ctx.s, ctx.project.id, { title: `记忆 ${i} 安全区` }), sys).id);
+  const cur = installCurator((b) => ({ assessments: assess(b), suggestions: [] }));
+  const sum = await reviewMemories(ctx.s.deps, ids, run());
+  expect(sum.modelCalls).toBe(3);
+  expect(sum.reviewed).toBe(12);
+  expect(cur.requests.map((r) => batchIds(r).length)).toEqual([5, 5, 2]);
+  const u = cur.requests[0]!.user;
+  expect(u).not.toContain('SESSION-RAW-TEXT');
+  expect(u).toContain('## 相似记忆');
+  expect(cur.requests[0]!.system).toContain('是否仍然有效');
+});
+
+test('AI 暂停 → 423；curator 被自动暂停 → 直接模式也只产生待确认建议', async () => {
+  const { db, a, b, run } = await setup();
+  installCurator((ids) => ({ assessments: assess(ids), suggestions: [{ kind: 'merge', ids: [a.id, b.id], reason: '重复' }] }));
+  const human = { kind: 'human', memberId: 'x' } as const;
+  setAiPaused(db, true, human);
+  await expect(reviewMemories(ctx.s.deps, [a.id, b.id], run())).rejects.toMatchObject({ status: 423 });
+  setAiPaused(db, false, human);
+  patchSettings(db, { executionMode: 'direct' });
+  setAiRolePaused(db, 'curator', true, human);
+  const sum = await reviewMemories(ctx.s.deps, [a.id, b.id], run());
+  expect(sum.applied).toBe(0);
+  const p = listProposals(db, { projectId: ctx.project.id })[0]!;
+  expect(p.status).toBe('proposed');
+  expect(p.mustReason).toContain('暂停');
+});
+
+test('同一记忆两次复审结论不同 → review_flips = 1；整理评价写入 curator_verdict', async () => {
+  const { db, a, run } = await setup();
+  installCurator((ids) => ({ assessments: assess(ids, 80), suggestions: [] }));
+  await reviewMemories(ctx.s.deps, [a.id], run());
+  installCurator((ids) => ({ assessments: assess(ids, 20), suggestions: [{ kind: 'delete', ids: [a.id], reason: '过时' }] }));
+  await reviewMemories(ctx.s.deps, [a.id], run());
+  const r = db.query('select review_flips, curator_verdict from memories where id = ?').get(a.id) as any;
+  expect(r.review_flips).toBe(1);
+  expect(JSON.parse(r.curator_verdict)).toMatchObject({ health: 20, kinds: ['delete'] });
+});

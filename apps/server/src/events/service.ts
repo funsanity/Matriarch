@@ -32,10 +32,19 @@ export function raiseEvent(db: Database, e: RaiseEventInput, now: Date = new Dat
 }
 
 /** 关闭某记忆某类型的全部未处理事件（例如记忆被批准后关闭 pending-approval）。 */
-export function closeEventsFor(db: Database, memoryId: Id, type: EventType, resolution: string, resolvedBy: Id | null, now: Date = new Date()): void {
-  db.run("update events set status = 'resolved', resolution = ?, resolved_by = ?, resolved_at = ? where memory_id = ? and type = ? and status = 'open'", [
-    resolution, resolvedBy, now.toISOString(), memoryId, type,
-  ]);
+export function closeEventsFor(
+  db: Database,
+  memoryId: Id,
+  type: EventType,
+  resolution: string,
+  resolvedBy: Id | null,
+  now: Date = new Date(),
+  dedupeKey?: string,
+): void {
+  db.run(
+    `update events set status = 'resolved', resolution = ?, resolved_by = ?, resolved_at = ? where memory_id = ? and type = ? and status = 'open'${dedupeKey ? ' and dedupe_key = ?' : ''}`,
+    [resolution, resolvedBy, now.toISOString(), memoryId, type, ...(dedupeKey ? [dedupeKey] : [])],
+  );
 }
 
 export interface EventRow {
