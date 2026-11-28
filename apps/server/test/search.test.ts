@@ -122,3 +122,12 @@ test('导出召回索引：增量 cursor 与 removed', async () => {
   expect(third.removed).toEqual([b.id]);
   expect(exportRecallIndex(s.db, [p.id], third.cursor).upserts).toEqual([]);
 });
+
+test('质量加成计入健康分：高分略升、低分略降，总范围仍在 [0, 0.5]', async () => {
+  const { qualityBonus } = await import('../src/search/ranking');
+  const base = { likes: 2, useful: 1, wrong: 0, avoided: 1 };
+  expect(qualityBonus({ ...base, health: 100 })).toBeGreaterThan(qualityBonus(base));
+  expect(qualityBonus({ ...base, health: 10 })).toBeLessThan(qualityBonus(base));
+  expect(qualityBonus({ likes: 1000, useful: 1000, wrong: 0, avoided: 1000, health: 100 })).toBe(0.5);
+  expect(qualityBonus({ likes: 0, useful: 0, wrong: 0, avoided: 0, health: 0 })).toBe(0);
+});

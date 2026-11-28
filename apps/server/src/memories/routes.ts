@@ -64,6 +64,8 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
       typeId: c.req.query('type'),
       languageId: c.req.query('language'),
       authorIds: author ? [author] : undefined,
+      healthBelow: c.req.query('healthBelow') ? Number(c.req.query('healthBelow')) : undefined,
+      sort: c.req.query('sort') === 'health' ? 'health' : 'updated',
       limit: Math.min(Number(c.req.query('limit') ?? 50), 200),
       offset: Number(c.req.query('offset') ?? 0),
     }));

@@ -3,9 +3,10 @@ import type { Memory, RecallEntry } from '@matriarch/shared/types';
 import { getType } from '../catalog/types';
 import { feedbackCounts, likesTotal } from '../social/counts';
 
-/** 质量加成，∈ [0, 0.5]。 */
-export function qualityBonus(stats: { likes: number; useful: number; wrong: number; avoided: number }): number {
-  const raw = 0.05 * Math.log(1 + stats.likes) + 0.05 * Math.log(1 + stats.useful) + 0.08 * Math.log(1 + stats.avoided) - 0.1 * stats.wrong;
+/** 质量加成，∈ [0, 0.5]；健康分（有时）在 ±0.1 内调整。 */
+export function qualityBonus(stats: { likes: number; useful: number; wrong: number; avoided: number; health?: number | null }): number {
+  const health = typeof stats.health === 'number' ? 0.1 * ((stats.health - 50) / 50) : 0;
+  const raw = 0.05 * Math.log(1 + stats.likes) + 0.05 * Math.log(1 + stats.useful) + 0.08 * Math.log(1 + stats.avoided) - 0.1 * stats.wrong + health;
   return Math.max(0, Math.min(0.5, raw));
 }
 
@@ -29,6 +30,6 @@ export function toRecallEntry(db: Database, m: Memory, avoided: number): RecallE
     triggers: m.triggers,
     appliesTo: m.appliesTo,
     likes,
-    quality: qualityBonus({ likes, useful: fb.useful, wrong: fb.wrong, avoided }),
+    quality: qualityBonus({ likes, useful: fb.useful, wrong: fb.wrong, avoided, health: m.health }),
   };
 }

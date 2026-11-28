@@ -226,6 +226,9 @@ export interface MemoryFilter {
   typeId?: Id;
   languageId?: Id;
   authorIds?: Id[];
+  /** 只要健康分低于该值的（未计算的不算） */
+  healthBelow?: number;
+  sort?: 'updated' | 'health';
   limit?: number;
   offset?: number;
 }
@@ -240,9 +243,11 @@ export function listMemories(db: Database, f: MemoryFilter): { memories: Memory[
   if (f.typeId) { where.push('type_id = ?'); args.push(f.typeId); }
   if (f.languageId) { where.push('exists (select 1 from json_each(language_ids) where value = ?)'); args.push(f.languageId); }
   if (f.authorIds?.length) { where.push(`author_id in (${f.authorIds.map(() => '?').join(',')})`); args.push(...f.authorIds); }
+  if (f.healthBelow !== undefined) { where.push('health is not null and health < ?'); args.push(f.healthBelow); }
   const w = where.join(' and ');
+  const order = f.sort === 'health' ? 'coalesce(health, 101) asc, updated_at desc' : 'updated_at desc';
   const total = (db.query(`select count(*) n from memories where ${w}`).get(...args) as any).n;
-  const rows = db.query(`select * from memories where ${w} order by updated_at desc limit ? offset ?`).all(...args, f.limit ?? 50, f.offset ?? 0) as any[];
+  const rows = db.query(`select * from memories where ${w} order by ${order} limit ? offset ?`).all(...args, f.limit ?? 50, f.offset ?? 0) as any[];
   return { memories: rows.map(memoryFromRow), total };
 }
 
