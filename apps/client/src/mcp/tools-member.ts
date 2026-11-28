@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Memory, RecallEntry } from '@matriarch/shared/types';
-import { ApiUnavailable, MODEL_CALL_TIMEOUT_MS } from '../api/client';
+import { ApiError, ApiUnavailable, MODEL_CALL_TIMEOUT_MS } from '../api/client';
 import { collectDiff, type DiffScope } from '../capture/git';
 import { checkEvidence } from '../check/evidence';
 import { checkVersions } from '../check/versions';
@@ -31,6 +31,14 @@ export function formatMemory(m: Memory, notes: string[], bodyMax: number): strin
   return [`# ${m.title}  [${m.id}]`, ...notes.map((n) => `⚠ ${n}`), m.summary, clipped, ...meta, '用完请用 feedback_memory 告诉团队它是否有用。'].join('\n\n');
 }
 
+const TOKEN_NOTE = '令牌无效或已被停用，请让负责人重新生成令牌（matriarch profile add）；以下来自本地缓存';
+/** 离线或令牌失效时读接口回退到本地缓存；返回附加说明，其他错误返回 null。 */
+function fallbackNote(err: unknown): string | null {
+  if (err instanceof ApiUnavailable) return '';
+  if (err instanceof ApiError && err.status === 401) return TOKEN_NOTE;
+  return null;
+}
+
 export function registerMemberTools(server: McpServer, s: McpSession): void {
   server.registerTool('search_memory', {
     description: '检索团队记忆（摘要）。改动不熟悉的代码、遇到报错、开始新任务前先查一下。返回 id、标题、摘要、召回理由，★ 表示收藏。',
@@ -38,20 +46,24 @@ export function registerMemberTools(server: McpServer, s: McpSession): void {
   }, async ({ query, limit }) => {
     let hits: SearchHit[] = [];
     let offline = false;
+    let note = '';
     try {
       if (!s.projectId) throw new ApiUnavailable('项目未同步');
       hits = (await s.api.get<{ hits: SearchHit[] }>('/search', { project: s.projectId, q: query, limit: limit ?? 8 })).hits;
     } catch (err) {
-      if (!(err instanceof ApiUnavailable)) return fail(explain(err));
+      const fb = fallbackNote(err);
+      if (fb === null) return fail(explain(err));
       offline = true;
+      note = fb;
       hits = searchOffline(s.binding.project, query, limit ?? 8);
     }
     const personal = PersonalStore.search(s.binding.project, query, 3);
     s.logRead('search', { query, memoryIds: hits.map((h) => h.entry.id), reason: 'search_memory', recallKind: 'search' });
     const lines = hits.map((h) => line(h, offline));
     for (const p of personal) lines.push(`- [个人:${p.id}] ${p.title} — ${p.summary}（个人记忆，仅本机）`);
-    if (lines.length === 0) return ok(`没有找到与「${query}」相关的记忆。${offline ? '（当前离线，只搜索了本地索引）' : ''}`);
-    return ok(`${offline ? '（离线结果，来自本地索引）\n' : ''}${lines.join('\n')}\n\n需要全文时调用 get_memory。`);
+    const head = note ? `（${note}）` : offline ? '（离线结果，来自本地索引）' : '';
+    if (lines.length === 0) return ok(`没有找到与「${query}」相关的记忆。${note ? `（${note}）` : offline ? '（当前离线，只搜索了本地索引）' : ''}`);
+    return ok(`${head ? `${head}\n` : ''}${lines.join('\n')}\n\n需要全文时调用 get_memory。`);
   });
 
   server.registerTool('get_memory', {
@@ -64,18 +76,21 @@ export function registerMemberTools(server: McpServer, s: McpSession): void {
     }
     let m: Memory | null = null;
     let offline = false;
+    let note = '';
     try {
       m = (await s.api.get<{ memory: Memory }>(`/memories/${encodeURIComponent(id)}`)).memory;
       cacheMemory(s.binding.project, m);
     } catch (err) {
-      if (!(err instanceof ApiUnavailable)) return fail(explain(err));
+      const fb = fallbackNote(err);
+      if (fb === null) return fail(explain(err));
       offline = true;
+      note = fb;
       m = cachedMemory(s.binding.project, id);
       if (!m) return fail('服务端不可用，本地也没有这条记忆的缓存。');
     }
     s.getCount++;
     const notes: string[] = [];
-    if (offline) notes.push('离线：来自本地缓存，可能不是最新版本');
+    if (offline) notes.push(note || '离线：来自本地缓存，可能不是最新版本');
     if (m.status !== 'active') notes.push(`这条记忆当前状态为 ${m.status}`);
     // 证据路径相对于记忆所属项目的仓库：公共知识库或其他项目的记忆不按本仓库核对
     const ev = m.projectId === (s.projectId ?? s.index().projectId) ? checkEvidence(s.binding.repoRoot, m) : { status: 'ok' as const, missing: [] };

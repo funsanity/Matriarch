@@ -72,6 +72,22 @@ test('get_memory：公共知识库或其他项目的记忆不按本仓库核对�
   expect(queuedCount() - before).toBe(1); // 只有读取记录，没有 evidence-invalid 事件
 });
 
+test('令牌失效（401）时 search_memory / get_memory 回退到本地缓存，并提示重新生成令牌', async () => {
+  const ctx = await serverWithAgent(t.repo);
+  s = ctx.s;
+  const m = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId), sys);
+  const good = await connect(ctx.binding);
+  await good.callTool({ name: 'get_memory', arguments: { id: m.id } }); // 填充本地缓存
+  await good.close();
+  const bad = await connect({ ...ctx.binding, profile: { ...ctx.binding.profile, token: 'revoked-token' } });
+  const found = text(await bad.callTool({ name: 'search_memory', arguments: { query: '刘海' } }));
+  expect(found).toContain(m.id);
+  expect(found).toContain('令牌');
+  const got = text(await bad.callTool({ name: 'get_memory', arguments: { id: m.id } }));
+  expect(got).toContain('挂 SafeArea');
+  expect(got).toContain('令牌');
+});
+
 test('search_memory 返回摘要并把读取记录放进队列；服务端停掉后返回离线结果', async () => {
   const ctx = await serverWithAgent(t.repo);
   s = ctx.s;
