@@ -120,16 +120,25 @@ export async function generateDraft(deps: AppDeps, author: Member, raw: CaptureI
       draft.similar = findSimilar(db, author, input.projectId, c);
     }
   }
-  db.run('insert into drafts(id, author_id, project_id, payload, created_at, expires_at) values (?, ?, ?, ?, ?, ?)', [
-    draft.id,
-    author.id,
-    draft.projectId,
-    JSON.stringify({ draft, input, hunks: hunkHashes(raw.diff) }),
-    now.toISOString(),
-    new Date(now.getTime() + DRAFT_TTL_MS).toISOString(),
-  ]);
-  db.run('delete from drafts where expires_at < ?', [now.toISOString()]);
+  // 只保存能共享的草稿；会话原文只用于生成，不落库（审查也不看会话）
+  if (draft.worth) {
+    const { session: _session, ...kept } = input;
+    db.run('insert into drafts(id, author_id, project_id, payload, created_at, expires_at) values (?, ?, ?, ?, ?, ?)', [
+      draft.id,
+      author.id,
+      draft.projectId,
+      JSON.stringify({ draft, input: kept, hunks: hunkHashes(raw.diff) }),
+      now.toISOString(),
+      new Date(now.getTime() + DRAFT_TTL_MS).toISOString(),
+    ]);
+  }
+  purgeExpiredDrafts(db, now);
   return draft;
+}
+
+/** 删除过期草稿（生成时与每小时各执行一次）。 */
+export function purgeExpiredDrafts(db: Database, now: Date): void {
+  db.run('delete from drafts where expires_at < ?', [now.toISOString()]);
 }
 
 /** 读取未过期草稿（含截断后的输入，供审查使用）。 */

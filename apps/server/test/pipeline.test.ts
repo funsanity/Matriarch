@@ -160,3 +160,18 @@ test('验证结果缺失：网页/命令行草稿仍返回候选（供预览补�
   expect(fixed.body.kind).toBe('pending');
   expect((await ctx.capture(a.bot)).body).toEqual({ kind: 'not-worth', reason: 'NOT_VERIFIED' });
 });
+
+test('服务端草稿不保存会话原文；不值得记录的草稿不保存；过期草稿被定时清理', async () => {
+  ctx = await pipelineServer();
+  const a = await ctx.human('A', 'member');
+  const d = await draftAs(a.client, ctx.project.id);
+  const rows = () => ctx.s.db.query('select id, payload from drafts').all() as { id: string; payload: string }[];
+  expect(rows().map((r) => r.id)).toEqual([d.id]);
+  expect(rows()[0]!.payload).not.toContain(SESSION_SECRET);
+  ctx.models.setGen({ worth: false, reasonIfNot: '未解决' });
+  expect((await draftAs(a.client, ctx.project.id)).worth).toBe(false);
+  expect(rows()).toHaveLength(1);
+  const { purgeExpiredDrafts } = await import('../src/pipeline/generate');
+  purgeExpiredDrafts(ctx.s.db, new Date(Date.now() + 25 * 3600_000));
+  expect(rows()).toHaveLength(0);
+});

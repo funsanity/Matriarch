@@ -6,6 +6,7 @@ import { openDb } from './db/index';
 import { seed } from './db/seed';
 import { expireDue } from './memories/store';
 import { dbModelRegistry } from './models/registry';
+import { purgeExpiredDrafts } from './pipeline/generate';
 import { drainQueue } from './pipeline/queue';
 import { purgeOldReads } from './reads/retention';
 import { getSettings } from './settings/store';
@@ -22,6 +23,7 @@ drainQueue(deps).catch((err) => console.error('drain capture queue failed', err)
 const hourly = () => {
   expireDue(db);
   purgeOldReads(db, getSettings(db).readLogRetentionDays);
+  purgeExpiredDrafts(db, new Date());
 };
 hourly();
 setInterval(hourly, 3600_000);
