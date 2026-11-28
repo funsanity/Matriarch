@@ -50,6 +50,13 @@ test('成员档案的工具列表不含 list_events；维护者含', async () =>
   expect(names2).not.toContain('admin_members');
 });
 
+test('MCP 始终以 Agent 身份连接：绑定的是人类档案时只提供设置说明', async () => {
+  const c = await connect({ repoRoot: t.repo, project: 'game', profile: { name: 'me', server: 'http://127.0.0.1:9', kind: 'human', memberId: 'U1', token: 'x' } });
+  const names = (await c.listTools()).tools.map((x) => x.name);
+  expect(names).toEqual(['matriarch_setup']);
+  expect(text(await c.callTool({ name: 'matriarch_setup', arguments: {} }))).toContain('Agent');
+});
+
 test('search_memory 返回摘要并把读取记录放进队列；服务端停掉后返回离线结果', async () => {
   const ctx = await serverWithAgent(t.repo);
   s = ctx.s;

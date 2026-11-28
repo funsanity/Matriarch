@@ -14,6 +14,8 @@ export interface LocalApiContext {
   binding: Binding;
   token: string;
   port(): number;
+  /** 消息中心显示哪些档案的消息（默认只有当前档案）。 */
+  inboxProfiles?: string[];
 }
 
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'cache-control': 'no-store' } });
@@ -43,6 +45,7 @@ function diffSummary(diff: string) {
  */
 export function createLocalApi(ctx: LocalApiContext) {
   const { binding } = ctx;
+  const inboxProfiles = new Set(ctx.inboxProfiles ?? [binding.profile.name]);
   const api = new Api(binding.profile, { timeoutMs: MODEL_CALL_TIMEOUT_MS });
   let projectId: Id | null = null;
   const pid = async () => {
@@ -118,13 +121,13 @@ export function createLocalApi(ctx: LocalApiContext) {
     }
 
     if (m === 'GET' && path === '/inbox') {
-      const items = loadInbox().filter((n) => n.profile === binding.profile.name && n.project === binding.project);
+      const items = loadInbox().filter((n) => inboxProfiles.has(n.profile) && n.project === binding.project);
       return json({ items: items.slice(-200).reverse() });
     }
     if (m === 'POST' && path === '/sync') return json(await syncOnce(binding, { timeoutMs: 5000 }));
     const inboxMatch = path.match(/^\/inbox\/([\w-]+)\/(save|dismiss)$/);
     if (m === 'POST' && inboxMatch) {
-      const item = loadInbox().find((n) => n.id === inboxMatch[1] && n.profile === binding.profile.name && n.project === binding.project);
+      const item = loadInbox().find((n) => n.id === inboxMatch[1] && inboxProfiles.has(n.profile) && n.project === binding.project);
       if (!item) return fail(404, 'NOT_FOUND', '找不到这条消息');
       const saved = inboxMatch[2] === 'save' ? saveReturnedAsPersonal(binding.project, item) : null;
       removeFromInbox([item.id]);

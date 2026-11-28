@@ -91,3 +91,23 @@ test('页面本身不需要令牌即可加载', async () => {
   expect(r.status).toBe(200);
   expect(await r.text()).toContain('id="root"');
 }, 30000);
+
+test('本地网页以人类身份登录：仓库绑定的是 Agent 档案时，自动改用同一服务端的人类档案代理请求', async () => {
+  saveProfile({ name: 'bot', server: `http://127.0.0.1:${upstream.port}`, kind: 'agent', memberId: 'A1', token: 'tok-agent' });
+  writeBinding(t.repo, { project: 'game', profile: 'bot' });
+  ui = await startUi({ cwd: t.repo, port: 0, open: false });
+  expect((await (await call('/local/context')).json()).profile).toMatchObject({ name: 'me', kind: 'human' });
+  await call('/local/api/projects');
+  expect(seen.at(-1)!.auth).toBe('Bearer tok-human');
+});
+
+test('只有 Agent 档案时拒绝启动本地网页，并提示先用人类账号登录', async () => {
+  const { removeProfile } = await import('../../src/config/profiles');
+  removeProfile('me');
+  saveProfile({ name: 'bot', server: `http://127.0.0.1:${upstream.port}`, kind: 'agent', memberId: 'A1', token: 'tok-agent' });
+  writeBinding(t.repo, { project: 'game', profile: 'bot' });
+  const err = await startUi({ cwd: t.repo, port: 0, open: false }).catch((e) => e);
+  expect(err.code).toBe('NEEDS_HUMAN');
+  expect(String(err.message)).toContain('matriarch login');
+  await expect(startUi({ cwd: t.repo, port: 0, open: false, profile: 'bot' })).rejects.toThrow('matriarch login');
+});

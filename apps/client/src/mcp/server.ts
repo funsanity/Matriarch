@@ -15,6 +15,9 @@ interface MeResponse {
 
 /** 按 /me 的项目角色注册工具；离线时只注册成员工具。启动时尽力同步一次。 */
 export async function createMcpServer(binding: Binding, opts: SessionOptions = {}): Promise<McpServer> {
+  if (binding.profile.kind !== 'agent') {
+    return setupServer(`MCP 始终以 Agent 成员身份连接，而当前仓库绑定的是人类档案「${binding.profile.name}」。请在终端运行：matriarch install --as <Agent 档案名>（或 matriarch bind --project ${binding.project} --profile <Agent 档案名>）；本地网页会自动用你的人类档案。`);
+  }
   try {
     await syncOnce(binding, { timeoutMs: opts.timeoutMs });
   } catch {
@@ -34,19 +37,19 @@ export async function createMcpServer(binding: Binding, opts: SessionOptions = {
   return server;
 }
 
-function unboundServer(cwd: string): McpServer {
+function setupServer(message: string): McpServer {
   const server = new McpServer({ name: 'matriarch', version: MCP_VERSION });
-  server.registerTool('matriarch_setup', { description: '团队记忆尚未在此仓库启用时的说明。', inputSchema: {} }, async () =>
-    ok(`当前目录（${cwd}）没有绑定团队记忆项目。请在终端运行：matriarch bind --project <项目代码> --profile <档案名>`),
-  );
+  server.registerTool('matriarch_setup', { description: '团队记忆尚未在此仓库正确启用时的说明。', inputSchema: {} }, async () => ok(message));
   return server;
 }
+
+const unboundServer = (cwd: string) => setupServer(`当前目录（${cwd}）没有绑定团队记忆项目。请在终端运行：matriarch bind --project <项目代码> --profile <Agent 档案名>`);
 
 /** stdio 入口：后台按 pollSeconds 同步（上传队列、更新索引）。 */
 export async function runMcp(cwd: string): Promise<void> {
   const binding = resolveBinding(cwd);
   const server = binding ? await createMcpServer(binding) : unboundServer(cwd);
-  if (binding) {
+  if (binding && binding.profile.kind === 'agent') {
     const loop = async () => {
       let next = 30;
       try {
