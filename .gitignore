@@ -45,3 +45,4 @@ npm-debug.log*
 
 # ---- 规划阶段的界面草图预览（临时）----
 .superpowers/
+.matriarch.json

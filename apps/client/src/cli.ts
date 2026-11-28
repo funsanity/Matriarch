@@ -1,0 +1,157 @@
+#!/usr/bin/env bun
+import { createInterface } from 'node:readline';
+import { parseArgs } from 'node:util';
+import { Api, ApiError, ApiUnavailable } from './api/client';
+import { bindingDirFor, resolveBinding, writeBinding } from './config/binding';
+import { matriarchHome } from './config/home';
+import { getProfile, loadProfiles, saveProfile } from './config/profiles';
+
+export interface CliIo {
+  cwd: string;
+  out(line: string): void;
+  err(line: string): void;
+  readSecret?(prompt: string): Promise<string>;
+}
+
+export type Command = (args: string[], io: CliIo) => Promise<number>;
+
+/** 后续任务注册的子命令（capture、search、hook、mcp、web…）。 */
+export const extraCommands = new Map<string, Command>();
+
+const HELP = `用法：matriarch <命令>
+
+  login --server <地址> --name <账号> [--profile <档案名>]   人类登录，保存档案
+  profile add --name <档案名> --token <令牌> --server <地址>   保存 Agent 档案
+  profile list                                                列出档案
+  bind --project <项目代码> --profile <档案名>                 绑定当前仓库
+  status                                                      查看绑定与连接状态`;
+
+function opts(args: string[], spec: Record<string, { type: 'string' | 'boolean' }>) {
+  return parseArgs({ args, options: spec, allowPositionals: true, strict: false }).values as Record<string, string | boolean | undefined>;
+}
+
+/** 终端无回显读取密码；非终端时读一行 stdin。 */
+export async function readSecretTty(prompt: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: !!process.stdin.isTTY });
+  const out = rl as unknown as { _writeToOutput?: (s: string) => void };
+  if (process.stdin.isTTY) {
+    process.stdout.write(prompt);
+    out._writeToOutput = () => {};
+  }
+  return new Promise((resolve) => {
+    rl.question(process.stdin.isTTY ? '' : prompt, (answer) => {
+      rl.close();
+      if (process.stdin.isTTY) process.stdout.write('\n');
+      resolve(answer);
+    });
+  });
+}
+
+function describeError(err: unknown): string {
+  if (err instanceof ApiUnavailable) return `服务端不可达：${err.message}`;
+  if (err instanceof ApiError) return `${err.code}：${err.message}`;
+  return err instanceof Error ? err.message : String(err);
+}
+
+const commands: Record<string, Command> = {
+  async login(args, io) {
+    const o = opts(args, { server: { type: 'string' }, name: { type: 'string' }, profile: { type: 'string' } });
+    if (typeof o.server !== 'string' || typeof o.name !== 'string') {
+      io.err('需要 --server 与 --name');
+      return 2;
+    }
+    const password = process.env.MATRIARCH_PASSWORD ?? (await (io.readSecret ?? readSecretTty)('密码：'));
+    try {
+      const res = await new Api({ server: o.server, token: '' }).post<{ token: string; member: { id: string; kind: 'human' | 'agent' } }>('/auth/login', { name: o.name, password });
+      const name = typeof o.profile === 'string' ? o.profile : 'me';
+      saveProfile({ name, server: o.server, kind: res.member.kind, memberId: res.member.id, token: res.token });
+      io.out(`已登录，档案「${name}」已保存到 ${matriarchHome()}`);
+      return 0;
+    } catch (err) {
+      io.err(`登录失败：${describeError(err)}`);
+      return 1;
+    }
+  },
+
+  async profile(args, io) {
+    const [sub, ...rest] = args;
+    if (sub === 'list') {
+      const ps = Object.values(loadProfiles());
+      if (ps.length === 0) io.out('还没有档案。用 matriarch login 或 matriarch profile add 添加。');
+      for (const p of ps) io.out(`${p.name}\t${p.kind === 'agent' ? 'Agent' : '人类'}\t${p.server}`);
+      return 0;
+    }
+    if (sub === 'add') {
+      const o = opts(rest, { name: { type: 'string' }, token: { type: 'string' }, server: { type: 'string' } });
+      if (typeof o.name !== 'string' || typeof o.token !== 'string' || typeof o.server !== 'string') {
+        io.err('需要 --name、--token 与 --server');
+        return 2;
+      }
+      try {
+        const me = await new Api({ server: o.server, token: o.token }).get<{ member: { id: string; kind: 'human' | 'agent'; name: string } }>('/me');
+        saveProfile({ name: o.name, server: o.server, kind: me.member.kind, memberId: me.member.id, token: o.token });
+        io.out(`档案「${o.name}」已保存（${me.member.name}）`);
+        return 0;
+      } catch (err) {
+        io.err(`保存失败：${describeError(err)}`);
+        return 1;
+      }
+    }
+    io.err(HELP);
+    return 2;
+  },
+
+  async bind(args, io) {
+    const o = opts(args, { project: { type: 'string' }, profile: { type: 'string' } });
+    if (typeof o.project !== 'string' || typeof o.profile !== 'string') {
+      io.err('需要 --project 与 --profile');
+      return 2;
+    }
+    if (!getProfile(o.profile)) {
+      io.err(`档案「${o.profile}」不存在，先用 matriarch profile list 查看`);
+      return 1;
+    }
+    const file = writeBinding(bindingDirFor(io.cwd), { project: o.project, profile: o.profile });
+    io.out(`已绑定：${file}`);
+    return 0;
+  },
+
+  async status(_args, io) {
+    const b = resolveBinding(io.cwd);
+    if (!b) {
+      io.out('当前目录未绑定项目。用 matriarch bind --project <代码> --profile <档案名> 绑定。');
+      return 0;
+    }
+    io.out(`项目：${b.project}\n档案：${b.profile.name}（${b.profile.kind === 'agent' ? 'Agent' : '人类'}）\n服务端：${b.profile.server}\n仓库：${b.repoRoot}`);
+    try {
+      const me = await new Api(b.profile, { timeoutMs: 2000 }).get<{ member: { name: string } }>('/me');
+      io.out(`连接：正常（${me.member.name}）`);
+    } catch (err) {
+      io.out(err instanceof ApiUnavailable ? '连接：服务端不可达（离线模式）' : `连接：${describeError(err)}`);
+    }
+    return 0;
+  },
+};
+
+export async function main(argv: string[], io: CliIo): Promise<number> {
+  const [cmd, ...rest] = argv;
+  if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') {
+    io.out(HELP);
+    return 0;
+  }
+  const fn = commands[cmd] ?? extraCommands.get(cmd);
+  if (!fn) {
+    io.err(`未知命令：${cmd}\n\n${HELP}`);
+    return 2;
+  }
+  return fn(rest, io);
+}
+
+if (import.meta.main) {
+  const code = await main(process.argv.slice(2), {
+    cwd: process.cwd(),
+    out: (s) => console.log(s),
+    err: (s) => console.error(s),
+  });
+  process.exit(code);
+}
