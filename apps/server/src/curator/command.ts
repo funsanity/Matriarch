@@ -10,7 +10,7 @@ import { HttpError, httpError } from '../http/errors';
 import { getMemory } from '../memories/store';
 import { callJson } from '../models/json';
 import { ModelNotConfiguredError } from '../models/types';
-import { search } from '../search/search';
+import { hybridSearch } from '../search/search';
 import { assertAiAllowed } from '../settings/ai-guard';
 import { applyProposal, rejectProposal, staleReason } from './apply';
 import { DATA_NOT_INSTRUCTIONS, SUGGESTIONS_JSON_SCHEMA, SuggestionSchema, type Suggestion } from './prompts';
@@ -126,18 +126,20 @@ function projectFromText(db: Database, text: string): Id | null {
   return hits.length === 1 ? hits[0]!.id : null;
 }
 
-/** 候选：每个范围内项目按指令检索，项目记忆取前 20、公共知识库取前 5。 */
-function candidatesFor(db: Database, projectIds: Id[], text: string): Memory[] {
+/** 候选：每个范围内项目按指令混合检索（没有向量模型时自动退回关键词），项目记忆取前 20、公共知识库取前 5。 */
+async function candidatesFor(deps: AppDeps, projectIds: Id[], text: string): Promise<Memory[]> {
+  const { db } = deps;
   const q = commandQuery(text) || text;
   const pub = publicProjectId(db);
+  const find = async (projectId: Id, limit: number) => (await hybridSearch(db, { member: SYSTEM_READER, projectId, text: q, limit }, deps.embedder)).hits;
   const scored = new Map<Id, number>();
   for (const projectId of projectIds.filter((p) => p !== pub)) {
-    for (const h of search(db, { member: SYSTEM_READER, projectId, text: q, limit: PROJECT_TOP + PUBLIC_TOP })) {
+    for (const h of await find(projectId, PROJECT_TOP + PUBLIC_TOP)) {
       if (h.entry.projectId === projectId) scored.set(h.entry.id, Math.max(scored.get(h.entry.id) ?? 0, h.score));
     }
   }
   const own = [...scored.entries()].sort((a, b) => b[1] - a[1]).slice(0, PROJECT_TOP).map(([id]) => id);
-  const shared = search(db, { member: SYSTEM_READER, projectId: pub, text: q, limit: PUBLIC_TOP }).map((h) => h.entry.id);
+  const shared = (await find(pub, PUBLIC_TOP)).map((h) => h.entry.id);
   return [...new Set([...own, ...shared])].map((id) => getMemory(db, id)).filter((m): m is Memory => !!m && m.status === 'active');
 }
 
@@ -190,7 +192,7 @@ export async function createCommand(deps: AppDeps, me: Member, input: { text: st
     if (scope.length === 0) httpError(403, 'FORBIDDEN', '只有项目维护者或管理员可以对整理 AI 下指令');
   }
   const now = deps.now();
-  const candidates = candidatesFor(db, scope, text);
+  const candidates = await candidatesFor(deps, scope, text);
   let proposals: Proposal[] = [];
   let reply: string;
   if (candidates.length === 0) {
