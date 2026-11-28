@@ -87,3 +87,13 @@ test('会话开始注入的收藏不算避坑（它们没有针对本次操作�
   expect(v.avoided).toEqual([]);
   expect(v.missed).toEqual([]);
 });
+
+test('漏召回项附带会话上下文（任务描述与改过的文件）；没有上下文时不带', () => {
+  const m = entryWith({ errorSignatures: [ERR] });
+  const runs = [run(3, 'npm test', 1, ERR)];
+  const v = judgeSession(trace({ runs, context: { task: '修一下顶栏', files: ['src/TopBar.ts'] } }), [m]);
+  expect(v.missed[0]).toMatchObject({ memoryId: m.id, task: '修一下顶栏', files: ['src/TopBar.ts'] });
+  const bare = judgeSession(trace({ runs }), [m]);
+  expect(bare.missed[0]!.task).toBeUndefined();
+  expect(bare.missed[0]!.files).toBeUndefined();
+});

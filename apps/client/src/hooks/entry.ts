@@ -6,7 +6,8 @@ import { safeName } from '../local/fs';
 import * as claude from './claude';
 import * as codex from './codex';
 import { formatInjection, recallFor } from './recall';
-import { loadState, saveState } from './state';
+import { toRepoPath } from '@matriarch/shared/triggers';
+import { loadState, notePrompt, noteFiles, saveState, sessionContext } from './state';
 import { toolRunFrom, type HookInput } from './transcript';
 
 export type HookTool = 'claude' | 'codex';
@@ -34,11 +35,13 @@ export async function handleHook(tool: HookTool, eventName: string, input: HookI
       const run = toolRunFrom({ ...input, hook_event_name: event });
       if (run) state.runs.push(run);
     }
+    if (internal.kind === 'prompt') notePrompt(state, internal.text);
+    if (internal.kind === 'pre-edit') noteFiles(state, internal.paths.map((p) => toRepoPath(p, binding.repoRoot)).filter((p): p is string => !!p));
 
     if (internal.kind === 'session-end') {
       let out = '';
       if (index.projectId) {
-        const verdict = judgeSession({ runs: state.runs, recalls: state.recalls, feedback: [], endedNormally: true }, index.entries());
+        const verdict = judgeSession({ runs: state.runs, recalls: state.recalls, feedback: [], endedNormally: true, context: sessionContext(state) }, index.entries());
         const fingerprint = JSON.stringify(verdict);
         const meaningful = verdict.failThenFix || verdict.avoided.length || verdict.missed.length;
         if (meaningful && fingerprint !== state.lastReport) {

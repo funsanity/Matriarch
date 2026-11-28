@@ -124,6 +124,21 @@ test('同一记忆同时收到错误反馈、证据失效、版本不符 → 只
   expect(cur.requests[0]!.user).toContain('cocos-creator 3.7.2 → 3.8.0');
 });
 
+test('依赖升级上报的版本不符事件 → 触发复审，提示里含包名、from/to 与适用范围', async () => {
+  const { db, ms } = await setup(1);
+  const u = await ctx.human('U', 'member');
+  const payload = { pkg: 'cocos-creator', from: '3.7.2', to: '3.8.0', range: '3.7.x', reason: 'upgrade' };
+  expect((await u.bot.post('/events', { type: 'version-mismatch', memoryId: ms[0]!.id, payload })).status).toBe(200);
+  const ev = db.query("select payload from events where type = 'version-mismatch'").get() as any;
+  expect(JSON.parse(ev.payload)).toMatchObject(payload);
+  const cur = installCurator();
+  expect(await drainTriggers(ctx.s.deps)).toBe(1);
+  const user = cur.requests[0]!.user;
+  expect(user).toContain('依赖升级');
+  expect(user).toContain('cocos-creator 3.7.2 → 3.8.0');
+  expect(user).toContain('3.7.x');
+});
+
 test('AI 暂停时触发保持 queued，恢复后 drain 处理', async () => {
   const { db, ms } = await setup(1);
   installCurator();

@@ -1,5 +1,6 @@
 import type { Id, Notification, RecallEntry } from '@matriarch/shared/types';
 import { Api } from '../api/client';
+import { detectUpgrades } from '../check/deps';
 import type { Binding } from '../config/binding';
 import { homePath } from '../config/home';
 import { dropCached } from './cache';
@@ -99,6 +100,12 @@ export async function syncOnce(binding: Binding, opts: { timeoutMs?: number } = 
   }
   index.save();
   appendInbox(res.notifications.map((n) => ({ ...n, profile: binding.profile.name, project: binding.project })));
+  try {
+    // 依赖升级检测：绑定旧版本的记忆上报版本不符（服务端触发复审），并立即上传
+    if (detectUpgrades(binding, index).reported.length) await flushQueue(api, binding.profile.name);
+  } catch {
+    // 检测或上传失败不影响同步；未上传的留在队列里下次再传
+  }
   return { notifications: res.notifications.length, changed };
 }
 

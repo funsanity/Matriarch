@@ -72,6 +72,8 @@ export function applyProposal(db: Database, proposal: Proposal, actor: Actor, no
         break;
     }
     closeEventsFor(db, first, 'review-suggestion', 'apply', decider(actor) ?? 'system', now, `review-suggestion:${p.id}`);
+    // 漏召回改写生效 → 该记忆的漏召回事件随之关闭
+    if (p.kind === 'relearn') closeEventsFor(db, first, 'missed-recall', 'relearn', decider(actor) ?? 'system', now);
     return setProposalStatus(db, p.id, 'applied', { auditId, decidedBy: decider(actor), now });
   })();
 }

@@ -147,7 +147,11 @@ export interface ReviewRunSummary {
   potentialReduction: number;
   modelCalls: number;
 }
-export interface ReviewScope { projectId?: Id; typeId?: Id; healthBelow?: number; ids?: Id[]; reason?: string }
+export interface ReviewScope {
+  projectId?: Id; typeId?: Id; healthBelow?: number; ids?: Id[]; reason?: string;
+  /** 漏召回改写（触发型运行）：来源 missed-recall 事件。 */
+  relearn?: { eventId: Id };
+}
 export interface ReviewRun {
   id: Id;
   kind: ReviewRunKind;

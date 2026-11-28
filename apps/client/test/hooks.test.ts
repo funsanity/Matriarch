@@ -139,3 +139,30 @@ test('进程级：未绑定目录退出 0 无输出；故意 sleep 3 秒的桩�
   expect(slow.out).toBe('');
   expect(slow.ms).toBeLessThan(1500);
 });
+
+test('会话状态记录前 3 条提示词（各 ≤ 500 字）与改过的仓库相对路径；session-end 上报的 missed 带上', async () => {
+  const ERR = "TypeError: Cannot read properties of undefined (reading 'width')";
+  seedIndex([entry('x1', { title: '宽度未定义', triggers: { files: [], errorSignatures: [ERR], keywords: [] } })]);
+  const long = '长'.repeat(800);
+  for (const p of ['修一下顶栏的布局', long, '第三条', '第四条不记']) await run('UserPromptSubmit', { prompt: p });
+  const edit = (p: string) => run('PreToolUse', { tool_name: 'Edit', tool_input: { file_path: p } });
+  await edit(join(t.repo, 'assets/ui/TopBar.ts'));
+  await edit(join(t.repo, 'assets/ui/TopBar.ts'));
+  await edit(resolve(t.root, 'outside/a.ts'));
+  for (let i = 0; i < 25; i++) await edit(join(t.repo, `src/f${i}.ts`));
+  await run('PostToolUseFailure', { tool_name: 'Bash', tool_input: { command: 'npm test' }, error: `Exit code 1\n${ERR}` });
+  await run('Stop', {});
+  const reports = queued('report');
+  expect(reports).toHaveLength(1);
+  const missed = reports[0].body.verdict.missed;
+  expect(missed.map((m: any) => m.memoryId)).toEqual(['x1']);
+  expect(missed[0].task).toContain('修一下顶栏的布局');
+  expect(missed[0].task).toContain('第三条');
+  expect(missed[0].task).not.toContain('第四条不记');
+  expect(missed[0].task).toContain('长'.repeat(500));
+  expect(missed[0].task).not.toContain('长'.repeat(501));
+  expect(missed[0].files[0]).toBe('assets/ui/TopBar.ts');
+  expect(missed[0].files).toHaveLength(20);
+  expect(new Set(missed[0].files).size).toBe(20);
+  expect(missed[0].files.some((f: string) => f.includes('outside'))).toBe(false);
+});
