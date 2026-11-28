@@ -2,9 +2,9 @@ import { afterEach, expect, test } from 'bun:test';
 import { formatRunSummary } from '@matriarch/shared/review-summary';
 import { getTypeByName } from '../src/catalog/types';
 import { recomputeHealth } from '../src/curator/health';
-import { getRun } from '../src/curator/runs';
+import { createRun, EMPTY_SUMMARY, finishRun, getRun } from '../src/curator/runs';
 import { estimateRun, selectScheduled, tickScheduler } from '../src/curator/scheduler';
-import { drainTriggers, enqueueTrigger } from '../src/curator/triggers';
+import { drainTriggers, enqueueTrigger, recoverRuns } from '../src/curator/triggers';
 import { raiseEvent } from '../src/events/service';
 import { getMemory, insertMemory } from '../src/memories/store';
 import type { ModelRequest } from '../src/models/types';
@@ -149,4 +149,43 @@ test('AI 暂停时触发保持 queued，恢复后 drain 处理', async () => {
   expect((db.query("select status from review_runs where kind = 'trigger'").get() as any).status).toBe('queued');
   setAiPaused(db, false, human);
   expect(await drainTriggers(ctx.s.deps)).toBe(1);
+});
+
+test('I3 启动恢复：running 的触发型运行回到 queued，其他种类标 failed「服务重启中断」', async () => {
+  const { db, ms } = await setup(1);
+  const now = new Date();
+  const t = createRun(db, 'trigger', { ids: [ms[0]!.id], reason: 'x' }, null, 1, now, { status: 'running', memoryId: ms[0]!.id });
+  const man = createRun(db, 'manual', { projectId: ctx.project.id }, null, 1, now);
+  const done = finishRun(db, createRun(db, 'scheduled', {}, null, 1, now).id, { ...EMPTY_SUMMARY, suggestions: {} }, now);
+  expect(recoverRuns(db, now)).toBe(2);
+  expect(getRun(db, t.id)!.status).toBe('queued');
+  expect(getRun(db, man.id)).toMatchObject({ status: 'failed', error: '服务重启中断' });
+  expect(getRun(db, man.id)!.finishedAt).toBeTruthy();
+  expect(getRun(db, done.id)!.status).toBe('done');
+  installCurator();
+  expect(await drainTriggers(ctx.s.deps)).toBe(1);
+  expect(getRun(db, t.id)!.status).toBe('done');
+});
+
+test('I3 去重：运行超过 30 分钟仍 running 的触发视为已死，可重新排队', async () => {
+  const { db, ms } = await setup(1);
+  const id = ms[0]!.id;
+  const now = new Date();
+  const dead = createRun(db, 'trigger', { ids: [id], reason: 'x' }, null, 1, new Date(now.getTime() - 31 * 60_000), { status: 'running', memoryId: id });
+  const fresh = enqueueTrigger(db, id, '再来一次', now);
+  expect(fresh).toBeTruthy();
+  expect(getRun(db, dead.id)!.status).toBe('failed');
+  // 刚开始运行的（< 30 分钟）仍然去重
+  db.run("update review_runs set status = 'running', started_at = ? where id = ?", [new Date(now.getTime() - 5 * 60_000).toISOString(), fresh!]);
+  expect(enqueueTrigger(db, id, '又一次', now)).toBeNull();
+});
+
+test('I3 drain 开始运行时记录开始时间（started_at 为开始运行的时刻）', async () => {
+  const { db, ms } = await setup(1);
+  installCurator();
+  const old = new Date(Date.now() - 3600_000);
+  const runId = enqueueTrigger(db, ms[0]!.id, '测试', old)!;
+  const t0 = Date.now();
+  await drainTriggers(ctx.s.deps);
+  expect(Date.parse(getRun(db, runId)!.startedAt)).toBeGreaterThanOrEqual(t0 - 1000);
 });

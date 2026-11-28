@@ -10,7 +10,7 @@ import { purgeExpiredDrafts } from './pipeline/generate';
 import { tickBrief } from './curator/brief';
 import { recomputeHealth } from './curator/health';
 import { tickScheduler } from './curator/scheduler';
-import { drainTriggers, onTriggerQueued } from './curator/triggers';
+import { drainTriggers, onTriggerQueued, recoverRuns } from './curator/triggers';
 import { drainQueue, resumeQueue } from './pipeline/queue';
 import { purgeOldReads } from './reads/retention';
 import { builtinFakeEmbedder, localEmbedder } from './search/embed';
@@ -22,6 +22,8 @@ const config = loadServerConfig(process.env);
 mkdirSync(config.dataDir, { recursive: true });
 const db = openDb(join(config.dataDir, 'matriarch.sqlite'));
 seed(db);
+// 上次进程留下的 running 复审：触发型重新排队，其他标为失败（服务重启中断）
+recoverRuns(db);
 const models = dbModelRegistry(db, { tmpBase: join(config.dataDir, 'tmp'), fakeDir: process.env.MATRIARCH_FAKE_MODELS });
 const deps: AppDeps = { db, now: () => new Date(), publicUrl: config.publicUrl, models, embedder: null };
 const app = createApp(deps);
