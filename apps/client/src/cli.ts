@@ -117,6 +117,11 @@ const commands: Record<string, Command> = {
     return 0;
   },
 
+  async hook(args) {
+    const { runHookProcess } = await import('./hooks/entry');
+    return runHookProcess(args[0] ?? '', args[1] ?? '');
+  },
+
   async mcp(_args, io) {
     const { runMcp } = await import('./mcp/server');
     await runMcp(io.cwd);

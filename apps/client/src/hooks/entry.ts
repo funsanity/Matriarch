@@ -1,0 +1,97 @@
+import { judgeSession } from '@matriarch/shared/session-judge';
+import { resolveBinding } from '../config/binding';
+import { enqueue } from '../local/queue';
+import { RecallIndex } from '../local/recall-index';
+import { safeName } from '../local/fs';
+import * as claude from './claude';
+import * as codex from './codex';
+import { formatInjection, recallFor } from './recall';
+import { loadState, saveState } from './state';
+import { toolRunFrom, type HookInput } from './transcript';
+
+export type HookTool = 'claude' | 'codex';
+export const HOOK_BUDGET_MS = 1200;
+
+const INTRO = '[Matriarch] 本项目已接入团队记忆：遇到不熟悉的代码或报错时可用 search_memory 检索；问题解决并验证后用 capture_memory 记录。';
+
+/** 处理一次 hook 调用，返回要写到 stdout 的内容（可能为空）。只读本地，不访问服务端。 */
+export async function handleHook(tool: HookTool, eventName: string, input: HookInput): Promise<string> {
+  try {
+    const adapter = tool === 'codex' ? codex : claude;
+    const event = eventName || String(input?.hook_event_name ?? '');
+    if (!input || typeof input !== 'object' || typeof input.session_id !== 'string' || !input.session_id) return '';
+    const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
+    const binding = resolveBinding(cwd);
+    if (!binding) return '';
+    const internal = adapter.toInternal(event, { ...input, hook_event_name: event }, cwd);
+    if (!internal) return '';
+    const sessionKey = `${tool}-${safeName(input.session_id)}`;
+    const index = RecallIndex.load(binding.project);
+    const state = loadState(sessionKey);
+    const toolName = tool === 'claude' ? 'claude-code' : 'codex';
+
+    if (internal.kind === 'post-tool') {
+      const run = toolRunFrom({ ...input, hook_event_name: event });
+      if (run) state.runs.push(run);
+    }
+
+    if (internal.kind === 'session-end') {
+      let out = '';
+      if (index.projectId) {
+        const verdict = judgeSession({ runs: state.runs, recalls: state.recalls, feedback: [], endedNormally: true }, index.entries());
+        const fingerprint = JSON.stringify(verdict);
+        const meaningful = verdict.failThenFix || verdict.avoided.length || verdict.missed.length;
+        if (meaningful && fingerprint !== state.lastReport) {
+          enqueue('report', { sessionKey, tool: toolName, projectId: index.projectId, verdict }, binding.profile.name);
+          state.lastReport = fingerprint;
+        }
+        const ftf = verdict.failThenFix;
+        if (ftf && input.stop_hook_active !== true && !state.hinted.includes(ftf.command)) {
+          state.hinted.push(ftf.command);
+          out = adapter.stopOutput(event, `[Matriarch] 本次会话先失败后修好：${ftf.command}。若问题已解决且已验证，请调用 capture_memory 记录（diff_scope 按实际改动选择）；未验证则无需记录。`);
+        }
+      }
+      saveState(sessionKey, state);
+      return out;
+    }
+
+    const records = recallFor(internal, { binding, state, index });
+    let text = formatInjection(records, index.entries());
+    if (records.length) {
+      state.recalls.push(...records);
+      state.injectedIds.push(...records.map((r) => r.memoryId));
+      enqueue('reads', {
+        projectId: index.projectId ?? undefined,
+        entries: [{ sessionKey, tool: toolName, at: new Date().toISOString(), kind: 'inject', memoryIds: records.map((r) => r.memoryId), reason: records[0]!.reason, recallKind: records[0]!.kind }],
+      }, binding.profile.name);
+    }
+    if (internal.kind === 'session-start' && index.projectId) text = text ? `${INTRO}\n${text}` : INTRO;
+    saveState(sessionKey, state);
+    return adapter.contextOutput(event, text);
+  } catch {
+    return '';
+  }
+}
+
+/** 进程入口：总预算 1.2 秒（含启动约 1.5 秒内），超时或任何异常 → 无输出、退出 0。 */
+export async function runHookProcess(tool: string, eventName: string): Promise<never> {
+  const timer = setTimeout(() => process.exit(0), HOOK_BUDGET_MS);
+  try {
+    if (tool !== 'claude' && tool !== 'codex') process.exit(0);
+    const raw = await Bun.stdin.text();
+    const delay = Number(process.env.MATRIARCH_HOOK_TEST_DELAY_MS ?? 0);
+    if (delay > 0) await Bun.sleep(delay);
+    let input: HookInput;
+    try {
+      input = JSON.parse(raw);
+    } catch {
+      process.exit(0);
+    }
+    const out = await handleHook(tool, eventName, input);
+    clearTimeout(timer);
+    if (out) process.stdout.write(`${out}\n`);
+  } catch {
+    // 吞掉一切异常
+  }
+  process.exit(0);
+}

@@ -19,6 +19,7 @@ interface IndexFile {
   pollSeconds?: number;
   aiPaused?: boolean;
   syncedAt?: string;
+  favoriteIds?: Id[];
 }
 
 function isEntry(e: any): e is RecallEntry {
@@ -33,6 +34,8 @@ export class RecallIndex {
   pollSeconds: number;
   aiPaused: boolean;
   syncedAt: string | null;
+  /** 本人（Agent 含负责人）的收藏，用于会话开始与提示词召回。 */
+  favoriteIds: Id[];
   private readonly map: Map<Id, RecallEntry>;
 
   private constructor(readonly project: string, f: IndexFile) {
@@ -44,6 +47,7 @@ export class RecallIndex {
     this.pollSeconds = typeof f.pollSeconds === 'number' ? f.pollSeconds : 30;
     this.aiPaused = f.aiPaused === true;
     this.syncedAt = typeof f.syncedAt === 'string' ? f.syncedAt : null;
+    this.favoriteIds = Array.isArray(f.favoriteIds) ? f.favoriteIds.filter((x) => typeof x === 'string') : [];
   }
 
   static file(project: string): string {
@@ -89,6 +93,7 @@ export class RecallIndex {
       pollSeconds: this.pollSeconds,
       aiPaused: this.aiPaused,
       syncedAt: this.syncedAt ?? undefined,
+      favoriteIds: this.favoriteIds,
     } satisfies IndexFile);
   }
 }

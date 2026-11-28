@@ -76,6 +76,13 @@ export async function syncOnce(binding: Binding, opts: { timeoutMs?: number } = 
   index.pollSeconds = res.pollSeconds;
   index.aiPaused = res.aiPaused;
   index.syncedAt = new Date().toISOString();
+  try {
+    const favs = await api.get<{ entries: RecallEntry[] }>('/favorites', { project: projectId, limit: 20 });
+    index.favoriteIds = favs.entries.map((e) => e.id);
+    index.apply({ upserts: favs.entries.filter((e) => !index.get(e.id)), removed: [] });
+  } catch {
+    // 收藏列表拉取失败不影响同步
+  }
   index.save();
   appendInbox(res.notifications.map((n) => ({ ...n, profile: binding.profile.name, project: binding.project })));
   return { notifications: res.notifications.length, changed };

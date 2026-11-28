@@ -1,0 +1,12 @@
+[
+  { "hook_event_name": "SessionStart", "session_id": "fx-1", "source": "startup" },
+  { "hook_event_name": "PostToolUseFailure", "session_id": "fx-1", "tool_name": "Bash",
+    "tool_input": { "command": "npm test -- src/net/Retry.test.ts" },
+    "error": "Exit code 1\nFAIL src/net/Retry.test.ts\n  ● retry › gives up after 3 attempts\n    Error: expected 3 calls, received 4" },
+  { "hook_event_name": "PostToolUse", "session_id": "fx-1", "tool_name": "Edit",
+    "tool_input": { "file_path": "__REPO__/src/net/Retry.ts" }, "tool_response": {} },
+  { "hook_event_name": "PostToolUse", "session_id": "fx-1", "tool_name": "Bash",
+    "tool_input": { "command": "npm test -- src/net/Retry.test.ts" },
+    "tool_response": { "stdout": "PASS src/net/Retry.test.ts\nTests: 3 passed", "stderr": "", "interrupted": false } },
+  { "hook_event_name": "Stop", "session_id": "fx-1", "stop_hook_active": false }
+]
