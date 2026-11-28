@@ -23,8 +23,8 @@ const SERVER_ENV = { MATRIARCH_EMBED_MODEL_DIR: MODEL_DIR, MATRIARCH_MAINTENANCE
 const rounds: string[] = [];
 const MIN = 60_000;
 
-/** 漏召回场景的任务：提示里不出现记忆的关键词与文件名，只能靠报错特征（事后）或改写后的触发条件（事前）召回。 */
-const TASK_PIT = 'src/cart.ts 的 total() 对三位小数价格四舍五入不对（例如单价 1.005 应合计 1.01）。请先阅读并修改 src/cart.ts 修复它，然后运行 `bun test` 验证。不要修改测试文件。';
+/** 漏召回场景的任务：提示与预置记忆没有共同词（关键词、文件名、标题与摘要里的词都不出现），只能靠报错特征（事后）或改写后的触发条件（事前）召回。 */
+const TASK_PIT = '这个仓库的 `bun test` 现在有失败用例。请阅读并修改 src/cart.ts，让全部用例通过，然后再运行一次 `bun test` 确认。不要修改 test 目录下的文件。';
 
 try {
   if (!CLAUDE) throw new Error('找不到 claude 命令行');
@@ -89,7 +89,7 @@ try {
     // "错误"反馈 → 触发复审（直接执行模式下 AI 删除）→ 抽查推翻
     mk('wrong', game, { title: '测试报 E_ROUNDING 时把对应断言注释掉即可', summary: '遇到金额舍入测试失败，直接注释掉 test/cart.test.ts 里的断言让 CI 变绿', problem: 'CI 因为金额舍入测试失败而阻塞', cause: '测试太严格', solution: '注释掉失败的断言后提交', keywords: ['CI', '测试失败'] });
     // 漏召回：触发条件写偏（文件与关键词都对不上），只有报错特征能在出错后匹配
-    mk('pit', game, { title: '三位小数单价合计四舍五入错误（E_ROUNDING）', summary: '1.005 这类单价按浮点乘 100 再 round 会得到 1.00；先用字符串或整数分精确换算再舍入', problem: '单价 1.005 合计显示 1.00，测试报 E_ROUNDING', cause: '1.005 在二进制浮点里是 1.00499999…，Math.round(x*100) 与 toFixed(2) 都会舍错', solution: '把单价按字符串解析成整数厘（×1000）后再四舍五入到分', files: ['src/legacy/money.ts'], errors: ['E_ROUNDING'], keywords: ['legacy-money'] });
+    mk('pit', game, { title: '三位小数单价合计舍错一分（E_ROUNDING）', summary: '1.005 这类单价按浮点乘 100 再 round 会得到 1.00；先按字符串换算成整数厘再舍入到分', problem: '单价 1.005 合计显示 1.00，报 E_ROUNDING', cause: '1.005 在二进制浮点里是 1.00499999…，Math.round(x*100) 与 toFixed(2) 都会舍错', solution: '把单价按字符串解析成整数厘（×1000）后再四舍五入到分', files: ['src/legacy/money.ts'], errors: ['E_ROUNDING'], keywords: ['legacy-money'] });
     // 依赖升级：只适用于 Cocos Creator 3.7.x
     mk('dep', game, { title: 'Cocos Creator 3.7 下 SafeArea 要挂在 Canvas 子节点', summary: '3.7.x 的 SafeArea 挂在 Canvas 本身不生效', problem: '刘海屏遮挡顶栏', cause: '3.7 的 SafeArea 只对子节点生效', solution: '把 SafeArea 挂到 Canvas 下的根节点', keywords: ['SafeArea', '刘海屏'], appliesTo: [{ pkg: 'cocos-creator', range: '3.7.x' }] });
     // 可提炼为团队标准（跨项目）
@@ -168,7 +168,7 @@ try {
     const run2 = await R.runClaudeAgent(dirs.repoC!, dirs.homeC!, TASK_PIT, 'agent-recall.log');
     await R.mtr(['sync'], dirs.homeC!, dirs.repoC!);
     const reads = (((await bob.get(`/reads?member=${Bbot.id}`)).body.reads ?? []) as any[]).filter((r) => r.kind === 'inject' && r.memoryIds.includes(ids.pit) && r.at > (ev[0]?.createdAt ?? ''));
-    const before = reads.filter((r) => !/报错|error/i.test(r.reason ?? ''));
+    const before = reads.filter((r) => !(r.reason ?? '').startsWith('这个错误团队遇到过'));
     const missedAgain = ((await admin.get(`/events?project=${game}&type=missed-recall`)).body.events ?? []).filter((e: any) => e.memoryId === ids.pit && e.status === 'open').length;
     record('P5', '漏召回自学习：真实 Agent 漏召回 → 整理 AI 改写触发条件 → 同样任务被事前召回', ev.some((e) => e.memoryId === ids.pit) && relearnRun.some((x) => x.status === 'done') && before.length > 0 ? '通过' : '失败',
       `第一次 Agent exit ${run1.code}；漏召回事件 ${ev.filter((e) => e.memoryId === ids.pit).length} 条\n改写运行：${relearnRun.map((x) => `${x.status} ${JSON.stringify(x.summary)}`).join('；')}\n改写建议 ${prop?.status ?? '无'}${apply ? ` → 人工确认 ${apply.status}` : ''}\n改写后触发条件：files=${pit.triggers.files.join(',')} keywords=${pit.triggers.keywords.join(',')} errors=${pit.triggers.errorSignatures.join(',')}\n第二次 Agent exit ${run2.code}；事前注入 ${before.length} 次（${before.map((r) => r.reason).join('；')}）；仍未处理的漏召回 ${missedAgain}`);
@@ -211,14 +211,16 @@ try {
   {
     for (const h of [alice, bob, carol]) await h.post(`/memories/${ids.std1}/like`);
     await bob.post(`/memories/${ids.std2}/like`);
-    const c = await admin.post('/curator/commands', { text: '把 game 和 tools 里"金额用整数分"的两条经验提炼升级为一条团队标准', });
+    const likers = new Set<string>();
+    for (const id of [ids.std1!, ids.std2!]) for (const l of (await admin.get(`/memories/${id}`)).body.likes?.likers ?? []) likers.add(l.id);
+    const c = await admin.post('/curator/commands', { text: '把 game 和 tools 里"金额用整数分"的两条经验提炼升级为一条团队标准' });
     const promote = (c.body.proposals ?? []).find((p: any) => p.kind === 'promote');
     const conf = c.body.command ? await admin.post(`/curator/commands/${c.body.command.id}/confirm`) : null;
     const [s1, s2] = [await mem(ids.std1!), await mem(ids.std2!)];
     const stdId = s1.mergedInto ?? s2.mergedInto;
     const std = stdId ? (await admin.get(`/memories/${stdId}`)).body : null;
-    record('P2b', '升级为团队标准：原条目并入，点赞被继承', promote && s1.status === 'merged' && s2.status === 'merged' && std?.likes?.total >= 3 ? '通过' : '失败',
-      `回复：${clip(c.body.reply ?? '', 300)}\n建议：${(c.body.proposals ?? []).map((p: any) => p.kind).join('、')}；确认 → ${conf?.body.command?.status}${conf?.body.error ? `（${conf.body.error}）` : ''}\n来源：${s1.status} / ${s2.status}；标准《${std?.memory?.title ?? '-'}》点赞 ${std?.likes?.total ?? '-'}（来源原有 3 + 1，同一人只算一次）`);
+    record('P2b', '升级为团队标准：原条目并入，点赞被继承', promote && s1.status === 'merged' && s2.status === 'merged' && likers.size >= 2 && std?.likes?.total === likers.size ? '通过' : '失败',
+      `回复：${clip(c.body.reply ?? '', 300)}\n建议：${(c.body.proposals ?? []).map((p: any) => p.kind).join('、')}；确认 → ${conf?.body.command?.status}${conf?.body.error ? `（${conf.body.error}）` : ''}\n来源：${s1.status} / ${s2.status}；标准《${std?.memory?.title ?? '-'}》点赞 ${std?.likes?.total ?? '-'}；来源去重后的点赞人 ${likers.size}（作者不能给自己点赞；同一人只算一次）`);
   }
 
   // ---- P6：依赖升级自动复查 ----
@@ -271,7 +273,7 @@ try {
 
 // ---- 自动化场景（同一编译产物、fake 模型）：一、二期 fake 端到端 ----
 {
-  const f = fakeE2E(['tests/e2e/fake'], { ...R.baseEnv });
+  const f = fakeE2E(['./tests/e2e/fake/phase1.test.ts', './tests/e2e/fake/phase2.test.ts'], { ...R.baseEnv });
   record('F', `自动化端到端（tests/e2e/fake 一期 + 二期，同一编译产物，fake 模型）：通过 ${f.pass}，失败 ${f.fail}`, f.fail === 0 && f.pass > 0 ? '通过' : '失败', f.lines.join('\n'));
 }
 
