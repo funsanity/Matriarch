@@ -31,6 +31,9 @@ const HELP = `用法：matriarch <命令>
   sessions                                                    列出本仓库的 Agent 会话
   personal [share <文件>]                                     个人记忆（仅本机）
   inbox [save <消息ID>]                                       消息中心；退回的候选可存为个人记忆
+  events [--type <类型>] [--all]                              列出本项目待处理事件（维护者）
+  events resolve <事件ID> approve|reject|dismiss|recycle|note [--note <说明>]
+                                                              处理事件
   sync                                                        立即同步（上传读取记录与会话报告，更新本地召回索引与消息）
   submit-diff --base <sha> --head <sha>                       CI 兜底提交（环境变量档案）
   install claude|codex [--as <档案名>] [--project <代码>]     在项目级配置中接入 Agent 工具（MCP、hook、入口规则）
@@ -264,6 +267,49 @@ const commands: Record<string, Command> = {
       return await new Promise<number>((resolve) => process.once('SIGINT', () => { ui.stop(); resolve(0); }));
     } catch (err) {
       io.err(describeError(err));
+      return 1;
+    }
+  },
+
+  async events(args, io) {
+    const b = resolveBinding(io.cwd);
+    if (!b) {
+      io.err('当前目录未绑定项目');
+      return 1;
+    }
+    const o = opts(args, { type: { type: 'string' }, all: { type: 'boolean' }, note: { type: 'string' } });
+    const pos = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && ['--type', '--note'].includes(args[i - 1]!)));
+    const api = new Api(b.profile, { timeoutMs: 10_000 });
+    try {
+      if (pos[0] === 'resolve') {
+        const [, id, action] = pos;
+        const ACTIONS = ['approve', 'reject', 'dismiss', 'recycle', 'note'];
+        if (!id || !action || !ACTIONS.includes(action)) {
+          io.err(`用法：matriarch events resolve <事件ID> ${ACTIONS.join('|')} [--note <说明>]`);
+          return 2;
+        }
+        await api.post(`/events/${encodeURIComponent(id)}/resolve`, { action, ...(typeof o.note === 'string' ? { note: o.note } : {}) });
+        io.out(`已处理事件 ${id}（${action}）`);
+        return 0;
+      }
+      const { RecallIndex } = await import('./local/recall-index');
+      const { resolveProjectId } = await import('./local/sync');
+      const index = RecallIndex.load(b.project);
+      const projectId = await resolveProjectId(api, index);
+      index.save();
+      const query: Record<string, string> = { project: projectId, ...(o.all ? { open: 'all' } : {}), ...(typeof o.type === 'string' ? { type: o.type } : {}) };
+      const { events } = await api.get<{ events: { id: string; type: string; status: string; memoryTitle: string | null; createdAt: string; payload: unknown }[] }>('/events', query);
+      if (events.length === 0) {
+        io.out(o.all ? '没有事件。' : '没有待处理事件。');
+        return 0;
+      }
+      for (const e of events) {
+        const detail = JSON.stringify(e.payload ?? {}).slice(0, 160);
+        io.out(`${e.id}  ${e.type}${e.status === 'open' ? '' : `（${e.status}）`}  ${e.createdAt.slice(0, 16).replace('T', ' ')}  ${e.memoryTitle ? `《${e.memoryTitle}》` : ''}\n    ${detail}`);
+      }
+      return 0;
+    } catch (err) {
+      io.err(`操作失败：${describeError(err)}`);
       return 1;
     }
   },
