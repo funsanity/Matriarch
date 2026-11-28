@@ -26,7 +26,7 @@ export const BATCH = 5;
 export const modelCallsFor = (count: number): number => Math.ceil(count / BATCH);
 
 /** 只用于检索相似记忆的系统身份（不读收藏、不记读取）。 */
-const SYSTEM_READER: Member = {
+export const SYSTEM_READER: Member = {
   id: 'system:curator', name: 'curator', kind: 'human', ownerId: null, isAdmin: true, disabled: false, gitEmails: [], isDefaultAgent: false, usingDefaultPassword: false,
 };
 
@@ -43,7 +43,7 @@ function readsCount(db: Database, id: Id): number {
   return (db.query('select count(*) n from read_logs r, json_each(r.memory_ids) j where j.value = ?').get(id) as { n: number }).n;
 }
 
-function describe(db: Database, m: Memory, withStats: boolean): Record<string, unknown> {
+export function describe(db: Database, m: Memory, withStats: boolean): Record<string, unknown> {
   const base: Record<string, unknown> = {
     type: getType(db, m.typeId)?.name ?? '',
     status: m.status,

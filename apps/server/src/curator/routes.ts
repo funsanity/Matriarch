@@ -11,6 +11,7 @@ import { guardAgentWrite } from '../settings/ai-guard';
 import type { Database } from 'bun:sqlite';
 import { applyProposal, rejectProposal } from './apply';
 import { getBrief, lastWeekStart, listBriefs, publishBrief } from './brief';
+import { cancelCommand, canSeeCommand, confirmCommand, createCommand, listCommands } from './command';
 import { getProposal, listProposals } from './proposals';
 import { getRun, runFromRow } from './runs';
 import { estimateRun, startManualRun } from './scheduler';
@@ -149,6 +150,7 @@ export function registerCuratorRoutes(app: Hono<AppEnv>): void {
   });
 
   registerBriefRoutes(app);
+  registerCommandRoutes(app);
 }
 
 /** 简报：管理员与任一项目的维护者可看。 */
@@ -176,5 +178,36 @@ function registerBriefRoutes(app: Hono<AppEnv>): void {
     const deps = c.get('deps');
     assertCan(c, c.get('member'), 'admin.settings', null);
     return c.json({ brief: await publishBrief(deps, lastWeekStart(deps.now())) });
+  });
+}
+
+/** 对整理 AI 说：预览 → 确认 / 取消。 */
+function registerCommandRoutes(app: Hono<AppEnv>): void {
+  app.post('/api/v1/curator/commands', requireAuth, guardAgentWrite, async (c) => {
+    const deps = c.get('deps');
+    const body = z.object({ text: z.string().trim().min(1).max(2000), projectId: z.string().min(1).optional() }).parse(await c.req.json());
+    const r = await createCommand(deps, c.get('member'), body);
+    return c.json({ command: r.command, proposals: r.proposals.map((p) => withMemories(deps.db, p)), reply: r.reply });
+  });
+
+  app.post('/api/v1/curator/commands/:id/confirm', requireAuth, guardAgentWrite, (c) => {
+    const deps = c.get('deps');
+    const r = confirmCommand(deps, c.get('member'), c.req.param('id'));
+    return c.json({ command: r.command, proposals: r.proposals.map((p) => withMemories(deps.db, p)), ...(r.error ? { error: r.error } : {}) });
+  });
+
+  app.post('/api/v1/curator/commands/:id/cancel', requireAuth, guardAgentWrite, (c) => {
+    const deps = c.get('deps');
+    const r = cancelCommand(deps, c.get('member'), c.req.param('id'));
+    return c.json({ command: r.command, proposals: r.proposals.map((p) => withMemories(deps.db, p)) });
+  });
+
+  app.get('/api/v1/curator/commands', requireAuth, (c) => {
+    const { db } = c.get('deps');
+    const me = c.get('member');
+    const project = c.req.query('project') || undefined;
+    if (project) assertCan(c, me, 'event.resolve', project);
+    const limit = Math.min(Math.max(Number(c.req.query('limit') ?? 100) || 100, 1), 200);
+    return c.json({ commands: listCommands(db, { projectId: project, limit }).filter((x) => canSeeCommand(db, me, x)) });
   });
 }
