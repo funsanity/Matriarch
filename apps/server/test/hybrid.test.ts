@@ -196,9 +196,26 @@ test('fakeEmbedder：同组同义词映射到同一维；向量文本含标题�
 test('配置：默认开启、模型目录默认 <数据目录>/models；MATRIARCH_EMBED=off 关闭；默认不下载', async () => {
   const { loadServerConfig } = await import('../src/config');
   const { join } = await import('node:path');
-  expect(loadServerConfig({ MATRIARCH_DATA: '/d' }).embed).toEqual({ enabled: true, modelDir: join('/d', 'models'), allowDownload: false });
+  expect(loadServerConfig({ MATRIARCH_DATA: '/d' }).embed).toEqual({ enabled: true, fake: false, modelDir: join('/d', 'models'), allowDownload: false });
   expect(loadServerConfig({ MATRIARCH_EMBED: 'off' }).embed.enabled).toBe(false);
   expect(loadServerConfig({ MATRIARCH_EMBED_MODEL_DIR: '/m', MATRIARCH_EMBED_DOWNLOAD: '1' }).embed).toMatchObject({ modelDir: '/m', allowDownload: true });
+});
+
+test('配置：MATRIARCH_EMBED=fake 只在 MATRIARCH_FAKE_MODELS 设置时生效，否则关闭向量（不加载真实模型）', async () => {
+  const { loadServerConfig } = await import('../src/config');
+  expect(loadServerConfig({ MATRIARCH_EMBED: 'fake', MATRIARCH_FAKE_MODELS: '/fake' }).embed).toMatchObject({ enabled: true, fake: true });
+  expect(loadServerConfig({ MATRIARCH_EMBED: 'fake' }).embed).toMatchObject({ enabled: false, fake: false });
+  expect(loadServerConfig({ MATRIARCH_FAKE_MODELS: '/fake' }).embed).toMatchObject({ enabled: true, fake: false });
+});
+
+test('内置同义词假向量器：中文同义表述相似、无关文本不相似', async () => {
+  const { builtinFakeEmbedder } = await import('../src/search/embed');
+  const emb = builtinFakeEmbedder();
+  expect(emb.model).toBe('fake-builtin');
+  const [doc, para, other] = await emb.embed(['接口限流导致请求被拒绝', '请求太频繁被服务器挡住了', '刘海屏按钮被遮挡'], 'passage');
+  const dot = (a: Float32Array, b: Float32Array) => a.reduce((n, x, i) => n + x * b[i]!, 0);
+  expect(dot(doc!, para!)).toBeGreaterThan(0.5);
+  expect(dot(doc!, other!)).toBe(0);
 });
 
 test('localEmbedder：模型文件缺失且不允许下载 → 立即返回 null，不加载 onnx', async () => {
