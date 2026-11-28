@@ -11,7 +11,8 @@ import { CLIENT_BIN, http, ROOT, SERVER_BIN } from '../tests/e2e/fake/setup';
 export { CLIENT_BIN, http, ROOT, SERVER_BIN };
 export const CLAUDE = Bun.which('claude');
 export const CODEX = ['/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex', Bun.which('codex') ?? ''].find((p) => p && existsSync(p)) ?? null;
-export const BUN_DIR = join(ROOT, 'temp', 'tools', 'bun');
+/** 运行本脚本的 bun 所在目录（worktree 里没有 temp/tools/bun 也能用）。 */
+export const BUN_DIR = dirname(process.execPath);
 export const TEMPLATE = join(ROOT, 'tests', 'e2e', 'real', 'scenario-repo');
 const HOME = homedir();
 
