@@ -125,6 +125,11 @@ export async function relearnMemory(
   // 验收：用候选内容先验证，原报错必须仍能命中，否则不改写
   const cur = getMemory(db, memoryId);
   if (!cur || (cur.status !== 'active' && cur.status !== 'pending')) return null;
+  // 模型调用期间被人改过 → 丢弃改写，不覆盖人的修改
+  if (cur.version !== m.version) {
+    summary.dropped++;
+    return null;
+  }
   const content = candidateContent(cur, out);
   const candidate: Memory = { ...cur, summary: content.summary, triggers: content.triggers };
   if (matchErrors(ctx.errorText, [toRecallEntry(db, candidate, 0)]).length === 0) {

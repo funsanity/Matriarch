@@ -15,7 +15,7 @@ import { assertAiAllowed } from '../settings/ai-guard';
 import { applyProposal, rejectProposal, staleReason } from './apply';
 import { SUGGESTIONS_JSON_SCHEMA, SuggestionSchema, type Suggestion } from './prompts';
 import { getProposal, setProposalStatus } from './proposals';
-import { CURATOR, describe, processSuggestions, SYSTEM_READER } from './review';
+import { CURATOR, describe, processSuggestions, SYSTEM_READER, versionsOf } from './review';
 import { createRun, EMPTY_SUMMARY, finishRun } from './runs';
 
 /** 候选数量：项目内前 PROJECT_TOP 条 + 公共知识库前 PUBLIC_TOP 条。 */
@@ -208,9 +208,9 @@ export async function createCommand(deps: AppDeps, me: Member, input: { text: st
     }
     summary.modelCalls = 1;
     summary.reviewed = candidates.length;
-    const allowed = new Set(candidates.map((m) => m.id));
+    const snapshot = versionsOf(candidates);
     const projects = new Set([...candidates.map((m) => m.projectId), publicProjectId(db)]);
-    proposals = processSuggestions(deps, dropOverlaps(out.suggestions, summary), { runId: run.id, allowed, projects, summary, forcePreview: true });
+    proposals = processSuggestions(deps, dropOverlaps(out.suggestions, summary), { runId: run.id, snapshot, projects, summary, forcePreview: true });
     finishRun(db, run.id, summary, deps.now());
     reply = out.reply.trim() || autoReply(proposals);
     if (summary.dropped) reply += `（另有 ${summary.dropped} 条建议引用了无效或重复的记忆，已丢弃）`;

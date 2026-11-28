@@ -5,7 +5,7 @@ import { listProposals } from '../src/curator/proposals';
 import { relearnMemory } from '../src/curator/relearn';
 import { getRun } from '../src/curator/runs';
 import { drainTriggers } from '../src/curator/triggers';
-import { getMemory, insertMemory } from '../src/memories/store';
+import { getMemory, insertMemory, updateMemory } from '../src/memories/store';
 import type { ModelRequest } from '../src/models/types';
 import { toRecallEntry } from '../src/search/ranking';
 import { patchSettings, setAiPaused, setAiRolePaused } from '../src/settings/store';
@@ -181,4 +181,19 @@ test('I1 改写的模型调用期间开启全局暂停 → 直接模式也只产
   expect(p).toMatchObject({ status: 'proposed', mustConfirm: true });
   expect(p!.mustReason).toContain('暂停');
   expect(getMemory(db, m.id)!.version).toBe(1);
+});
+
+test('I2 改写的模型调用期间人类改了记忆 → 丢弃改写（dropped），不覆盖人的修改', async () => {
+  const { db, m } = await setup();
+  patchSettings(db, { executionMode: 'direct' });
+  installCurator(ctx.s, () => {
+    updateMemory(db, m.id, { summary: '人刚改的摘要' }, 1, human);
+    return relearnOut();
+  });
+  const summary = { reviewed: 0, suggestions: {}, applied: 0, dropped: 0, netReduction: 0, potentialReduction: 0, modelCalls: 0 };
+  const p = await relearnMemory(ctx.s.deps, m.id, { errorText: ERR, files: FILES, task: TASK }, { summary });
+  expect(p).toBeNull();
+  expect(summary.dropped).toBe(1);
+  expect(getMemory(db, m.id)!.summary).toBe('人刚改的摘要');
+  expect(listProposals(db, { projectId: ctx.project.id })).toHaveLength(0);
 });

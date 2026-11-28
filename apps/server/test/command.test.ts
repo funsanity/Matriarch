@@ -148,3 +148,17 @@ test('普通成员 → 403；不传项目时按指令里的项目代码定位；
   expect((await u.client.get('/curator/commands')).body.commands).toEqual([]);
   expect((await ctx.admin.get('/curator/commands')).body.commands).toHaveLength(1);
 });
+
+test('I2 指令的模型调用期间人类改了候选记忆 → 涉及它的建议丢弃，baseVersions 取自提示快照', async () => {
+  const { db, a, b, m } = await setup();
+  installCurator(ctx.s, () => {
+    updateMemory(db, a.id, { title: '人刚改的标题' }, 1, { kind: 'human', memberId: m.id });
+    return { reply: '', suggestions: [{ kind: 'merge', ids: [a.id, b.id], reason: '重复', content: null }] };
+  });
+  const r = await m.client.post('/curator/commands', { text: '把讲超时重试的几条合并', projectId: ctx.project.id });
+  expect(r.status).toBe(200);
+  expect(r.body.proposals).toHaveLength(0);
+  expect(r.body.reply).toContain('丢弃');
+  const run = db.query("select summary from review_runs where kind = 'command'").get() as any;
+  expect(JSON.parse(run.summary).dropped).toBe(1);
+});
