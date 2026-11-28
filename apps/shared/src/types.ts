@@ -32,6 +32,12 @@ export interface MemoryBody {
 }
 
 export interface Evidence { path: string; lines?: string; commit?: string; blobSha?: string }
+/** 三期：检查规则——描述"踩坑的写法"的代码模式。 */
+export interface CheckRule { kind: 'regex'; pattern: string; flags?: 'i' | 'm' | 'im'; files: string[]; message: string }
+export type MirrorMode = 'off' | 'local' | 'remote';
+export interface MirrorConfig { mode: MirrorMode; url: string | null; branch: string }
+export interface MirrorStatus { mode: MirrorMode; lastCommit: string | null; lastPushAt: string | null; lastError: string | null; pending: number }
+export interface RuleHit { memoryId: Id; file: string; line: number; excerpt: string }
 export interface Triggers { files: string[]; errorSignatures: string[]; keywords: string[] }
 export interface AppliesTo { pkg: string; range: string } // range 为 semver 范围，如 "3.7.x"
 export type SourceKind = 'web' | 'agent' | 'cli' | 'ci' | 'import';
@@ -64,6 +70,8 @@ export interface Memory {
   health?: number | null;
   healthParts?: HealthParts | null;
   reviewedAt?: string | null;
+  /** 三期：检查规则（无则 null / 缺省） */
+  checkRule?: CheckRule | null;
 }
 
 export interface RecallEntry {
@@ -84,11 +92,12 @@ export interface RecallRecord { memoryId: Id; kind: RecallKind; reason: string; 
 export type FeedbackValue = 'useful' | 'useless' | 'wrong';
 
 export type EventType = 'pending-approval' | 'possible-duplicate' | 'evidence-invalid'
-  | 'version-mismatch' | 'missed-recall' | 'pipeline-failed' | 'review-suggestion';
+  | 'version-mismatch' | 'missed-recall' | 'pipeline-failed' | 'review-suggestion'
+  | 'pit-recurred' | 'mirror-failed';
 
 export type NotificationKind = 'memory-active' | 'returned-to-author' | 'deleted' | 'merged'
   | 'updated' | 'expired' | 'ai-paused' | 'favorite-changed' | 'capture-reminder'
-  | 'promoted' | 'overturned' | 'weekly-brief';
+  | 'promoted' | 'overturned' | 'weekly-brief' | 'pit-recurred';
 
 export interface Notification {
   id: Id;
@@ -116,7 +125,7 @@ export interface ApiError { code: string; message: string }
 
 // ---- 二期 ----
 export interface HealthParts { review: number; usage: number; evidence: number; freshness: number }
-export interface MemoryContent { title: string; summary: string; body: MemoryBody; triggers: Triggers; appliesTo?: AppliesTo[] }
+export interface MemoryContent { title: string; summary: string; body: MemoryBody; triggers: Triggers; appliesTo?: AppliesTo[]; checkRule?: CheckRule | null }
 export type ProposalKind = 'merge' | 'delete' | 'update' | 'expire' | 'promote' | 'relearn';
 export type ProposalStatus = 'proposed' | 'applied' | 'rejected' | 'undone' | 'stale';
 export interface Proposal {

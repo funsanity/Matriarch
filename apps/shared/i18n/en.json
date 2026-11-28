@@ -654,5 +654,9 @@
   "ver.rollback": "Roll back to this version",
   "ver.rolledBack": "Rolled back to version {n} (as a new version; undoable)",
   "ver.loading": "Loading version…",
-  "detail.threadLikes": "{n} likes across the whole thread"
+  "detail.threadLikes": "{n} likes across the whole thread",
+  "ev.type.pit-recurred": "Pit recurred",
+  "ev.type.mirror-failed": "Mirror push failed",
+  "notif.kind.pit-recurred": "Pit recurred",
+  "inbox.kind.pit-recurred": "Pit recurred"
 }

@@ -54,6 +54,7 @@ export function memoryFromRow(r: any): Memory {
     health: r.health ?? null,
     healthParts: json.parse(r.health_parts, null),
     reviewedAt: r.reviewed_at ?? null,
+    checkRule: json.parse(r.check_rule, null),
   };
 }
 
@@ -85,11 +86,11 @@ function writeRow(db: Database, m: Memory): void {
   db.run(
     `update memories set project_id = ?, type_id = ?, language_ids = ?, tags = ?, title = ?, summary = ?, body = ?, triggers = ?,
        applies_to = ?, status = ?, tool = ?, source = ?, evidence = ?, review = ?, version = ?, thread_id = ?, merged_into = ?,
-       approved_by = ?, updated_at = ?, expires_at = ?, change_seq = ? where id = ?`,
+       approved_by = ?, updated_at = ?, expires_at = ?, check_rule = ?, change_seq = ? where id = ?`,
     [
       m.projectId, m.typeId, json.str(m.languageIds), json.str(m.tags), m.title, m.summary, json.str(m.body), json.str(m.triggers),
       json.str(m.appliesTo), m.status, m.tool, json.str(m.source), json.str(m.evidence), json.str(m.review), m.version, m.threadId,
-      m.mergedInto, m.approvedBy, m.updatedAt, m.expiresAt, nextSeq(db, 'memories'), m.id,
+      m.mergedInto, m.approvedBy, m.updatedAt, m.expiresAt, m.checkRule ? json.str(m.checkRule) : null, nextSeq(db, 'memories'), m.id,
     ],
   );
 }
@@ -103,7 +104,7 @@ export function insertMemory(db: Database, input: NewMemory, actor: Actor, now: 
        values (?, ?, ?, '', '', '{}', '{}', ?, ?, '{}', '{}', ?, ?)`,
       [id, input.projectId, input.typeId, input.status, input.authorId, at, at],
     );
-    const m: Memory = { ...input, id, version: 1, createdAt: at, updatedAt: at };
+    const m: Memory = { ...input, checkRule: input.checkRule ?? null, id, version: 1, createdAt: at, updatedAt: at };
     writeRow(db, m);
     syncFts(db, m);
     snapshot(db, m, actor, now);
@@ -114,7 +115,7 @@ export function insertMemory(db: Database, input: NewMemory, actor: Actor, now: 
 }
 
 export type MemoryPatch = Partial<Pick<Memory,
-  'typeId' | 'languageIds' | 'tags' | 'title' | 'summary' | 'body' | 'triggers' | 'appliesTo' | 'evidence' | 'expiresAt' | 'threadId'>>;
+  'typeId' | 'languageIds' | 'tags' | 'title' | 'summary' | 'body' | 'triggers' | 'appliesTo' | 'evidence' | 'expiresAt' | 'threadId' | 'checkRule'>>;
 
 /** 修改记忆内容；baseVersion 与当前版本不一致时 409。 */
 export function updateMemory(

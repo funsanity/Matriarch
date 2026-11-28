@@ -16,6 +16,7 @@ export const DEFAULT_NOTIFICATION_CONFIG: Record<Exclude<NotificationKind, 'capt
   promoted: ['author', 'favoriters'],
   overturned: ['author', 'admins'],
   'weekly-brief': ['admins', 'maintainers'],
+  'pit-recurred': ['author', 'maintainers'],
 };
 
 const DEFAULT_TYPES = [

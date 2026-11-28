@@ -54,7 +54,7 @@ test('迁移幂等：重复 openDb 同一文件不报错', () => {
   const path = `${process.cwd()}/temp/db-test-${Date.now()}.sqlite`;
   openDb(path).close();
   const db = openDb(path);
-  expect((db.query('select max(version) v from schema_version').get() as any).v).toBe(3);
+  expect((db.query('select max(version) v from schema_version').get() as any).v).toBe(4);
   db.close();
   require('node:fs').rmSync(path, { force: true });
   for (const s of ['-wal', '-shm']) require('node:fs').rmSync(path + s, { force: true });
@@ -83,7 +83,7 @@ test('一期库升级到 v2：保留数据，新列为空，新表存在', async
   );
   old.close();
   const db = openDb(file);
-  expect((db.query('select max(version) as v from schema_version').get() as any).v).toBe(3);
+  expect((db.query('select max(version) as v from schema_version').get() as any).v).toBe(4);
   const m = db.query("select health, health_parts, reviewed_at, review_flips from memories where id = 'M1'").get() as any;
   expect(m.health).toBeNull();
   expect(m.review_flips).toBe(0);

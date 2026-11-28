@@ -34,6 +34,7 @@ function contentPatch(c: Partial<MemoryContent>): MemoryPatch {
   if (c.body !== undefined) p.body = c.body;
   if (c.triggers !== undefined) p.triggers = c.triggers;
   if (c.appliesTo !== undefined) p.appliesTo = c.appliesTo;
+  if (c.checkRule !== undefined) p.checkRule = c.checkRule;
   return p;
 }
 
@@ -173,7 +174,7 @@ export function rollbackMemory(db: Database, actor: Actor, id: Id, version: numb
 function snapshotPatch(s: Memory): MemoryPatch {
   return {
     typeId: s.typeId, languageIds: s.languageIds, tags: s.tags, title: s.title, summary: s.summary, body: s.body,
-    triggers: s.triggers, appliesTo: s.appliesTo, evidence: s.evidence, expiresAt: s.expiresAt,
+    triggers: s.triggers, appliesTo: s.appliesTo, evidence: s.evidence, expiresAt: s.expiresAt, checkRule: s.checkRule ?? null,
   };
 }
 

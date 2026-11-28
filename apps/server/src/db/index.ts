@@ -3,8 +3,9 @@ import { monotonicFactory } from 'ulid';
 import schemaV1 from './schema.sql' with { type: 'text' };
 import schemaV2 from './schema-v2.sql' with { type: 'text' };
 import schemaV3 from './schema-v3.sql' with { type: 'text' };
+import schemaV4 from './schema-v4.sql' with { type: 'text' };
 
-const MIGRATIONS: string[] = [schemaV1, schemaV2, schemaV3];
+const MIGRATIONS: string[] = [schemaV1, schemaV2, schemaV3, schemaV4];
 
 const ulid = monotonicFactory();
 export function newId(): string {

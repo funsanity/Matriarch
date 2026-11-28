@@ -32,6 +32,10 @@ export interface Settings {
   /** 抽查护栏自动暂停的 AI 角色；只能经 /ai/roles/:role/unpause 由人类恢复 */
   aiRolePaused: Record<AiRole, boolean>;
   brief: { enabled: boolean; weekday: number; hour: number };
+  /** 三期：通知提示方式（WebSocket 断开时员工端自动回到轮询） */
+  realtime: 'poll' | 'websocket';
+  /** 三期：检查规则误报 ≥ fpMin 且误报率 > fpRate 时健康分证据项扣分 */
+  rules: { fpMin: number; fpRate: number };
 }
 
 export type SpotAction = 'review-pass' | 'auto-activate' | 'update' | 'expire' | 'merge' | 'delete' | 'promote' | 'relearn';
@@ -64,6 +68,8 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   aiRolePaused: { reviewer: false, 'type-policy': false, curator: false },
   brief: { enabled: true, weekday: 1, hour: 9 },
+  realtime: 'poll',
+  rules: { fpMin: 3, fpRate: 0.5 },
 };
 
 export const DEFAULT_CI_FALLBACK = { enabled: true, dailyLimit: 20 };
@@ -111,6 +117,8 @@ export const SettingsPatch = z
       .partial()
       .strict(),
     brief: z.object({ enabled: z.boolean(), weekday: z.number().int().min(0).max(6), hour: z.number().int().min(0).max(23) }).partial().strict(),
+    realtime: z.enum(['poll', 'websocket']),
+    rules: z.object({ fpMin: pos, fpRate: ratio }).partial().strict(),
   })
   .partial()
   .strict();

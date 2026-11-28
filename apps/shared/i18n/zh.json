@@ -654,5 +654,9 @@
   "ver.rollback": "回滚到此版本",
   "ver.rolledBack": "已回滚到第 {n} 版的内容（生成了新版本，可撤销）",
   "ver.loading": "正在加载版本内容…",
-  "detail.threadLikes": "整条线累计 {n} 个赞"
+  "detail.threadLikes": "整条线累计 {n} 个赞",
+  "ev.type.pit-recurred": "坑复发",
+  "ev.type.mirror-failed": "镜像推送失败",
+  "notif.kind.pit-recurred": "坑复发",
+  "inbox.kind.pit-recurred": "坑复发"
 }
