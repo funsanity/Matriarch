@@ -15,15 +15,34 @@ export function onTriggerQueued(db: Database, fn: () => void): void {
   queuedListeners.set(db, [...(queuedListeners.get(db) ?? []), fn]);
 }
 
+/** 运行中超过这么久仍未结束的触发视为已死（进程崩溃等），不再参与去重。 */
+export const DEAD_RUNNING_MS = 30 * 60_000;
+
+/**
+ * 启动恢复（服务启动时调用）：上次进程留下的 running 运行——触发型回到 queued 重新处理，
+ * 其他种类（手动 / 定时 / 指令）标为 failed「服务重启中断」。返回处理条数。
+ */
+export function recoverRuns(db: Database, now: Date = new Date()): number {
+  const requeued = db.run("update review_runs set status = 'queued' where status = 'running' and kind = 'trigger'").changes;
+  const failed = db.run("update review_runs set status = 'failed', error = '服务重启中断', finished_at = ? where status = 'running' and kind <> 'trigger'", [now.toISOString()]).changes;
+  return requeued + failed;
+}
+
 /**
  * 排一次触发型复审（"错误"反馈、证据失效、依赖版本不符）。
  * 同一记忆已有排队中 / 运行中的触发 → 不重复排队（排队中的把原因追加进去），返回 null。
+ * 运行中超过 DEAD_RUNNING_MS 的视为已死：标为 failed，不参与去重。
  * `opts.relearnEventId`：漏召回改写（来自 missed-recall 事件），与普通复审分开去重。
  */
 export function enqueueTrigger(db: Database, memoryId: Id, reason: string, now: Date = new Date(), opts: { relearnEventId?: Id } = {}): Id | null {
   const m = getMemory(db, memoryId);
   if (!m || (m.status !== 'active' && m.status !== 'pending')) return null;
   const relearn = !!opts.relearnEventId;
+  const deadBefore = new Date(now.getTime() - DEAD_RUNNING_MS).toISOString();
+  db.run(
+    "update review_runs set status = 'failed', error = '运行超时（超过 30 分钟未结束）', finished_at = ? where kind = 'trigger' and memory_id = ? and status = 'running' and started_at < ?",
+    [now.toISOString(), memoryId, deadBefore],
+  );
   const open = db.query(
     `select id, status, scope from review_runs where kind = 'trigger' and memory_id = ? and status in ('queued', 'running')
        and (json_extract(scope, '$.relearn') is not null) = ?`,
@@ -79,7 +98,8 @@ export function drainTriggers(deps: AppDeps): Promise<number> {
         if (getSettings(deps.db).aiPaused || !deps.models?.has('curator')) return n;
         const row = deps.db.query("select id from review_runs where kind = 'trigger' and status = 'queued' order by started_at, id limit 1").get() as { id: Id } | null;
         if (!row) return n;
-        deps.db.run("update review_runs set status = 'running' where id = ?", [row.id]);
+        // started_at 记为开始运行的时刻（去重据此判断运行是否已死）
+        deps.db.run("update review_runs set status = 'running', started_at = ? where id = ?", [deps.now().toISOString(), row.id]);
         const run = getRun(deps.db, row.id)!;
         try {
           const summary = run.scope.relearn ? await relearnRun(deps, run) : await reviewMemories(deps, run.scope.ids ?? [], run);

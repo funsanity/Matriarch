@@ -10,7 +10,7 @@ import { getMemory } from '../memories/store';
 import { guardAgentWrite } from '../settings/ai-guard';
 import type { Database } from 'bun:sqlite';
 import { applyProposal, rejectProposal } from './apply';
-import { getBrief, lastWeekStart, listBriefs, publishBrief } from './brief';
+import { briefForReader, getBrief, lastWeekStart, listBriefs, publishBrief } from './brief';
 import { cancelCommand, canSeeCommand, confirmCommand, createCommand, listCommands } from './command';
 import { getProposal, listProposals } from './proposals';
 import { getRun, runFromRow } from './runs';
@@ -163,9 +163,10 @@ function assertCanSeeBriefs(db: Database, me: Member): void {
 function registerBriefRoutes(app: Hono<AppEnv>): void {
   app.get('/api/v1/briefs', requireAuth, (c) => {
     const { db } = c.get('deps');
-    assertCanSeeBriefs(db, c.get('member'));
+    const me = c.get('member');
+    assertCanSeeBriefs(db, me);
     const limit = Math.min(Math.max(Number(c.req.query('limit') ?? 52) || 52, 1), 200);
-    return c.json({ briefs: listBriefs(db, limit).map((b) => ({ ...b, text: [...b.text].length > 200 ? `${[...b.text].slice(0, 200).join('')}…` : b.text })) });
+    return c.json({ briefs: listBriefs(db, limit).map((x) => briefForReader(db, me, x)).map((b) => ({ ...b, text: [...b.text].length > 200 ? `${[...b.text].slice(0, 200).join('')}…` : b.text })) });
   });
 
   app.get('/api/v1/briefs/:id', requireAuth, (c) => {
@@ -173,7 +174,7 @@ function registerBriefRoutes(app: Hono<AppEnv>): void {
     assertCanSeeBriefs(db, c.get('member'));
     const brief = getBrief(db, c.req.param('id'));
     if (!brief) httpError(404, 'NOT_FOUND');
-    return c.json({ brief });
+    return c.json({ brief: briefForReader(db, c.get('member'), brief) });
   });
 
   app.post('/api/v1/briefs/run', requireAuth, guardAgentWrite, async (c) => {

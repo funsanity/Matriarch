@@ -1,14 +1,18 @@
 import type { Database } from 'bun:sqlite';
 import { z } from 'zod';
-import type { AiRole, Id, WeeklyBrief } from '@matriarch/shared/types';
+import { can } from '@matriarch/shared/permissions';
+import type { AiRole, Id, Member, WeeklyBrief } from '@matriarch/shared/types';
 import type { AppDeps } from '../app';
 import { json, newId } from '../db';
+import { projectRoleOf } from '../members/repo';
+import { getMemory } from '../memories/store';
 import { callJson } from '../models/json';
 import { getNotificationConfig } from '../notify/config';
 import { notify } from '../notify/deliver';
 import { assertAiAllowed } from '../settings/ai-guard';
 import { getSettings } from '../settings/store';
 import { stats, type Stats } from '../stats/service';
+import { DATA_NOT_INSTRUCTIONS } from './prompts';
 import { reductionOf } from './proposals';
 import { CURATOR } from './review';
 
@@ -127,7 +131,8 @@ export function templateText(st: BriefStats): string {
 export const BRIEF_SYSTEM = `你是团队记忆系统的整理员，负责给管理员和项目维护者写每周简报。团队的 AI 编程助手会读取这些记忆来避开踩过的坑。
 你会收到上周的统计（JSON）。字段含义：avoided 避坑次数，missed 漏召回次数，reminded 情境提醒次数，created 新增条数，removed 删除 / 合并 / 过期条数，netReduction 净减少条数（负数为净增加），curatorReduction 整理建议执行带来的减少，reviewed 整理 AI 复审条数，topUseful 最有用的记忆，pendingEvents 待处理事件，pendingProposals 待确认整理建议，pendingSpotChecks 待处理抽查，aiPaused 是否全部暂停，pausedRoles 被抽查护栏暂停的 AI 角色。
 用中文写一段不超过 ${BRIEF_MAX_CHARS} 字的简报：先说价值（避坑、漏召回），再说记忆库变化（新增、净减少），列出最有用的几条记忆，最后写需要人类关注的事项（待处理事件、抽查、被暂停的 AI）。数字必须与统计一致，不要编造。
-输出 JSON：{"text": "<简报正文>"}。只输出 JSON。`;
+输出 JSON：{"text": "<简报正文>"}。只输出 JSON。
+${DATA_NOT_INSTRUCTIONS}`;
 
 const BRIEF_SCHEMA = { type: 'object', required: ['text'], properties: { text: { type: 'string' } } } as const;
 const BriefOutput = z.object({ text: z.string() });
@@ -173,6 +178,29 @@ function allMaintainers(db: Database): Id[] {
   ).all() as { id: Id }[]).map((r) => r.id);
 }
 
+/** 通知里的摘要：只有统计数字，不带记忆标题（收件的维护者未必能读所有项目）。 */
+export function statsSummary(st: BriefStats): string {
+  const net = st.netReduction >= 0 ? `净减少 ${st.netReduction} 条` : `净增加 ${-st.netReduction} 条`;
+  return `${st.week}：避坑 ${st.avoided} 次，漏召回 ${st.missed} 次，${net}；待确认整理建议 ${st.pendingProposals} 条，待处理抽查 ${st.pendingSpotChecks} 张。`;
+}
+
+/**
+ * 按读者过滤简报（M1）：管理员看原文；其他人（维护者）的"最有用"去掉其无权读取的项目里的记忆，
+ * 有被去掉的条目时正文换成按过滤后统计生成的模板（AI 正文基于全团队统计，可能提到这些标题）。
+ */
+export function briefForReader(db: Database, me: Member, brief: WeeklyBrief): WeeklyBrief {
+  if (me.isAdmin) return brief;
+  const st = brief.stats as BriefStats;
+  const top = st.topUseful ?? [];
+  const readable = top.filter((t) => {
+    const m = getMemory(db, t.id);
+    return !!m && can(me, 'memory.read', projectRoleOf(db, me.id, m.projectId));
+  });
+  if (readable.length === top.length) return brief;
+  const stats = { ...st, topUseful: readable };
+  return { ...brief, stats, text: templateText(stats) };
+}
+
 /** 通知里展示的摘要：简报正文去掉 Markdown 标记后的前 120 字。 */
 export function briefSummary(text: string, max = 120): string {
   const flat = text.replace(/^#+\s*/gm, '').replace(/[*_`>]/g, '').replace(/\s+/g, ' ').trim();
@@ -184,7 +212,7 @@ function notifyBrief(db: Database, brief: WeeklyBrief, now: Date): void {
   const extra = cfg.recipients.includes('maintainers') ? allMaintainers(db) : [];
   const st = brief.stats as BriefStats;
   notify(db, 'weekly-brief', {
-    payload: { briefId: brief.id, week: brief.week, avoided: st.avoided, missed: st.missed, netReduction: st.netReduction, summary: briefSummary(brief.text) },
+    payload: { briefId: brief.id, week: brief.week, avoided: st.avoided, missed: st.missed, netReduction: st.netReduction, summary: briefSummary(statsSummary(st)) },
     extraRecipients: extra,
   }, now);
 }

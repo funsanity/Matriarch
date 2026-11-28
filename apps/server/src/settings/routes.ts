@@ -4,7 +4,11 @@ import { actorOf } from '../audit/log';
 import { requireAuth, requirePerm } from '../auth/middleware';
 import { notify } from '../notify/deliver';
 import { emitAiResumed, guardAgentWrite, humanOnly } from './ai-guard';
-import { getSettings, patchSettings, setAiPaused, setAiRolePaused, SettingsPatch } from './store';
+import { httpError } from '../http/errors';
+import { deepMerge, getSettings, patchSettings, setAiPaused, setAiRolePaused, SettingsPatch, type Settings } from './store';
+
+/** 护栏设置：抽查、执行模式、AI 限额、健康分阈值。 */
+export const HUMAN_ONLY_SETTINGS = ['spotCheck', 'executionMode', 'aiLimits', 'health'] as const satisfies readonly (keyof Settings)[];
 
 export function registerSettingsRoutes(app: Hono<AppEnv>): void {
   app.get('/api/v1/settings', requireAuth, (c) => c.json({ settings: getSettings(c.get('deps').db) }));
@@ -12,6 +16,13 @@ export function registerSettingsRoutes(app: Hono<AppEnv>): void {
   app.patch('/api/v1/settings', requireAuth, requirePerm('admin.settings'), guardAgentWrite, async (c) => {
     const { db, now } = c.get('deps');
     const patch = SettingsPatch.parse(await c.req.json());
+    if (c.get('member').kind !== 'human') {
+      // 护栏设置只能由人类修改：AI 不能解除自己的护栏
+      const cur = getSettings(db);
+      const next = deepMerge(cur, patch);
+      const changed = HUMAN_ONLY_SETTINGS.filter((k) => JSON.stringify(next[k]) !== JSON.stringify(cur[k]));
+      if (changed.length) httpError(403, 'HUMAN_ONLY', `只有人类可以修改：${changed.join('、')}`);
+    }
     return c.json({ settings: patchSettings(db, patch, actorOf(c.get('member')), now()) });
   });
 

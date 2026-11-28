@@ -99,7 +99,12 @@ export function recordSessionReport(
   const prev = db.query('select id, verdict from session_reports where member_id = ? and session_key = ?').get(member.id, r.sessionKey) as { id: Id; verdict: string } | null;
   const before: Verdict = prev ? JSON.parse(prev.verdict) : { failThenFix: null, avoided: [], missed: [] };
   const valid = readableFilter(db, member, r.projectId);
-  const verdict: Verdict = { ...r.verdict, avoided: [...new Set(r.verdict.avoided)].filter(valid), missed: r.verdict.missed.filter((m) => valid(m.memoryId)) };
+  // 漏召回会把上报的任务描述与报错交给整理 AI 改写记忆：只接受能写记忆的角色（访客的忽略）
+  const mayReportMissed = (id: Id) => {
+    const mem = getMemory(db, id);
+    return !!mem && can(member, 'memory.create', projectRoleOf(db, member.id, mem.projectId));
+  };
+  const verdict: Verdict = { ...r.verdict, avoided: [...new Set(r.verdict.avoided)].filter(valid), missed: r.verdict.missed.filter((m) => valid(m.memoryId) && mayReportMissed(m.memoryId)) };
   db.transaction(() => {
     if (prev) db.run('update session_reports set verdict = ?, tool = ?, created_at = ? where id = ?', [JSON.stringify(verdict), r.tool, now.toISOString(), prev.id]);
     else db.run('insert into session_reports(id, member_id, project_id, session_key, tool, verdict, created_at) values (?, ?, ?, ?, ?, ?, ?)', [newId(), member.id, r.projectId, r.sessionKey, r.tool, JSON.stringify(verdict), now.toISOString()]);

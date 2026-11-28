@@ -102,3 +102,24 @@ test('二期设置默认值与深合并的部分修改', async () => {
   expect((await admin.patch('/settings', { spotCheck: { rates: { delete: 1.5 } } })).status).toBe(422);
   void botApi;
 });
+
+test('M9 Agent 管理员不能改护栏设置（抽查、执行模式、AI 限额、健康分阈值）→ HUMAN_ONLY；其他设置可以；人类可以', async () => {
+  const { admin, botApi } = await setup();
+  for (const patch of [
+    { spotCheck: { rates: { delete: 0 } } },
+    { executionMode: 'direct' },
+    { aiLimits: { perDay: 100000 } },
+    { health: { deleteBelow: 90 } },
+  ]) {
+    const r = await botApi.patch('/settings', patch);
+    expect(r.status).toBe(403);
+    expect(r.body.code).toBe('HUMAN_ONLY');
+  }
+  expect(getSettings(s.db).spotCheck.rates.delete).toBe(0.5);
+  expect(getSettings(s.db).executionMode).toBe('confirm');
+  // 值未变化（与当前一致）不算修改
+  expect((await botApi.patch('/settings', { executionMode: 'confirm', pollSeconds: 45 })).status).toBe(200);
+  expect(getSettings(s.db).pollSeconds).toBe(45);
+  expect((await admin.patch('/settings', { executionMode: 'direct', spotCheck: { rates: { delete: 0.2 } } })).status).toBe(200);
+  expect(getSettings(s.db).executionMode).toBe('direct');
+});

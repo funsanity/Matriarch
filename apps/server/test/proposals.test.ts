@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { getTypeByName } from '../src/catalog/types';
 import { createProposal, getProposal } from '../src/curator/proposals';
 import { raiseEvent } from '../src/events/service';
+import { promoteToStandard, updateContent } from '../src/memories/ops';
 import { getMemory, insertMemory, updateMemory } from '../src/memories/store';
 import { newMemory } from './helpers';
 import { pipelineServer } from './pipeline-helpers';
@@ -75,6 +76,49 @@ test('Agent 维护者确认涉及团队标准的合并 → HUMAN_ONLY；人类�
   expect(getProposal(db, p.id)!.status).toBe('proposed');
   expect((await m.client.post(`/proposals/${p.id}/apply`)).status).toBe(200);
   expect(getMemory(db, b.id)!.status).toBe('merged');
+});
+
+test('I5 Agent 执行涉及团队标准的建议（合并到标准 / 更新 / 过期，含经事件）→ HUMAN_ONLY', async () => {
+  const { db, a, m } = await setup();
+  const std = insertMemory(db, newMemory(ctx.s, ctx.project.id, { title: '标准', typeId: getTypeByName(db, '团队标准')!.id }), sys);
+  const mk = (kind: 'merge' | 'update' | 'expire', ids: string[], content: any = null) => createProposal(db, {
+    runId: null, projectId: ctx.project.id, kind, memoryIds: ids, content, reason: 'x', mustConfirm: true, mustReason: '涉及团队标准',
+    baseVersions: Object.fromEntries(ids.map((id) => [id, 1])),
+  }, new Date());
+  const intoStd = mk('merge', [std.id, a.id]);
+  const r1 = await m.bot.post(`/proposals/${intoStd.id}/apply`);
+  expect(r1.status).toBe(403);
+  expect(r1.body.code).toBe('HUMAN_ONLY');
+  expect(getMemory(db, a.id)!.status).toBe('active');
+  const upd = mk('update', [std.id], { title: 'Agent 改的标准' });
+  expect((await m.bot.post(`/proposals/${upd.id}/apply`)).body.code).toBe('HUMAN_ONLY');
+  expect(getMemory(db, std.id)!.title).toBe('标准');
+  const exp = mk('expire', [std.id]);
+  const ev = raiseEvent(db, { type: 'review-suggestion', projectId: ctx.project.id, memoryId: std.id, payload: { proposalId: exp.id }, dedupeKey: `review-suggestion:${exp.id}` });
+  const r3 = await m.bot.post(`/events/${ev}/resolve`, { action: 'apply' });
+  expect(r3.status).toBe(403);
+  expect(getMemory(db, std.id)!.status).toBe('active');
+  expect(getProposal(db, exp.id)!.status).toBe('proposed');
+  // 人类可以
+  expect((await m.client.post(`/proposals/${upd.id}/apply`)).status).toBe(200);
+});
+
+test('I5 Agent 撤销升级（会把标准送进回收站）或撤销对团队标准的修改 → HUMAN_ONLY；人类可以', async () => {
+  const { db, a, b, m } = await setup();
+  const human = { kind: 'human', memberId: m.id } as const;
+  const content = { title: '超时统一重试三次', summary: '摘要', body: getMemory(db, a.id)!.body, triggers: getMemory(db, a.id)!.triggers };
+  const { auditId, memory: std } = promoteToStandard(db, human, [a.id, b.id], content);
+  const r = await m.bot.post(`/memories/${std.id}/undo/${auditId}`);
+  expect(r.status).toBe(403);
+  expect(r.body.code).toBe('HUMAN_ONLY');
+  expect(getMemory(db, std.id)!.status).toBe('active');
+  expect((await m.client.post(`/memories/${std.id}/undo/${auditId}`)).status).toBe(200);
+  expect(getMemory(db, a.id)!.status).toBe('active');
+  const std2 = insertMemory(db, newMemory(ctx.s, ctx.project.id, { title: '标准 2', typeId: getTypeByName(db, '团队标准')!.id }), sys);
+  const upd = updateContent(db, human, std2.id, { summary: '人改的摘要' }, std2.version, 'update');
+  expect((await m.bot.post(`/memories/${std2.id}/undo/${upd.auditId}`)).body.code).toBe('HUMAN_ONLY');
+  expect(getMemory(db, std2.id)!.summary).toBe('人改的摘要');
+  expect((await m.client.post(`/memories/${std2.id}/undo/${upd.auditId}`)).status).toBe(200);
 });
 
 test('复审记录：/proposals?memory= 只返回涉及该记忆的建议；记忆详情带整理评价', async () => {
