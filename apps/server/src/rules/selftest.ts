@@ -44,10 +44,10 @@ export function diffLines(rule: Pick<CheckRule, 'files'>, diff: string): { remov
 export async function selfTestRule(rule: CheckRule, diff: string, opts: { budgetMs?: number } = {}): Promise<{ ok: boolean; reason: string }> {
   const { removed, added } = diffLines(rule, diff);
   if (removed.length === 0) return { ok: false, reason: '规则的文件范围内，diff 没有被删除的行（踩坑写法），无法自检' };
-  const { hits, complete } = await runRegexIsolated(
-    [{ id: 'rule', pattern: rule.pattern, flags: rule.flags, files: [{ file: '-', text: removed.join('\n') }, { file: '+', text: added.join('\n') }] }],
-    opts.budgetMs ?? SELFTEST_BUDGET_MS,
-  );
+  const { hits, complete } = await runRegexIsolated({
+    rules: [{ id: 'rule', pattern: rule.pattern, flags: rule.flags }],
+    files: [{ file: '-', text: removed.join('\n'), ruleIds: ['rule'] }, { file: '+', text: added.join('\n'), ruleIds: ['rule'] }],
+  }, opts.budgetMs ?? SELFTEST_BUDGET_MS);
   if (!complete) return { ok: false, reason: '规则执行超时（可能存在灾难性回溯）' };
   if (!hits.some((h) => h.file === '-')) return { ok: false, reason: '规则没有命中 diff 中被删除的行（踩坑写法）' };
   if (hits.some((h) => h.file === '+')) return { ok: false, reason: '规则也命中了修复后新增的行，会误报' };

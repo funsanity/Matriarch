@@ -48,7 +48,7 @@ test('install claude 合并已有 .mcp.json 与 CLAUDE.md，写 hook 与绑定�
   expect(pre).toHaveLength(1);
   expect(pre[0].matcher).toBe('Edit|Write|MultiEdit|NotebookEdit');
   expect(pre[0].hooks[0].command).toBe('/opt/matriarch/bin/matriarch hook claude PreToolUse');
-  expect(settings.hooks.PostToolUse[0].matcher).toBe('Bash');
+  expect(settings.hooks.PostToolUse[0].matcher).toBe('Bash|Edit|Write|MultiEdit|NotebookEdit');
   for (const ev of ['SessionStart', 'UserPromptSubmit', 'PostToolUseFailure', 'Stop', 'SessionEnd']) {
     expect(settings.hooks[ev]).toHaveLength(1);
     expect(settings.hooks[ev][0].hooks[0].command).toContain(`hook claude ${ev}`);

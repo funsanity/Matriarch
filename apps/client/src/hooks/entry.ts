@@ -2,6 +2,7 @@ import { judgeSession } from '@matriarch/shared/session-judge';
 import { resolveBinding } from '../config/binding';
 import { enqueue } from '../local/queue';
 import { RecallIndex } from '../local/recall-index';
+import { ruleGuard } from '../check/rules';
 import { safeName } from '../local/fs';
 import * as claude from './claude';
 import * as codex from './codex';
@@ -60,6 +61,11 @@ export async function handleHook(tool: HookTool, eventName: string, input: HookI
 
     const records = recallFor(internal, { binding, state, index });
     let text = formatInjection(records, index.entries());
+    // 三期：刚改的文件命中检查规则 → 护栏文本放在最前（预算 300 毫秒，超时跳过）
+    if (internal.kind === 'post-tool' && internal.paths?.length) {
+      const guard = await ruleGuard(binding, index, state.hinted, internal.paths);
+      if (guard) text = text ? `${guard}\n${text}` : guard;
+    }
     if (records.length) {
       state.recalls.push(...records);
       state.injectedIds.push(...records.map((r) => r.memoryId));

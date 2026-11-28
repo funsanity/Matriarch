@@ -147,30 +147,30 @@ export function isText(buf: Uint8Array): boolean {
 
 // ---- 隔离执行：正则在 Worker 里跑，超出预算直接终止，主线程永不被卡住 ----
 
-export interface RegexJob {
-  id: string;
-  pattern: string;
-  flags?: string;
-  files: { file: string; text: string }[];
-}
+export interface RegexRule { id: string; pattern: string; flags?: string }
+/** 一个待查文本与要对它执行的规则 id。 */
+export interface RegexFile { file: string; text: string; ruleIds: string[] }
 export interface RegexHit { id: string; file: string; line: number; excerpt: string }
 
 const WORKER_SOURCE = `
 self.onmessage = (e) => {
-  const { jobs, deadline, maxLine, excerptMax } = e.data;
-  for (const job of jobs) {
-    let re;
-    try { re = new RegExp(job.pattern, job.flags || ''); } catch { continue; }
-    for (const f of job.files) {
-      const lines = f.text.split('\\n');
+  const { rules, files, deadline, maxLine, excerptMax } = e.data;
+  const res = {};
+  for (const r of rules) { try { res[r.id] = new RegExp(r.pattern, r.flags || ''); } catch {} }
+  for (const f of files) {
+    const lines = f.text.split('\\n');
+    for (const id of f.ruleIds) {
+      const re = res[id];
+      if (!re) continue;
       for (let i = 0; i < lines.length; i++) {
         if (Date.now() > deadline) { postMessage({ type: 'timeout' }); return; }
         let line = lines[i];
         if (line.endsWith('\\r')) line = line.slice(0, -1);
         if (line.length > maxLine) line = line.slice(0, maxLine);
-        if (re.test(line)) postMessage({ type: 'hit', id: job.id, file: f.file, line: i + 1, excerpt: line.trim().slice(0, excerptMax) });
+        if (re.test(line)) postMessage({ type: 'hit', id, file: f.file, line: i + 1, excerpt: line.trim().slice(0, excerptMax) });
       }
     }
+    postMessage({ type: 'file', file: f.file });
   }
   postMessage({ type: 'done' });
 };`;
@@ -179,18 +179,21 @@ let workerUrl: string | null = null;
 
 /**
  * 在 Worker 里逐行执行正则（只看每行前 RULE_LINE_MAX 个字符）。超过 budgetMs 时终止 Worker，
- * 返回已收到的命中与 complete=false。任何异常都按未完成处理，不抛出。
+ * 返回已收到的命中、已查完的文件与 complete=false。任何异常都按未完成处理，不抛出。
  */
-export function runRegexIsolated(jobs: RegexJob[], budgetMs: number): Promise<{ hits: RegexHit[]; complete: boolean }> {
+export function runRegexIsolated(input: { rules: RegexRule[]; files: RegexFile[] }, budgetMs: number): Promise<{ hits: RegexHit[]; done: string[]; complete: boolean }> {
   const hits: RegexHit[] = [];
-  if (jobs.length === 0 || jobs.every((j) => j.files.length === 0)) return Promise.resolve({ hits, complete: true });
+  const done: string[] = [];
+  const files = input.files.filter((f) => f.ruleIds.length > 0);
+  if (input.rules.length === 0 || files.length === 0) return Promise.resolve({ hits, done, complete: true });
+  if (budgetMs <= 0) return Promise.resolve({ hits, done, complete: false });
   return new Promise((resolve) => {
     let worker: Worker;
     try {
       workerUrl ??= URL.createObjectURL(new Blob([WORKER_SOURCE], { type: 'application/javascript' }));
       worker = new Worker(workerUrl);
     } catch {
-      resolve({ hits, complete: false });
+      resolve({ hits, done, complete: false });
       return;
     }
     let settled = false;
@@ -198,16 +201,21 @@ export function runRegexIsolated(jobs: RegexJob[], budgetMs: number): Promise<{ 
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      try { worker.terminate(); } catch { /* 已退出 */ }
-      resolve({ hits, complete });
+      try {
+        worker.terminate();
+      } catch {
+        // 已退出
+      }
+      resolve({ hits, done, complete });
     };
-    const timer = setTimeout(() => finish(false), Math.max(1, budgetMs));
+    const timer = setTimeout(() => finish(false), budgetMs);
     worker.onmessage = (e: MessageEvent) => {
       const d = e.data as { type: string } & RegexHit;
       if (d.type === 'hit') hits.push({ id: d.id, file: d.file, line: d.line, excerpt: d.excerpt });
+      else if (d.type === 'file') done.push(d.file);
       else finish(d.type === 'done');
     };
     worker.onerror = () => finish(false);
-    worker.postMessage({ jobs, deadline: Date.now() + budgetMs, maxLine: RULE_LINE_MAX, excerptMax: EXCERPT_MAX });
+    worker.postMessage({ rules: input.rules, files, deadline: Date.now() + budgetMs, maxLine: RULE_LINE_MAX, excerptMax: EXCERPT_MAX });
   });
 }

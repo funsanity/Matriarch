@@ -47,7 +47,9 @@ const HELP = `用法：matriarch <命令>
   install claude|codex [--as <档案名>] [--project <代码>]     在项目级配置中接入 Agent 工具（MCP、hook、入口规则）
   uninstall claude|codex                                      移除接入
   ui [--port <端口>] [--no-open] [--profile <人类档案>]        打开本地网页（仅本机 127.0.0.1，以人类身份）
-  mcp                                                         启动 MCP 服务（stdio，供 Agent 工具调用）`;
+  mcp                                                         启动 MCP 服务（stdio，供 Agent 工具调用）
+  check [--ci] [--rules <文件>] [文件…]                       用检查规则检出已知的坑（--ci 有命中退出码 1；--rules 离线使用导出文件）
+  rules export [--out .matriarch/rules.json]                  导出本项目的检查规则，供 CI 使用`;
 
 function opts(args: string[], spec: Record<string, { type: 'string' | 'boolean' }>) {
   return parseArgs({ args, options: spec, allowPositionals: true, strict: false }).values as Record<string, string | boolean | undefined>;
@@ -145,6 +147,14 @@ const commands: Record<string, Command> = {
 
   async import(args, io) {
     return (await import('./import/import-cmd')).importCommand(args, io);
+  },
+
+  async check(args, io) {
+    return (await import('./check/rules-cmd')).checkCommand(args, io);
+  },
+
+  async rules(args, io) {
+    return (await import('./check/rules-cmd')).rulesCommand(args, io);
   },
 
   async 'submit-diff'(args, io) {

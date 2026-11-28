@@ -10,7 +10,7 @@ export type InternalEvent =
   | { kind: 'session-start' }
   | { kind: 'prompt'; text: string }
   | { kind: 'pre-edit'; paths: string[] }
-  | { kind: 'post-tool'; output: string }
+  | { kind: 'post-tool'; output: string; /** 三期：刚改过的文件（绝对路径），用于检查规则 */ paths?: string[] }
   | { kind: 'session-end' };
 
 interface Candidate {

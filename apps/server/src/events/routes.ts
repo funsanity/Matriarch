@@ -6,14 +6,16 @@ import { assertCan, requireAuth } from '../auth/middleware';
 import { httpError } from '../http/errors';
 import { getMemory } from '../memories/store';
 import { guardAgentWrite } from '../settings/ai-guard';
+import { reportRuleHit } from '../rules/hits';
 import { listEvents, raiseEvent, resolveEvent } from './service';
 
-const EVENT_TYPES: EventType[] = ['pending-approval', 'possible-duplicate', 'evidence-invalid', 'version-mismatch', 'missed-recall', 'pipeline-failed', 'review-suggestion'];
+const EVENT_TYPES: EventType[] = ['pending-approval', 'possible-duplicate', 'evidence-invalid', 'version-mismatch', 'missed-recall', 'pipeline-failed', 'review-suggestion', 'pit-recurred', 'mirror-failed'];
 const ReportBody = z.object({
-  type: z.enum(['evidence-invalid', 'version-mismatch', 'missed-recall']),
+  type: z.enum(['evidence-invalid', 'version-mismatch', 'missed-recall', 'pit-recurred']),
   memoryId: z.string().min(1),
   payload: z.record(z.unknown()).default({}),
 });
+const PitPayload = z.object({ file: z.string().trim().min(1).max(500), line: z.number().int().min(1), excerpt: z.string().max(2000).default('') });
 const ResolveBody = z.object({ action: z.enum(['approve', 'reject', 'dismiss', 'recycle', 'note', 'apply']), note: z.string().max(2000).optional() });
 
 export function registerEventRoutes(app: Hono<AppEnv>): void {
@@ -37,6 +39,11 @@ export function registerEventRoutes(app: Hono<AppEnv>): void {
     const m = getMemory(db, body.memoryId);
     if (!m) httpError(404, 'NOT_FOUND');
     assertCan(c, c.get('member'), 'memory.read', m.projectId);
+    // 坑复发（检查规则命中）：记录命中并按记忆 + 文件 24 小时去重，见 rules/hits
+    if (body.type === 'pit-recurred') {
+      const hit = PitPayload.parse(body.payload);
+      return c.json(reportRuleHit(db, c.get('member'), m, hit, now()));
+    }
     const payload = JSON.stringify(body.payload).length > 20_000 ? { truncated: true } : body.payload;
     const id = raiseEvent(db, { type: body.type, projectId: m.projectId, memoryId: m.id, payload: { ...payload, reportedBy: c.get('member').id }, dedupeKey: `${body.type}:${m.id}` }, now());
     return c.json({ id });

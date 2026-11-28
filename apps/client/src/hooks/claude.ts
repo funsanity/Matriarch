@@ -16,7 +16,10 @@ export function toInternal(eventName: string, input: HookInput, cwd: string): In
     case 'PostToolUse':
     case 'PostToolUseFailure': {
       const run = toolRunFrom(input);
-      return run ? { kind: 'post-tool', output: run.output } : null;
+      // 三期：编辑类工具（Edit / Write / apply_patch）完成后对刚改的文件跑检查规则
+      const paths = eventName === 'PostToolUse' ? editedPaths(input, cwd) : [];
+      if (!run && paths.length === 0) return null;
+      return { kind: 'post-tool', output: run?.output ?? '', ...(paths.length ? { paths } : {}) };
     }
     case 'Stop':
     case 'SessionEnd':
