@@ -137,6 +137,7 @@ export function createLocalApi(ctx: LocalApiContext) {
     const evMatch = path.match(/^\/evidence\/([\w-]+)$/);
     if (m === 'GET' && evMatch) {
       const { memory } = await api.get<{ memory: Memory }>(`/memories/${evMatch[1]}`);
+      if (memory.projectId !== (await pid().catch(() => null))) return json({ status: 'ok', missing: [], otherProject: true });
       return json(checkEvidence(binding.repoRoot, memory));
     }
     if (m === 'POST' && path === '/handoff') {

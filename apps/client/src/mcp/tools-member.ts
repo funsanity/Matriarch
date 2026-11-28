@@ -77,7 +77,8 @@ export function registerMemberTools(server: McpServer, s: McpSession): void {
     const notes: string[] = [];
     if (offline) notes.push('离线：来自本地缓存，可能不是最新版本');
     if (m.status !== 'active') notes.push(`这条记忆当前状态为 ${m.status}`);
-    const ev = checkEvidence(s.binding.repoRoot, m);
+    // 证据路径相对于记忆所属项目的仓库：公共知识库或其他项目的记忆不按本仓库核对
+    const ev = m.projectId === (s.projectId ?? s.index().projectId) ? checkEvidence(s.binding.repoRoot, m) : { status: 'ok' as const, missing: [] };
     if (ev.status === 'invalid') {
       notes.push(`证据已失效，谨慎使用（缺失：${ev.missing.join('、')}）`);
       enqueue('event', { type: 'evidence-invalid', memoryId: m.id, payload: { missing: ev.missing } }, s.binding.profile.name);

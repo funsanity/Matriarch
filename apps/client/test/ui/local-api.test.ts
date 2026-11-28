@@ -20,6 +20,7 @@ beforeEach(() => {
     fetch(req) {
       const u = new URL(req.url);
       seen.push({ method: req.method, path: u.pathname + u.search, auth: req.headers.get('authorization') });
+      if (u.pathname === '/api/v1/memories/OTHER') return Response.json({ memory: { id: 'OTHER', projectId: 'PUB', evidence: [{ path: 'lib/Nope.ts' }], source: { kind: 'web', ref: '' }, createdAt: '2020-01-01T00:00:00Z' } });
       if (u.pathname === '/api/v1/projects') return Response.json({ projects: [{ id: 'P1', code: 'game', name: '游戏' }] });
       return Response.json({ code: 'NOT_FOUND', message: 'nope' }, { status: 404 });
     },
@@ -110,4 +111,9 @@ test('只有 Agent 档案时拒绝启动本地网页，并提示先用人类账�
   expect(err.code).toBe('NEEDS_HUMAN');
   expect(String(err.message)).toContain('matriarch login');
   await expect(startUi({ cwd: t.repo, port: 0, open: false, profile: 'bot' })).rejects.toThrow('matriarch login');
+});
+
+test('证据核对只针对本项目的记忆：公共/其他项目的记忆不判失效', async () => {
+  ui = await startUi({ cwd: t.repo, port: 0, open: false });
+  expect((await (await call('/local/evidence/OTHER')).json()).status).toBe('ok');
 });

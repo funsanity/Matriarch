@@ -57,6 +57,21 @@ test('MCP 始终以 Agent 身份连接：绑定的是人类档案时只提供设
   expect(text(await c.callTool({ name: 'matriarch_setup', arguments: {} }))).toContain('Agent');
 });
 
+test('get_memory：公共知识库或其他项目的记忆不按本仓库核对证据', async () => {
+  const ctx = await serverWithAgent(t.repo);
+  s = ctx.s;
+  const pub = (ctx.s.db.query("select id from projects where code = 'public'").get() as { id: string }).id;
+  const m = insertMemory(ctx.s.db, newMemory(ctx.s, pub, { title: '公共经验', evidence: [{ path: 'lib/Elsewhere.ts' }] }), sys);
+  ctx.s.db.run('update memories set created_at = ? where id = ?', [new Date(Date.now() - 30 * 86400_000).toISOString(), m.id]);
+  const before = queuedCount();
+  const c = await connect(ctx.binding);
+  const out = text(await c.callTool({ name: 'get_memory', arguments: { id: m.id } }));
+  expect(out).toContain('公共经验');
+  expect(out).not.toContain('证据已失效');
+  expect(out).not.toContain('证据待合并');
+  expect(queuedCount() - before).toBe(1); // 只有读取记录，没有 evidence-invalid 事件
+});
+
 test('search_memory 返回摘要并把读取记录放进队列；服务端停掉后返回离线结果', async () => {
   const ctx = await serverWithAgent(t.repo);
   s = ctx.s;
