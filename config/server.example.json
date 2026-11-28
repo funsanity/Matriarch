@@ -1,0 +1,5 @@
+{
+  "dataDir": "./data",
+  "port": 8741,
+  "publicUrl": "http://matriarch.local:8741"
+}

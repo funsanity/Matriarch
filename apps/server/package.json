@@ -1,0 +1,2 @@
+{ "name": "@matriarch/server", "private": true, "type": "module",
+  "dependencies": { "@matriarch/shared": "workspace:*", "hono": "^4.6.0", "zod": "^3.25.0", "ulid": "^2.3.0" } }

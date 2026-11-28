@@ -1,0 +1,17 @@
+{
+  "name": "matriarch",
+  "private": true,
+  "type": "module",
+  "workspaces": ["apps/*"],
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "bun scripts/build.ts",
+    "dev:server": "bun apps/server/src/main.ts",
+    "dev:client": "bun apps/client/src/cli.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.2.0",
+    "typescript": "^5.6.0"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "profiles": {
+    "me": { "server": "http://matriarch.local:8741", "kind": "human", "memberId": "<登录后自动填写>", "token": "<登录后自动填写>" },
+    "my-agent": { "server": "http://matriarch.local:8741", "kind": "agent", "memberId": "<Agent 成员 ID>", "token": "<管理员生成的令牌>" }
+  }
+}

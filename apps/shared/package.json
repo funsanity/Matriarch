@@ -1,0 +1,1 @@
+{ "name": "@matriarch/shared", "private": true, "type": "module", "exports": { "./*": "./src/*.ts", "./ui/*": "./ui/*" } }

@@ -1,0 +1,101 @@
+export type Id = string; // ulid
+export type MemberKind = 'human' | 'agent';
+export type RoleName = 'admin' | 'maintainer' | 'member' | 'visitor';
+
+export interface Member {
+  id: Id;
+  name: string;
+  kind: MemberKind;
+  ownerId: Id | null; // agent 必须有 ownerId
+  isAdmin: boolean;
+  disabled: boolean;
+  gitEmails: string[];
+  isDefaultAgent: boolean;
+  usingDefaultPassword: boolean;
+}
+
+export type Permission =
+  | 'memory.read' | 'memory.create' | 'memory.edit' | 'memory.delete' | 'memory.approve'
+  | 'memory.like' | 'memory.favorite' | 'memory.feedback' | 'event.resolve'
+  | 'readlog.viewProject' | 'admin.members' | 'admin.projects' | 'admin.catalog'
+  | 'admin.models' | 'admin.settings' | 'ai.unpause' | 'recycle.purge';
+
+export type MemoryStatus = 'pending' | 'active' | 'expired' | 'merged' | 'recycled';
+
+export interface MemoryBody {
+  problem: string;
+  cause: string;
+  attempts: string;
+  solution: string;
+  verification: string;
+  limits: string;
+}
+
+export interface Evidence { path: string; lines?: string; commit?: string; blobSha?: string }
+export interface Triggers { files: string[]; errorSignatures: string[]; keywords: string[] }
+export interface AppliesTo { pkg: string; range: string } // range 为 semver 范围，如 "3.7.x"
+export type SourceKind = 'web' | 'agent' | 'cli' | 'ci';
+
+export interface Memory {
+  id: Id;
+  projectId: Id;
+  typeId: Id;
+  languageIds: Id[];
+  tags: string[];
+  title: string;
+  summary: string;
+  body: MemoryBody;
+  triggers: Triggers;
+  appliesTo: AppliesTo[];
+  status: MemoryStatus;
+  authorId: Id;
+  tool: string | null;
+  source: { kind: SourceKind; ref: string };
+  evidence: Evidence[];
+  review: { score: number; comments: string; model: string };
+  version: number;
+  threadId: Id | null;
+  mergedInto: Id | null;
+  approvedBy: Id | 'system:type-policy' | null;
+  createdAt: string;
+  updatedAt: string;
+  expiresAt: string | null;
+}
+
+export interface RecallEntry {
+  id: Id;
+  projectId: Id;
+  version: number;
+  title: string;
+  summary: string;
+  typeId: Id;
+  triggers: Triggers;
+  appliesTo: AppliesTo[];
+  likes: number;
+  quality: number; // ∈ [0, 0.5]
+}
+
+export type RecallKind = 'session-start' | 'prompt' | 'pre-edit' | 'on-error' | 'search' | 'favorites';
+export interface RecallRecord { memoryId: Id; kind: RecallKind; reason: string; at: string }
+export type FeedbackValue = 'useful' | 'useless' | 'wrong';
+
+export type EventType = 'pending-approval' | 'possible-duplicate' | 'evidence-invalid'
+  | 'version-mismatch' | 'missed-recall' | 'pipeline-failed';
+
+export type NotificationKind = 'memory-active' | 'returned-to-author' | 'deleted' | 'merged'
+  | 'updated' | 'expired' | 'ai-paused' | 'favorite-changed' | 'capture-reminder';
+
+export type Recipient = 'author' | 'favoriters' | 'maintainers' | 'admins';
+export type ApprovalMode = 'human' | 'approver' | 'auto';
+
+export interface MemoryType {
+  id: Id;
+  name: string;
+  threshold: number;
+  approval: ApprovalMode;
+  expireDays: number | null;
+  personal: boolean;
+  builtin: boolean;
+}
+
+export interface ApiError { code: string; message: string }
