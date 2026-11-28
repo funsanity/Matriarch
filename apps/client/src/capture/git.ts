@@ -47,7 +47,7 @@ function untrackedDiff(repoRoot: string): string {
 }
 
 /** 每条提交：\x1e 开头，sha\0邮箱\0完整说明（标题 + 正文，排查过程与验证常写在正文里）\x1f，随后是 numstat 行。 */
-function commitsIn(repoRoot: string, revArgs: string[]): CommitInfo[] {
+export function commitsIn(repoRoot: string, revArgs: string[]): CommitInfo[] {
   const out = gitOut(repoRoot, ['log', '--no-color', '--numstat', '--format=%x1e%H%x00%ae%x00%B%x1f', ...revArgs], GIT_TIMEOUT);
   if (!out) return [];
   const commits: CommitInfo[] = [];

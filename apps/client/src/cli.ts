@@ -12,6 +12,8 @@ export interface CliIo {
   err(line: string): void;
   readSecret?(prompt: string): Promise<string>;
   choose?(question: string, options: string[]): Promise<string>;
+  /** 是 / 否确认；未注入时从标准输入读一行。 */
+  confirm?(question: string): Promise<boolean>;
 }
 
 export type Command = (args: string[], io: CliIo) => Promise<number>;
@@ -29,6 +31,9 @@ const HELP = `用法：matriarch <命令>
   capture --uncommitted|--commit [sha]|--range a..b [--session <id>] [--action share|personal|discard]
                                                               从改动创建记忆（预览后选择；--action 用于脚本）
   sessions                                                    列出本仓库的 Agent 会话
+  import [--docs] [--git <N>] [--agent-memory <路径>] [--dry-run] [--yes]
+                                                              冷启动导入：仓库文档、最近 N 个修复提交（默认 50）、
+                                                              本地 Agent 记忆（只读）；都走标准流水线，先显示预计调用次数
   personal [share <文件>]                                     个人记忆（仅本机）
   inbox [save <消息ID>]                                       消息中心；退回的候选可存为个人记忆
   events [--type <类型>] [--all]                              列出本项目待处理事件（维护者）
@@ -136,6 +141,10 @@ const commands: Record<string, Command> = {
 
   async capture(args, io) {
     return (await import('./capture/capture-cmd')).captureCommand(args, io);
+  },
+
+  async import(args, io) {
+    return (await import('./import/import-cmd')).importCommand(args, io);
   },
 
   async 'submit-diff'(args, io) {

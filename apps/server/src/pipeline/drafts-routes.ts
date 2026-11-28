@@ -9,7 +9,7 @@ import { takeCaptureQuota } from './quota';
 
 export const CaptureBody = z.object({
   projectId: z.string().min(1),
-  source: z.object({ kind: z.enum(['web', 'agent', 'cli', 'ci']), ref: z.string().max(500) }),
+  source: z.object({ kind: z.enum(['web', 'agent', 'cli', 'ci', 'import']), ref: z.string().max(500) }),
   tool: z.string().max(100).nullable(),
   diff: z.string(),
   session: z.string().optional(),

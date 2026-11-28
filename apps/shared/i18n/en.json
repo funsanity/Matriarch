@@ -459,5 +459,6 @@
   "notif.kind.weekly-brief": "Weekly brief",
   "inbox.kind.promoted": "Promoted to standard",
   "inbox.kind.overturned": "AI decision overturned",
-  "inbox.kind.weekly-brief": "Weekly brief"
+  "inbox.kind.weekly-brief": "Weekly brief",
+  "source.import": "Cold-start import"
 }

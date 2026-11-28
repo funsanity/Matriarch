@@ -459,5 +459,6 @@
   "notif.kind.weekly-brief": "每周简报",
   "inbox.kind.promoted": "升级为团队标准",
   "inbox.kind.overturned": "AI 决定被推翻",
-  "inbox.kind.weekly-brief": "每周简报"
+  "inbox.kind.weekly-brief": "每周简报",
+  "source.import": "冷启动导入"
 }
