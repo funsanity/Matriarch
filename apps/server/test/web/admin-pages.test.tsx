@@ -201,3 +201,90 @@ test('首页显示整理 AI 已暂停与恢复按钮，点后调用 /ai/roles/cu
   expect(await screen().findByText('整理 AI 已被暂停')).toBeTruthy();
   expect(screen().queryByRole('button', { name: '恢复整理 AI' })).toBeNull();
 });
+
+// ── 二期：版本回滚、问题线时间线、简报、对整理 AI 说（Task 16） ──
+
+const ver = (version: number, at: string) => ({ version, actor: { kind: 'human', memberId: 'U1', name: 'admin' }, createdAt: at });
+const detail = (o: Record<string, unknown> = {}) => ({ memory: { ...memory, version: 3 }, thread: [], likes: { total: 2, inherited: 0, likers: [] }, feedback: { useful: 0, useless: 0, wrong: 0 }, favorite: false, ...o });
+
+test('版本对比显示字段差异；回滚调用 POST /memories/:id/rollback {version}', async () => {
+  const { bodyOf } = renderAt('/memories?id=M1', {
+    'GET /memories/M1': detail(),
+    'GET /memories/M1/versions': { versions: [ver(3, '2026-11-28T03:00:00Z'), ver(2, '2026-11-20T03:00:00Z'), ver(1, '2026-11-01T03:00:00Z')] },
+    'GET /memories/M1/versions/1': { version: 1, snapshot: { ...memory, version: 1, summary: '最早的摘要', title: memory.title } },
+    'GET /memories/M1/versions/2': { version: 2, snapshot: { ...memory, version: 2, summary: '第二版摘要' } },
+    'GET /memories/M1/versions/3': { version: 3, snapshot: { ...memory, version: 3 } },
+    'POST /memories/M1/rollback': { memory: { ...memory, version: 4 }, auditId: 'AU1' },
+  });
+  fireEvent.click(await screen().findByRole('tab', { name: /版本历史/ }));
+  fireEvent.change(await screen().findByLabelText('对比版本 A'), { target: { value: '1' } });
+  expect(await screen().findByText('最早的摘要')).toBeTruthy();
+  expect(screen().getAllByText('摘要').length).toBeGreaterThan(0);
+  expect(screen().queryByText('试错过程')).toBeNull(); // 只列出有差异的字段
+  const rollback = screen().getAllByRole('button', { name: '回滚到此版本' });
+  expect(rollback.length).toBe(2); // 当前版本没有回滚按钮
+  fireEvent.click(rollback[1]!);
+  fireEvent.click(await screen().findByRole('button', { name: /确认回滚到此版本/ }));
+  await waitFor(() => expect(bodyOf('POST /memories/M1/rollback')).toEqual({ version: 1 }));
+});
+
+test('问题线时间线按时间排列，显示每次经历的点赞与整条线累计', async () => {
+  renderAt('/memories?id=M1', {
+    'GET /memories/M1': detail({
+      thread: [
+        { id: 'M1', title: memory.title, createdAt: '2026-11-28T00:00:00Z', status: 'active', likes: 2 },
+        { id: 'M0', title: '第一次遇到闪烁', createdAt: '2026-10-01T00:00:00Z', status: 'merged', likes: 1 },
+        { id: 'M9', title: '第二次：换了组件仍闪', createdAt: '2026-11-01T00:00:00Z', status: 'active', likes: 0 },
+      ],
+      threadLikes: 3,
+    }),
+  });
+  fireEvent.click(await screen().findByRole('tab', { name: /问题线/ }));
+  expect(await screen().findByText('整条线累计 3 个赞')).toBeTruthy();
+  const titles = [...document.querySelectorAll('.mx-thread .mx-timeline-body p')].map((x) => x.textContent);
+  expect(titles).toEqual(['第一次遇到闪烁', '第二次：换了组件仍闪', memory.title]);
+  expect(screen().getByText('▲ 1')).toBeTruthy();
+  expect(screen().getAllByText('▲ 2').length).toBeGreaterThan(0);
+});
+
+test('简报：列表显示各周，默认显示最新一期，点开旧一期加载详情', async () => {
+  const stats = { avoided: 7, missed: 1, created: 4, netChange: -2 };
+  const { calls } = renderAt('/briefs', {
+    'GET /briefs': { briefs: [
+      { id: 'B2', week: '2026-W48', stats, text: '本周避坑 7 次，净减少 2 条。', createdAt: '2026-11-30T01:00:00Z' },
+      { id: 'B1', week: '2026-W47', stats, text: '上周避坑 3 次。', createdAt: '2026-11-23T01:00:00Z' },
+    ] },
+    'GET /briefs/B1': { brief: { id: 'B1', week: '2026-W47', stats: { ...stats, avoided: 3 }, text: '上周避坑 3 次。', createdAt: '2026-11-23T01:00:00Z' } },
+  });
+  expect(await screen().findByText('本周避坑 7 次，净减少 2 条。')).toBeTruthy();
+  fireEvent.click(screen().getByRole('button', { name: /2026-W47/ }));
+  expect(await screen().findByText('上周避坑 3 次。')).toBeTruthy();
+  expect(calls).toContain('GET /briefs/B1');
+});
+
+test('对整理 AI 说：输入后显示预览建议列表，确认 / 取消调用对应接口', async () => {
+  const preview = (id: string) => ({
+    command: { id, projectId: 'P1', text: '合并超时重试', status: 'preview', proposalIds: ['PR1'], reply: '找到 2 条讲超时重试的记忆，建议合并', createdBy: 'U1', createdAt: '2026-11-28T03:00:00Z', decidedAt: null },
+    proposals: [proposals[0]], reply: '找到 2 条讲超时重试的记忆，建议合并',
+  });
+  let n = 0;
+  const { calls, bodyOf } = renderAt('/curator', {
+    'POST /curator/commands': () => preview(`C${++n}`),
+    'POST /curator/commands/C1/confirm': { command: { ...preview('C1').command, status: 'confirmed' }, proposals: [{ ...proposals[0], status: 'applied' }] },
+    'POST /curator/commands/C2/cancel': { command: { ...preview('C2').command, status: 'cancelled' } },
+  });
+  typeInto(await screen().findByLabelText('对整理 AI 说'), '把 game 里讲超时重试的几条合并');
+  fireEvent.click(screen().getByRole('button', { name: '发送' }));
+  await waitFor(() => expect(bodyOf('POST /curator/commands')).toEqual({ text: '把 game 里讲超时重试的几条合并', projectId: 'P1' }));
+  expect(await screen().findByText('找到 2 条讲超时重试的记忆，建议合并')).toBeTruthy();
+  expect(screen().getByText('两条讲同一件事')).toBeTruthy();
+  fireEvent.click(screen().getByRole('button', { name: '确认执行' }));
+  await waitFor(() => expect(calls).toContain('POST /curator/commands/C1/confirm'));
+  expect((await screen().findAllByText('已执行')).length).toBeGreaterThan(0);
+  typeInto(screen().getByLabelText('对整理 AI 说'), '再合并一次');
+  fireEvent.click(screen().getByRole('button', { name: '发送' }));
+  await waitFor(() => expect(calls.filter((c) => c === 'POST /curator/commands').length).toBe(2));
+  fireEvent.click(await screen().findByRole('button', { name: '取消' }));
+  await waitFor(() => expect(calls).toContain('POST /curator/commands/C2/cancel'));
+  expect(await screen().findByText('已取消')).toBeTruthy();
+});

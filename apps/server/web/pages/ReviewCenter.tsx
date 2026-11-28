@@ -24,14 +24,15 @@ export function ReviewCenter() {
   const [tick, setTick] = useState(0);
   const reload = () => setTick((n) => n + 1);
 
+  // 选中的几条：项目由服务端按记忆补全（可能在公共知识库）
   const scope = ids.length
-    ? { projectId: s.projectId, ids }
+    ? { ids }
     : { projectId: s.projectId, ...(typeId ? { typeId } : {}), ...(healthBelow ? { healthBelow: Number(healthBelow) } : {}) };
   const scopeKey = JSON.stringify(scope);
 
   useEffect(() => {
     setEstimate(null);
-    s.api.get<{ count: number; modelCalls: number }>(`/reviews/estimate${qs({ project: s.projectId, type: ids.length ? '' : typeId, healthBelow: ids.length ? '' : healthBelow, ids: ids.join(',') })}`)
+    s.api.get<{ count: number; modelCalls: number }>(`/reviews/estimate${qs({ project: ids.length ? '' : s.projectId, type: ids.length ? '' : typeId, healthBelow: ids.length ? '' : healthBelow, ids: ids.join(',') })}`)
       .then(setEstimate).catch((e) => s.notify(errorText(e), 'danger'));
   }, [scopeKey]);
 

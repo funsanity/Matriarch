@@ -13,7 +13,10 @@ export interface MemoryExtras {
   approverName?: string;
   typeName?: string;
   languageNames?: string[];
-  thread?: { id: Id; title: string; createdAt: string; status: string }[];
+  /** 问题线成员；likes 为这次经历自己的点赞数 */
+  thread?: { id: Id; title: string; createdAt: string; status: string; likes?: number }[];
+  /** 整条问题线累计点赞（同一个人只算一次） */
+  threadLikes?: number;
   versions?: { version: number; actor: { kind: string; memberId?: string; role?: string; name?: string }; createdAt: string }[];
   reads?: { memberName: string; at: string; reason?: string; kind?: string }[];
   feedback?: { useful: number; useless: number; wrong: number };
@@ -136,14 +139,22 @@ export function MemoryDetail({ memory: m, extras = {}, actions, onTabChange, ini
         ) : <EmptyState title={t('detail.noVersions')} />)}
 
         {tab === 'thread' && (extras.thread?.length ? (
-          <ol className="mx-timeline">
-            {extras.thread.map((x) => (
-              <li key={x.id} className={`mx-timeline-node${x.id === m.id ? ' is-root' : ''}`}>
-                <span className="mx-timeline-dot" aria-hidden="true" />
-                <div className="mx-timeline-body"><span className="mx-muted">{fmt(x.createdAt)}</span><p>{x.title}</p></div>
-              </li>
-            ))}
-          </ol>
+          <>
+            {extras.threadLikes !== undefined && <div className="mx-feedback"><span className="mx-fb mx-tone-primary">{t('detail.threadLikes', { n: extras.threadLikes })}</span></div>}
+            <ol className="mx-timeline mx-thread">
+              {[...extras.thread].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((x) => (
+                <li key={x.id} className={`mx-timeline-node${x.id === m.id ? ' is-root' : ''}`}>
+                  <span className="mx-timeline-dot" aria-hidden="true" />
+                  <div className="mx-timeline-body">
+                    <span className="mx-muted">{fmt(x.createdAt)}</span>
+                    {x.status && x.status !== 'active' && <Badge tone={STATUS_TONE[x.status]}>{t(`status.${x.status}`)}</Badge>}
+                    {x.likes !== undefined && <span className="mx-meta-num" title={t('detail.likes')}>▲ {x.likes}</span>}
+                    <p>{x.title}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </>
         ) : <EmptyState title={t('detail.noThread')} />)}
 
         {tab === 'reads' && (

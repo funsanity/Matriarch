@@ -14,7 +14,7 @@ import { httpError } from '../http/errors';
 import { guardAgentWrite } from '../settings/ai-guard';
 import { favoriteIdsFor, feedbackCounts } from '../social/counts';
 import { likeStats } from '../social/likes';
-import { getMemory, listMemories, purgeRecycled, setStatus, threadMembers, updateMemory } from './store';
+import { getMemory, getSnapshot, listMemories, purgeRecycled, setStatus, threadMembers, updateMemory } from './store';
 
 const Body = z.object({
   problem: z.string(), cause: z.string(), attempts: z.string(), solution: z.string(), verification: z.string(), limits: z.string(),
@@ -86,9 +86,17 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
     const m = loadOr404(c, c.req.param('id'));
     assertCan(c, c.get('member'), 'memory.read', m.projectId);
     const { db } = c.get('deps');
+    // 问题线：每次经历的点赞，以及整条线的累计（同一个人只算一次）
+    const threadLikers = new Set<string>();
+    const thread = m.threadId ? threadMembers(db, m.threadId).map((x) => {
+      const ls = likeStats(db, x.id);
+      for (const l of ls.likers) threadLikers.add(l.id);
+      return { id: x.id, title: x.title, createdAt: x.createdAt, status: x.status, likes: ls.total };
+    }) : [];
     return c.json({
       memory: m,
-      thread: m.threadId ? threadMembers(db, m.threadId).map((x) => ({ id: x.id, title: x.title, createdAt: x.createdAt, status: x.status })) : [],
+      thread,
+      threadLikes: threadLikers.size,
       likes: likeStats(db, m.id),
       feedback: feedbackCounts(db, m.id),
       favorite: favoriteIdsFor(db, c.get('member')).has(m.id),
@@ -101,6 +109,15 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
     assertCan(c, c.get('member'), 'memory.read', m.projectId);
     const rows = c.get('deps').db.query('select version, actor, created_at from memory_versions where memory_id = ? order by version desc').all(m.id) as any[];
     return c.json({ versions: rows.map((r) => ({ version: r.version, actor: JSON.parse(r.actor), createdAt: r.created_at })) });
+  });
+
+  app.get('/api/v1/memories/:id/versions/:version', requireAuth, (c) => {
+    const m = loadOr404(c, c.req.param('id'));
+    assertCan(c, c.get('member'), 'memory.read', m.projectId);
+    const version = Number(c.req.param('version'));
+    const snapshot = Number.isInteger(version) && version > 0 ? getSnapshot(c.get('deps').db, m.id, version) : null;
+    if (!snapshot) httpError(404, 'NOT_FOUND', '版本不存在');
+    return c.json({ version, snapshot });
   });
 
   app.patch('/api/v1/memories/:id', requireAuth, guardAgentWrite, async (c) => {

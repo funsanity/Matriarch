@@ -5,6 +5,7 @@ import { HttpError, qs } from '../api';
 import { errorText, useSession } from '../app';
 import { useRoute } from '../router';
 import { fmtTime, ProposalCard, type ProposalView } from '../proposals';
+import { VersionsPanel } from '../versions';
 
 const STATUSES: MemoryStatus[] = ['active', 'pending', 'expired', 'merged'];
 const SOURCES: SourceKind[] = ['agent', 'web', 'cli', 'ci'];
@@ -12,7 +13,7 @@ const BODY_KEYS: (keyof MemoryBody)[] = ['problem', 'cause', 'attempts', 'soluti
 const UNDOABLE = new Set(['approve', 'auto-activate', 'delete', 'reject']);
 
 interface CuratorVerdict { health?: number; purpose?: string; stillValid?: boolean; notes?: string; kinds?: string[]; at?: string }
-interface DetailData { memory: Memory; thread: MemoryExtras['thread']; likes: MemoryExtras['likes']; feedback: MemoryExtras['feedback']; favorite: boolean; curatorVerdict?: CuratorVerdict | null }
+interface DetailData { memory: Memory; thread: MemoryExtras['thread']; threadLikes?: number; likes: MemoryExtras['likes']; feedback: MemoryExtras['feedback']; favorite: boolean; curatorVerdict?: CuratorVerdict | null }
 
 /** 复审记录：整理 AI 的最近评价、健康分构成、涉及这条记忆的建议历史。 */
 function ReviewLog({ memory: m, verdict, proposals }: { memory: Memory; verdict: CuratorVerdict | null | undefined; proposals: ProposalView[] | null }) {
@@ -178,12 +179,16 @@ function Detail({ id, onChanged }: { id: string; onChanged(): void }) {
       memory={m}
       actions={actions}
       onTabChange={onTab}
-      panels={s.can('event.resolve', m.projectId) ? { review: <ReviewLog memory={m} verdict={data.curatorVerdict} proposals={history} /> } : {}}
+      panels={{
+        versions: <VersionsPanel memory={m} versions={extras.versions} onRolledBack={() => { load(); onChanged(); }} />,
+        ...(s.can('event.resolve', m.projectId) ? { review: <ReviewLog memory={m} verdict={data.curatorVerdict} proposals={history} /> } : {}),
+      }}
       extras={{
         ...extras,
         typeName,
         languageNames: m.languageIds.map((l) => s.languages.find((x) => x.id === l)?.name ?? l),
         thread: data.thread,
+        threadLikes: data.threadLikes,
         likes: data.likes,
         feedback: data.feedback,
         favorite: data.favorite,
