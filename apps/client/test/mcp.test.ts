@@ -176,3 +176,29 @@ test('维护者 merge_memories 与 start_review', async () => {
   expect((ctx.s.db.query('select status from memories where id = ?').get(from.id) as any).status).toBe('merged');
   expect(text(await c.callTool({ name: 'start_review', arguments: {} }))).toContain('二期');
 });
+
+test('维护者 list_proposals / decide_proposal；涉及团队标准时 Agent 确认 → HUMAN_ONLY', async () => {
+  const ctx = await serverWithAgent(t.repo);
+  s = ctx.s;
+  await ctx.admin.put(`/projects/${ctx.projectId}/roles`, { roles: [{ memberId: ctx.humanId, role: 'maintainer' }] });
+  const { createProposal } = await import('../../server/src/curator/proposals');
+  const { getTypeByName } = await import('../../server/src/catalog/types');
+  const a = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId, { title: '重试 A' }), sys);
+  const b = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId, { title: '重试 B' }), sys);
+  const std = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId, { title: '标准', typeId: getTypeByName(ctx.s.db, '团队标准')!.id }), sys);
+  const mk = (ids: string[], kind: 'merge' | 'delete') => createProposal(ctx.s.db, {
+    runId: null, projectId: ctx.projectId, kind, memoryIds: ids, content: null, reason: '重复', mustConfirm: false, mustReason: null,
+    baseVersions: Object.fromEntries(ids.map((id) => [id, 1])),
+  }, new Date());
+  const p1 = mk([a.id, b.id], 'merge');
+  const p2 = mk([std.id], 'delete');
+  const c = await connect(ctx.binding);
+  const listed = text(await c.callTool({ name: 'list_proposals', arguments: {} }));
+  expect(listed).toContain(p1.id);
+  expect(listed).toContain('重试 B');
+  expect(text(await c.callTool({ name: 'decide_proposal', arguments: { id: p1.id, action: 'apply' } }))).toContain('已执行');
+  expect((ctx.s.db.query('select status from memories where id = ?').get(b.id) as any).status).toBe('merged');
+  const denied = await c.callTool({ name: 'decide_proposal', arguments: { id: p2.id, action: 'apply' } });
+  expect(denied.isError).toBe(true);
+  expect(text(denied)).toContain('人类');
+});

@@ -39,6 +39,7 @@ function keepVerification(db: Database, id: Id, c: Partial<MemoryContent> | null
 export function applyProposal(db: Database, proposal: Proposal, actor: Actor, now: Date = new Date()): Proposal {
   const p = getProposal(db, proposal.id) ?? proposal;
   if (p.status !== 'proposed') httpError(409, 'CONFLICT', `建议已${p.status === 'applied' ? '执行' : '处理'}`);
+  if (p.kind === 'promote' && actor.kind !== 'human') httpError(403, 'HUMAN_ONLY', '升级为团队标准只能由人类确认');
   const stale = staleReason(db, p);
   if (stale) {
     setProposalStatus(db, p.id, 'stale', { decidedBy: decider(actor), now });

@@ -6,6 +6,7 @@ import { registerAuditRoutes } from './audit/routes';
 import { registerAuthRoutes } from './auth/routes';
 import { registerCatalogRoutes } from './catalog/routes';
 import { registerEventRoutes } from './events/routes';
+import { registerCuratorRoutes } from './curator/routes';
 import { HttpError } from './http/errors';
 import { registerMemberRoutes } from './members/routes';
 import { registerMemoryRoutes } from './memories/routes';
@@ -83,6 +84,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   registerCiRoutes(app);
   registerApproveRoutes(app);
   registerEventRoutes(app);
+  registerCuratorRoutes(app);
   registerSocialRoutes(app);
   registerReadRoutes(app);
   registerStatsRoutes(app);

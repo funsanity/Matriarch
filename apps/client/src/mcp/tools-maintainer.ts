@@ -61,6 +61,31 @@ export function registerMaintainerTools(server: McpServer, s: McpSession): void 
   });
 
   server.registerTool('start_review', { description: '复审中心（二期提供）。', inputSchema: {} }, async () => ok('复审中心将在二期提供。'));
+
+  server.registerTool('list_proposals', {
+    description: '列出本项目整理 AI 的待确认建议（合并、删除、更新、过期、升级为团队标准）。',
+    inputSchema: { status: z.enum(['proposed', 'applied', 'rejected', 'stale']).optional() },
+  }, async ({ status }) => {
+    try {
+      const { proposals } = await s.api.get<{ proposals: any[] }>('/proposals', { project: s.projectId ?? undefined, status: status ?? 'proposed' });
+      if (proposals.length === 0) return ok('没有待确认的建议。');
+      return ok(proposals.map((p) => `- [${p.id}] ${p.kind}：${p.memories.map((m: any) => `《${m.title}》`).join(' ← ')}\n  理由：${p.reason}${p.mustReason ? `\n  必须确认：${p.mustReason}` : ''}`).join('\n'));
+    } catch (err) {
+      return fail(explain(err));
+    }
+  });
+
+  server.registerTool('decide_proposal', {
+    description: '确认（apply，立即执行，可撤销）或拒绝（reject）一条整理建议。',
+    inputSchema: { id: z.string().min(1), action: z.enum(['apply', 'reject']), note: z.string().max(2000).optional() },
+  }, async ({ id, action, note }) => {
+    try {
+      await s.api.post(`/proposals/${encodeURIComponent(id)}/${action}`, action === 'reject' ? { note } : {});
+      return ok(action === 'apply' ? '已执行（可在后台撤销）。' : '已拒绝。');
+    } catch (err) {
+      return fail(explain(err));
+    }
+  });
 }
 
 export function registerAdminTools(server: McpServer, s: McpSession): void {

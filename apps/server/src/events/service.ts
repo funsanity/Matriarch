@@ -1,4 +1,6 @@
 import type { Database } from 'bun:sqlite';
+import { applyProposal, rejectProposal } from '../curator/apply';
+import { getProposal } from '../curator/proposals';
 import { can } from '@matriarch/shared/permissions';
 import type { EventType, Id, Member } from '@matriarch/shared/types';
 import { actorOf } from '../audit/log';
@@ -100,7 +102,7 @@ export function listEvents(db: Database, member: Member, filter: { projectId?: I
   return rows.filter((r) => ok(r.project_id)).map(eventFromRow);
 }
 
-export type ResolveAction = 'approve' | 'reject' | 'dismiss' | 'recycle' | 'note';
+export type ResolveAction = 'approve' | 'reject' | 'dismiss' | 'recycle' | 'note' | 'apply';
 
 /** 处理事件：approve/reject 仅用于待审核；recycle 把记忆送进回收站；dismiss/note 只关闭事件。 */
 export function resolveEvent(db: Database, id: Id, actor: Member, action: ResolveAction, note: string | undefined, now: Date = new Date()): EventRow {
@@ -108,6 +110,15 @@ export function resolveEvent(db: Database, id: Id, actor: Member, action: Resolv
   if (!ev) httpError(404, 'NOT_FOUND');
   assertCanIn(db, actor, 'event.resolve', ev.projectId);
   if (ev.status !== 'open') httpError(409, 'CONFLICT', '事件已处理');
+  if (ev.type === 'review-suggestion' && (action === 'apply' || action === 'reject')) {
+    // 整理建议：确认 = 执行建议，拒绝 = 拒绝建议（事件随建议关闭）
+    const p = getProposal(db, (ev.payload as { proposalId?: Id }).proposalId ?? '');
+    if (!p) httpError(404, 'NOT_FOUND', '建议不存在');
+    if (action === 'apply') applyProposal(db, p, actorOf(actor), now);
+    else rejectProposal(db, p, actorOf(actor), note, now);
+    return getEvent(db, id)!;
+  }
+  if (action === 'apply') httpError(422, 'VALIDATION', '只有整理建议可以执行');
   if ((action === 'approve' || action === 'reject') && ev.type !== 'pending-approval') httpError(422, 'VALIDATION', '只有待审核事件可以批准或驳回');
   if ((action === 'approve' || action === 'reject' || action === 'recycle') && !ev.memoryId) httpError(422, 'VALIDATION', '事件没有关联记忆');
   db.transaction(() => {

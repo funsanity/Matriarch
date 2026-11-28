@@ -33,6 +33,8 @@ const HELP = `用法：matriarch <命令>
   inbox [save <消息ID>]                                       消息中心；退回的候选可存为个人记忆
   events [--type <类型>] [--all]                              列出本项目待处理事件（维护者）
   events resolve <事件ID> approve|reject|dismiss|recycle|note [--note <说明>]
+  review proposals [--all]                                    列出整理 AI 的待确认建议（维护者）
+  review apply|reject <建议ID> [--note <说明>]                 确认执行或拒绝一条建议
                                                               处理事件
   sync                                                        立即同步（上传读取记录与会话报告，更新本地召回索引与消息）
   submit-diff --base <sha> --head <sha>                       CI 兜底提交（环境变量档案）
@@ -306,6 +308,50 @@ const commands: Record<string, Command> = {
       for (const e of events) {
         const detail = JSON.stringify(e.payload ?? {}).slice(0, 160);
         io.out(`${e.id}  ${e.type}${e.status === 'open' ? '' : `（${e.status}）`}  ${e.createdAt.slice(0, 16).replace('T', ' ')}  ${e.memoryTitle ? `《${e.memoryTitle}》` : ''}\n    ${detail}`);
+      }
+      return 0;
+    } catch (err) {
+      io.err(`操作失败：${describeError(err)}`);
+      return 1;
+    }
+  },
+
+  async review(args, io) {
+    const b = resolveBinding(io.cwd);
+    if (!b) {
+      io.err('当前目录未绑定项目');
+      return 1;
+    }
+    const o = opts(args, { all: { type: 'boolean' }, note: { type: 'string' } });
+    const pos = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && ['--note'].includes(args[i - 1]!)));
+    const api = new Api(b.profile, { timeoutMs: 10_000 });
+    const usage = () => {
+      io.err('用法：matriarch review proposals [--all] | review apply|reject <建议ID> [--note <说明>]');
+      return 2;
+    };
+    try {
+      const [sub, id] = pos;
+      if (sub === 'apply' || sub === 'reject') {
+        if (!id) return usage();
+        await api.post(`/proposals/${encodeURIComponent(id)}/${sub}`, sub === 'reject' && typeof o.note === 'string' ? { note: o.note } : {});
+        io.out(sub === 'apply' ? `已执行建议 ${id}（可在后台撤销）` : `已拒绝建议 ${id}`);
+        return 0;
+      }
+      if (sub !== 'proposals') return usage();
+      const { RecallIndex } = await import('./local/recall-index');
+      const { resolveProjectId } = await import('./local/sync');
+      const index = RecallIndex.load(b.project);
+      const projectId = await resolveProjectId(api, index);
+      index.save();
+      const { proposals } = await api.get<{ proposals: { id: string; kind: string; status: string; reason: string; mustReason: string | null; memories: { title: string }[] }[] }>(
+        '/proposals', { project: projectId, ...(o.all ? {} : { status: 'proposed' }) },
+      );
+      if (proposals.length === 0) {
+        io.out('没有待确认的建议。');
+        return 0;
+      }
+      for (const p of proposals) {
+        io.out(`${p.id}  ${p.kind}${p.status === 'proposed' ? '' : `（${p.status}）`}  ${p.memories.map((m) => `《${m.title}》`).join(' ← ')}\n    理由：${p.reason}${p.mustReason ? `\n    必须确认：${p.mustReason}` : ''}`);
       }
       return 0;
     } catch (err) {

@@ -8,13 +8,13 @@ import { getMemory } from '../memories/store';
 import { guardAgentWrite } from '../settings/ai-guard';
 import { listEvents, raiseEvent, resolveEvent } from './service';
 
-const EVENT_TYPES: EventType[] = ['pending-approval', 'possible-duplicate', 'evidence-invalid', 'version-mismatch', 'missed-recall', 'pipeline-failed'];
+const EVENT_TYPES: EventType[] = ['pending-approval', 'possible-duplicate', 'evidence-invalid', 'version-mismatch', 'missed-recall', 'pipeline-failed', 'review-suggestion'];
 const ReportBody = z.object({
   type: z.enum(['evidence-invalid', 'version-mismatch', 'missed-recall']),
   memoryId: z.string().min(1),
   payload: z.record(z.unknown()).default({}),
 });
-const ResolveBody = z.object({ action: z.enum(['approve', 'reject', 'dismiss', 'recycle', 'note']), note: z.string().max(2000).optional() });
+const ResolveBody = z.object({ action: z.enum(['approve', 'reject', 'dismiss', 'recycle', 'note', 'apply']), note: z.string().max(2000).optional() });
 
 export function registerEventRoutes(app: Hono<AppEnv>): void {
   app.get('/api/v1/events', requireAuth, (c) => {
