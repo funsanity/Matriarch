@@ -20,6 +20,7 @@ import { Ranking } from './pages/Ranking';
 import { Reads } from './pages/Reads';
 import { RecycleBin } from './pages/RecycleBin';
 import { ReviewCenter } from './pages/ReviewCenter';
+import { SpotChecks } from './pages/SpotChecks';
 
 export interface ProjectView { id: Id; code: string; name: string; builtin: boolean }
 export interface RoleView { projectId: Id; code: string; name: string; role: RoleName | null }
@@ -74,6 +75,7 @@ function pages(t: (k: string) => string): PageDef[] {
     { key: 'ranking', path: '/ranking', label: t('nav.ranking'), visible: always, render: () => <Ranking /> },
     { key: 'events', path: '/events', label: t('nav.events'), visible: (s) => s.can('event.resolve', s.projectId), render: () => <Events /> },
     { key: 'reviews', path: '/reviews', label: t('nav.reviews'), visible: (s) => s.can('event.resolve', s.projectId), render: () => <ReviewCenter /> },
+    { key: 'spot-checks', path: '/spot-checks', label: t('nav.spotChecks'), visible: (s) => s.me.kind === 'human' && s.can('event.resolve', s.projectId), render: () => <SpotChecks /> },
     { key: 'reads', path: '/reads', label: t('nav.reads'), group: t('nav.group.team'), visible: always, render: () => <Reads /> },
     { key: 'projects', path: '/projects', label: t('nav.projects'), group: t('nav.group.team'), visible: (s) => s.can('admin.projects'), render: () => <Projects /> },
     { key: 'members', path: '/members', label: t('nav.members'), group: t('nav.group.team'), visible: (s) => s.can('admin.members'), render: () => <Members /> },

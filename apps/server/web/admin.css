@@ -129,3 +129,17 @@
 .mx-proposal-mems { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
 .mx-proposal-content { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: var(--mx-radius-sm); background: var(--mx-surface-2); border: 1px solid var(--mx-border); }
 .mx-proposal-content p { margin: 0; color: var(--mx-text-2); }
+
+/* 二期：抽查卡片、前后对比、AI 角色状态 */
+.mx-spot { display: flex; flex-direction: column; gap: 10px; }
+.mx-spot-decision { margin: 0; font-size: 18px; }
+.mx-spot-mems { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.mx-spot-actions { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mx-spot-actions .mx-input { max-width: 260px; }
+.mx-diff th[scope="row"] { color: var(--mx-text-2); font-weight: 600; vertical-align: top; }
+.mx-diff td { vertical-align: top; }
+.mx-diff-old { background: var(--mx-danger-soft); }
+.mx-diff-new { background: var(--mx-success-soft); }
+.mx-role-list li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mx-role-spots { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; }
+@media (max-width: 640px) { .mx-spot-actions .mx-input { max-width: none; flex: 1 1 100%; } }

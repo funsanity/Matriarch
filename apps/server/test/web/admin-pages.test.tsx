@@ -2,16 +2,16 @@ import { expect, test } from 'bun:test';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { screen, setupDom } from '../../../shared/test/dom';
 import { App } from '../../web/app';
-import { memory, stubApi, typeInto } from './stub';
+import { memory, stubApi, typeInto, type Opts } from './stub';
 
 setupDom();
 
 const agent = { id: 'A1', name: 'admin-bot', kind: 'agent', ownerId: 'U1', isAdmin: false, disabled: false, gitEmails: [], isDefaultAgent: true, usingDefaultPassword: false };
 const human = { id: 'U1', name: 'admin', kind: 'human', ownerId: null, isAdmin: true, disabled: false, gitEmails: ['admin@x.com'], isDefaultAgent: false, usingDefaultPassword: false };
 
-function renderAt(path: string, extra: Record<string, unknown> = {}) {
+function renderAt(path: string, extra: Record<string, unknown> = {}, opts: Opts = {}) {
   window.history.replaceState(null, '', path);
-  const stub = stubApi({}, extra);
+  const stub = stubApi(opts, extra);
   const view = render(<App api={stub.api} lang="zh" />);
   return { ...stub, view };
 }
@@ -151,4 +151,53 @@ test('记忆页：显示健康分并可按健康分排序；详情"复审记录"
   expect(await screen().findByText('与 M2 重复，建议合并')).toBeTruthy();
   expect(await screen().findByText('两条讲同一件事')).toBeTruthy();
   expect(calls.some((c) => c.startsWith('GET /proposals?') && c.includes('memory=M1'))).toBe(true);
+});
+
+// ── 二期：抽查卡片与 AI 状态（Task 15） ──
+
+const snap = (title: string, version: number) => ({ title, summary: '重复订阅导致闪烁', body: memory.body, triggers: memory.triggers, version });
+const cardMem = { id: 'M1', projectId: 'P1', title: 'TopBar 刷新闪烁', summary: '重复订阅导致闪烁', status: 'active', evidence: [{ path: 'src/TopBar.ts', lines: '10-20' }], review: { score: 91, comments: '', model: 'fake' }, verification: '切换 50 次无闪烁' };
+const spotChecks = [
+  { id: 'S1', auditId: 'A1', role: 'curator', action: 'merge', memoryIds: ['M1', 'M2'], reason: '两条讲同一件事', must: '热门记忆被合并', before: { version: 1 }, after: { target: { id: 'M1', version: 2 } }, status: 'pending', createdAt: '2026-11-28T03:00:00Z', decidedBy: null, decidedAt: null,
+    memories: [cardMem], diff: { before: snap('TopBar 闪烁', 1), after: snap('TopBar 刷新闪烁（合并）', 2) } },
+  { id: 'S2', auditId: 'A2', role: 'reviewer', action: 'review-pass', memoryIds: ['M3'], reason: '分数 86 接近门槛', must: null, before: { status: 'pending' }, after: { status: 'active', score: 86, threshold: 85 }, status: 'pending', createdAt: '2026-11-28T04:00:00Z', decidedBy: null, decidedAt: null,
+    memories: [{ ...cardMem, id: 'M3', title: '旧 SDK 初始化' }], diff: null },
+];
+
+test('抽查卡片：一屏显示决定、理由、前后对比、证据；按 N 推翻后自动下一张，按 Y 确认', async () => {
+  const { calls } = renderAt('/spot-checks', { 'GET /spot-checks': { spotChecks } });
+  expect(await screen().findByText('两条讲同一件事')).toBeTruthy();
+  expect(screen().getByText('整理 AI：合并')).toBeTruthy();
+  expect(screen().getByText('必抽：热门记忆被合并').className).toContain('mx-tone-danger');
+  expect(screen().getByText('TopBar 闪烁')).toBeTruthy();
+  expect(screen().getByText('TopBar 刷新闪烁（合并）')).toBeTruthy();
+  expect(screen().getByText('src/TopBar.ts:10-20')).toBeTruthy();
+  expect(screen().getByText('切换 50 次无闪烁')).toBeTruthy();
+  fireEvent.keyDown(window, { key: 'n' });
+  await waitFor(() => expect(calls).toContain('POST /spot-checks/S1/overturn'));
+  expect(await screen().findByText('分数 86 接近门槛')).toBeTruthy();
+  expect(screen().getByText('审查 AI：审查通过')).toBeTruthy();
+  fireEvent.keyDown(window, { key: 'Y' });
+  await waitFor(() => expect(calls).toContain('POST /spot-checks/S2/confirm'));
+  expect(await screen().findByText('抽查都处理完了')).toBeTruthy();
+  expect(calls).not.toContain('POST /spot-checks/S1/confirm');
+});
+
+test('首页显示整理 AI 已暂停与恢复按钮，点后调用 /ai/roles/curator/unpause；Agent 看不到按钮', async () => {
+  const settings = { aiPaused: false, pollSeconds: 30, aiRolePaused: { reviewer: false, 'type-policy': false, curator: true } };
+  const { calls } = renderAt('/', {
+    'GET /settings': { settings },
+    'GET /spot-checks': { spotChecks },
+    'POST /ai/roles/curator/unpause': { aiRolePaused: { ...settings.aiRolePaused, curator: false } },
+  });
+  expect(await screen().findByText('整理 AI 已被暂停')).toBeTruthy();
+  expect(await screen().findByText('2 张抽查待处理')).toBeTruthy();
+  fireEvent.click(screen().getByRole('button', { name: '恢复整理 AI' }));
+  await waitFor(() => expect(calls).toContain('POST /ai/roles/curator/unpause'));
+  expect(await screen().findByText('整理 AI 正常')).toBeTruthy();
+  const { cleanup } = await import('@testing-library/react');
+  cleanup();
+  renderAt('/', { 'GET /settings': { settings } }, { kind: 'agent' });
+  expect(await screen().findByText('整理 AI 已被暂停')).toBeTruthy();
+  expect(screen().queryByRole('button', { name: '恢复整理 AI' })).toBeNull();
 });
