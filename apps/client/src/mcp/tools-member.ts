@@ -174,18 +174,21 @@ export function registerMemberTools(server: McpServer, s: McpSession): void {
   });
 
   server.registerTool('report_rule_false_positive', {
-    description: '检查规则误报：护栏提示"这段写法正是…里的坑"、但那处代码其实没有问题时调用。之后这个位置不再提示、不再上报；误报多的规则会在复审中被改写或去掉。',
+    description: '检查规则误报：护栏提示"这段写法正是…里的坑"、但你确认那处代码其实没有问题时调用。Agent 的标记只是建议，需人类复核后才生效（复核前该位置仍会上报、CI 仍会检出）；护栏不再对这个位置重复提示。',
     inputSchema: { id: z.string().min(1).max(100).describe('记忆 id'), file: z.string().min(1).max(500).describe('提示里的文件（仓库相对路径）'), line: z.number().int().min(1) },
   }, async ({ id, file, line }) => {
     const rel = isAbsolute(file) ? toRepoPath(file, s.binding.repoRoot) : file.replace(/\\/g, '/').replace(/^\.\//, '');
     if (!rel) return fail('文件不在本仓库内');
     try {
-      const { marked } = await reportFalsePositive(s.api, s.binding, { memoryId: id, file: rel, line });
-      return ok(marked ? '已标为误报，谢谢。这个位置之后不再提示。' : '已在本机记为误报（服务端还没有这处命中的记录）；这个位置之后不再提示。');
+      const { marked, confirmed } = await reportFalsePositive(s.api, s.binding, { memoryId: id, file: rel, line });
+      if (confirmed) return ok(marked ? '已标为误报，谢谢。这个位置之后不再提示。' : '已在本机记为误报（服务端还没有这处命中的记录）；这个位置之后不再提示。');
+      return ok(marked
+        ? '已记为疑似误报，人类复核后生效（复核前这个位置仍会上报、CI 仍会检出）。护栏不再对这个位置重复提示。'
+        : '已在本机记为疑似误报（服务端还没有这处命中的记录），人类复核后生效。护栏不再对这个位置重复提示。');
     } catch (err) {
       const fb = fallbackNote(err);
       if (fb === null) return fail(explain(err));
-      return ok('已在本机记为误报；服务端暂不可用，这个位置之后不再提示。');
+      return ok('已在本机记为疑似误报；服务端暂不可用，人类复核后生效。护栏不再对这个位置重复提示。');
     }
   });
 

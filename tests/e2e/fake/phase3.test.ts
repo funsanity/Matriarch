@@ -479,23 +479,20 @@ test('检查规则：命中上报为 pit-recurred 事件 → 触发复审并由 
   expect(notes.some((n) => n.kind === 'pit-recurred' && n.payload.memoryId === mem.rule && n.payload.file === 'src/money.ts' && n.payload.line === 2)).toBe(true);
 });
 
-test('检查规则：经 MCP 标记误报后，这个位置不再被检出、不再提示、服务端不再记录；其他位置照常', async () => {
+test('检查规则：Agent 经 MCP 标误报只是待人确认的建议（护栏不再重复提示，CI 仍检出）；人类确认后不再检出、服务端不再记录；其他位置照常', async () => {
   const cwd = e.dirs.repo;
   const c = await mcp(envA(), cwd);
   const fp = await c.call('report_rule_false_positive', { id: mem.rule!, file: 'src/money.ts', line: 2 });
   c.close();
   expect(fp.isError).toBe(false);
-  expect(fp.text).toContain('已标为误报');
+  expect(fp.text).toContain('人类复核后生效');
 
-  const hits = (await admin.get(`/memories/${mem.rule}/rule-hits`)).body;
-  expect(hits.hits.find((h: any) => h.file === 'src/money.ts' && h.line === 2).falsePositive).toBe(true);
-  expect(hits.stats).toMatchObject({ falsePositives: 1 });
+  let hits = (await admin.get(`/memories/${mem.rule}/rule-hits`)).body;
+  const hit2 = hits.hits.find((h: any) => h.file === 'src/money.ts' && h.line === 2);
+  expect(hit2).toMatchObject({ falsePositive: false, falsePositiveSuggested: true });
+  expect(hits.stats).toMatchObject({ falsePositives: 0 });
 
-  const r = await e.run(['check', '--ci'], envA());
-  expect(r.code).toBe(1);
-  expect(r.stdout).not.toContain('src/money.ts:2 ');
-  expect(r.stdout).toContain(`src/money.ts:4 ${RULE.message}`);
-
+  // 护栏不再对 Agent 标过的位置重复提示；其他位置照常
   const out = injected(await hook(envA(), 'PostToolUse', {
     session_id: 'p3-guard-2', cwd, tool_name: 'Edit',
     tool_input: { file_path: join(cwd, 'src/money.ts'), old_string: 'a', new_string: 'b' },
@@ -503,6 +500,23 @@ test('检查规则：经 MCP 标记误报后，这个位置不再被检出、不
   }));
   expect(out).not.toContain('src/money.ts:2 ');
   expect(out).toContain('src/money.ts:4 这段写法正是《金额不要用 toFixed 四舍五入》里的坑');
+
+  // 未经人类确认：CI 仍检出，标出"待人确认"
+  const pending = await e.run(['check', '--ci'], envA());
+  expect(pending.code).toBe(1);
+  expect(pending.stdout).toContain('src/money.ts:2 ');
+  expect(pending.stdout).toContain('待人确认');
+
+  // 人类确认
+  const confirm = await admin.post(`/memories/${mem.rule}/rule-hits/${hit2.id}/false-positive`);
+  expect(confirm.body.confirmed).toBe(true);
+  hits = (await admin.get(`/memories/${mem.rule}/rule-hits`)).body;
+  expect(hits.stats).toMatchObject({ falsePositives: 1 });
+
+  const r = await e.run(['check', '--ci'], envA());
+  expect(r.code).toBe(1);
+  expect(r.stdout).not.toContain('src/money.ts:2 ');
+  expect(r.stdout).toContain(`src/money.ts:4 ${RULE.message}`);
 
   // 服务端：同一位置再上报 → false-positive，不记录
   const again = await abot.post('/events', { type: 'pit-recurred', memoryId: mem.rule, payload: { file: 'src/money.ts', line: 2, excerpt: 'export const total = (a: number, b: number) => Number((a + b).toFixed(2));' } });

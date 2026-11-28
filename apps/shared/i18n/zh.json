@@ -688,5 +688,7 @@
   "proj.mirror.never": "尚无",
   "recycle.mirrorWarning": "已从系统与镜像工作区删除；但开启镜像的项目（{projects}）的 Git 历史中仍有内容，改写历史只能由人类在仓库里执行。",
   "set.realtime.poll": "定时轮询",
-  "set.realtime.websocket": "WebSocket 实时提示（断开时自动回到轮询）"
+  "set.realtime.websocket": "WebSocket 实时提示（断开时自动回到轮询）",
+  "ruleHits.fpSuggested": "Agent 认为误报，待确认",
+  "ruleHits.confirmFp": "确认误报"
 }
