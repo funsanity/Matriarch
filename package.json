@@ -11,7 +11,16 @@
     "dev:client": "bun apps/client/src/cli.ts"
   },
   "devDependencies": {
+    "@happy-dom/global-registrator": "15.11.7",
+    "@testing-library/dom": "10.4.0",
+    "@testing-library/react": "16.1.0",
     "@types/bun": "^1.2.0",
+    "@types/react": "18.3.12",
+    "@types/react-dom": "18.3.1",
+    "happy-dom": "15.11.7",
+    "playwright-core": "1.49.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
     "typescript": "^5.6.0"
   }
 }
