@@ -39,7 +39,7 @@ export function hookCommandLine(argv: string[], platform: NodeJS.Platform = proc
   return [winQuote(bin, true), ...rest.map((a) => winQuote(/^[A-Za-z]:[\\/]/.test(a) ? a.replace(/\\/g, '/') : a))].join(' ');
 }
 
-export function hookCommand(tool: 'claude' | 'codex', event: string): string {
+export function hookCommand(tool: string, event: string): string {
   return hookCommandLine([...matriarchCommand(), 'hook', tool, event]);
 }
 
