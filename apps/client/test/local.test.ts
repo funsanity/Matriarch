@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { undo } from '../../server/src/audit/undo';
+import { promoteToStandard } from '../../server/src/memories/ops';
 import { insertMemory } from '../../server/src/memories/store';
 import { newMemory, type TestServer } from '../../server/test/helpers';
 import { Api } from '../src/api/client';
@@ -8,7 +10,7 @@ import { cachedMemory, cacheMemory } from '../src/local/cache';
 import { enqueue, flushQueue, queuedCount } from '../src/local/queue';
 import { RecallIndex } from '../src/local/recall-index';
 import { searchOffline } from '../src/local/sync';
-import { syncOnce } from '../src/local/sync';
+import { loadInbox, syncOnce } from '../src/local/sync';
 import { serverWithAgent, tempHome } from './local-helpers';
 
 const t = tempHome('local');
@@ -62,6 +64,42 @@ test('syncOnce 拉取索引；收到 deleted 通知后本地缓存删除且索�
   expect(cachedMemory('game', m.id)).toBeNull();
   expect(RecallIndex.load('game').entries()).toEqual([]);
   expect((await syncOnce(ctx.binding)).changed).toBe(0);
+});
+
+test('同步收到 promoted → 来源条目缓存清理、从召回索引移除，新标准加入', async () => {
+  const ctx = await serverWithAgent(t.repo);
+  s = ctx.s;
+  const a = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId, { authorId: ctx.agentId }), sys);
+  const b = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId, { authorId: ctx.agentId, title: 'SafeArea 顶栏适配' }), sys);
+  await syncOnce(ctx.binding);
+  expect(RecallIndex.load('game').entries().map((e) => e.id).sort()).toEqual([a.id, b.id].sort());
+  cacheMemory('game', a);
+  cacheMemory('game', b);
+  const adminId = (await ctx.admin.get('/me')).body.member.id;
+  const { memory: std } = promoteToStandard(ctx.s.db, { kind: 'human', memberId: adminId }, [a.id, b.id], {
+    title: '刘海屏顶栏统一用 SafeArea', summary: '团队标准', body: a.body, triggers: a.triggers,
+  });
+  await syncOnce(ctx.binding);
+  const promoted = loadInbox().filter((n) => n.kind === 'promoted');
+  expect(promoted.map((n) => n.payload.fromId).sort()).toEqual([a.id, b.id].sort());
+  expect(promoted.every((n) => n.payload.memoryId === std.id)).toBe(true);
+  const ids = RecallIndex.load('game').entries().map((e) => e.id);
+  expect(ids).toEqual([std.id]);
+  expect(cachedMemory('game', a.id)).toBeNull();
+  expect(cachedMemory('game', b.id)).toBeNull();
+});
+
+test('通知里的失效条目若本次增量里仍生效（例如已撤销），不从索引移除', async () => {
+  const ctx = await serverWithAgent(t.repo);
+  s = ctx.s;
+  const a = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId, { authorId: ctx.agentId }), sys);
+  const b = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId, { authorId: ctx.agentId, title: 'SafeArea 顶栏适配' }), sys);
+  await syncOnce(ctx.binding);
+  const human = { kind: 'human', memberId: (await ctx.admin.get('/me')).body.member.id } as const;
+  const { auditId } = promoteToStandard(ctx.s.db, human, [a.id, b.id], { title: '标准', summary: 's', body: a.body, triggers: a.triggers });
+  undo(ctx.s.db, auditId, human);
+  await syncOnce(ctx.binding);
+  expect(RecallIndex.load('game').entries().map((e) => e.id).sort()).toEqual([a.id, b.id].sort());
 });
 
 test('searchOffline 返回结果且 reason 以"离线"开头；1–2 字中文也能命中', async () => {

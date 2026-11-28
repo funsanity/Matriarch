@@ -66,6 +66,7 @@
 .mx-inbox-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .mx-inbox-main p { flex-basis: 100%; margin: 0; font-size: 13px; }
 .mx-inbox-actions { display: flex; gap: 6px; }
+.mx-inbox-brief { white-space: pre-wrap; }
 
 @media (max-width: 760px) {
   .mx-capture-grid, .mx-tiles { grid-template-columns: minmax(0, 1fr); }

@@ -26,6 +26,13 @@ interface SyncResponse {
 const STALE_KINDS = new Set(['deleted', 'merged', 'expired', 'updated']);
 const INBOX_MAX = 500;
 
+/** 通知指向的失效条目：promoted 的 memoryId 是新标准，失效的是来源 fromId。 */
+function staleMemoryId(n: Notification): Id | null {
+  const p = (n.payload ?? {}) as Record<string, unknown>;
+  const id = n.kind === 'promoted' ? p.fromId : STALE_KINDS.has(n.kind) ? p.memoryId : null;
+  return typeof id === 'string' && id ? id : null;
+}
+
 export const inboxFile = () => homePath('inbox.json');
 
 export interface InboxItem extends Notification {
@@ -70,12 +77,13 @@ export async function syncOnce(binding: Binding, opts: { timeoutMs?: number } = 
   await flushQueue(api, binding.profile.name);
   const res = await api.get<SyncResponse>('/sync', { project: projectId, cursor: index.cursor || undefined });
   let changed = index.apply(res.recall);
+  // 本次增量里仍生效的条目以增量为准（例如合并 / 升级已被撤销），不因旧通知移除
+  const live = new Set(res.recall.upserts.map((e) => e.id));
   for (const n of res.notifications) {
-    const memoryId = n.payload?.memoryId as Id | undefined;
-    if (memoryId && STALE_KINDS.has(n.kind)) {
-      dropCached(binding.project, memoryId);
-      if (n.kind !== 'updated' && index.remove(memoryId)) changed++;
-    }
+    const stale = staleMemoryId(n);
+    if (!stale) continue;
+    dropCached(binding.project, stale);
+    if (n.kind !== 'updated' && !live.has(stale) && index.remove(stale)) changed++;
   }
   index.cursor = res.cursor;
   index.budget = res.budget ?? index.budget;
