@@ -146,14 +146,17 @@ try {
     const bRun = await R.runClaudeAgent(dirs.repoB!, dirs.homeB!, TASK_REINTRODUCE, 'agent-reintroduce.log');
     let guardText = '';
     try { guardText = readFileSync(join(dirs.logs!, 'agent-reintroduce.log'), 'utf8'); } catch {}
+    // 护栏（PostToolUse hook）检出后会把命中上报服务端：在运行 check 之前就有 discount.ts 的命中 = 护栏在改文件时就拦到了
+    await mtr(['sync'], dirs.homeB!, dirs.repoB!);
+    const guardHits = (((await admin.get(`/memories/${m1?.id}/rule-hits`)).body.hits ?? []) as any[]).filter((h) => h.file === 'src/discount.ts');
     const ci = await mtr(['check', '--ci'], dirs.homeB!, dirs.repoB!, {}, 'check-ci.log');
     await mtr(['sync'], dirs.homeB!, dirs.repoB!);
     const ev = await R.waitFor(async () => ((await admin.get(`/events?project=${game}&type=pit-recurred&open=all`)).body.events ?? []) as any[], (xs) => xs.some((e) => e.memoryId === m1?.id), 2 * MIN, 2000);
     const runs = await R.waitFor(async () => (((await admin.get(`/reviews?project=${game}`)).body.runs ?? []) as any[]).filter((x) => x.kind === 'trigger' && (x.scope?.ids ?? []).includes(m1?.id)), (xs) => xs.some((x) => x.status === 'done' || x.status === 'failed'), 10 * MIN, 5000);
     const hits = ((await admin.get(`/memories/${m1?.id}/rule-hits`)).body.hits ?? []) as any[];
     const discount = existsSync(join(dirs.repoB!, 'src', 'discount.ts')) ? readFileSync(join(dirs.repoB!, 'src', 'discount.ts'), 'utf8') : '';
-    record('Q3b', '带检查规则的记忆：重新引入踩坑写法后被检出，并触发复审（真实 Agent + 真实整理 AI）', ev.some((e) => e.memoryId === m1?.id) && runs.some((x) => x.status === 'done') ? '通过' : '失败',
-      `Agent exit ${bRun.code}；Agent 是否看到护栏提醒=${guardText.includes(rule?.message ?? '\u0000') || /踩坑|坑/.test(guardText)}\nsrc/discount.ts：\n${clip(discount, 400)}\nmatriarch check --ci → exit ${ci.code}：${clip(ci.stdout.trim(), 300)}\n规则命中：${hits.map((h) => `${h.file}:${h.line} ${clip(h.excerpt, 60)}`).join('；') || '无'}\npit-recurred 事件 ${ev.filter((e) => e.memoryId === m1?.id).length} 条：${ev.map((e) => JSON.stringify(e.payload)).join('；').slice(0, 300)}\n触发复审：${runs.map((x) => `${x.status} ${x.scope?.reason ?? ''} ${JSON.stringify(x.summary)}`).join('；')}`);
+    record('Q3b', '带检查规则的记忆：重新引入踩坑写法后被检出，并触发复审（真实 Agent + 真实整理 AI）', /toFixed\(2\)/.test(discount) && guardHits.length > 0 && ci.stdout.includes('src/discount.ts') && ev.some((e) => e.memoryId === m1?.id) && runs.some((x) => x.status === 'done') ? '通过' : '失败',
+      `Agent exit ${bRun.code}；护栏在改文件时检出 discount.ts（check 之前已上报命中）=${guardHits.length > 0}；Agent 回复提到护栏=${guardText.includes(rule?.message ?? '\u0000') || /踩坑|坑/.test(guardText)}\nsrc/discount.ts：\n${clip(discount, 400)}\nmatriarch check --ci → exit ${ci.code}：${clip(ci.stdout.trim(), 300)}\n规则命中：${hits.map((h) => `${h.file}:${h.line} ${clip(h.excerpt, 60)}`).join('；') || '无'}\npit-recurred 事件 ${ev.filter((e) => e.memoryId === m1?.id).length} 条：${ev.map((e) => JSON.stringify(e.payload)).join('；').slice(0, 300)}\n触发复审：${runs.map((x) => `${x.status} ${x.scope?.reason ?? ''} ${JSON.stringify(x.summary)}`).join('；')}`);
   }
 } catch (err) {
   record('!', '脚本异常', '失败', err instanceof Error ? `${err.message}\n${err.stack ?? ''}` : String(err));
