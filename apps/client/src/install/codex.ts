@@ -24,7 +24,8 @@ const arr = (xs: string[]) => `[${xs.map(str).join(', ')}]`;
 
 function tomlBlock(): string {
   const [command, ...prefix] = matriarchCommand();
-  const lines = ['[mcp_servers.matriarch]', `command = ${str(command!)}`, `args = ${arr([...prefix, 'mcp'])}`];
+  // Matriarch 工具只读写团队记忆：预先批准，否则无交互运行（approval policy never）时调用全部失败
+  const lines = ['[mcp_servers.matriarch]', `command = ${str(command!)}`, `args = ${arr([...prefix, 'mcp'])}`, 'default_tools_approval_mode = "approve"'];
   for (const [event, matcher] of CODEX_HOOKS) {
     lines.push('', `[[hooks.${event}]]`);
     if (matcher) lines.push(`matcher = ${str(matcher)}`);
@@ -36,7 +37,7 @@ function tomlBlock(): string {
 /** 不受信任的项目里单次运行所需参数（-c 覆盖 + 跳过 hook 信任）。 */
 export function codexFlags(): string[] {
   const [command, ...prefix] = matriarchCommand();
-  const flags = ['-c', `mcp_servers.matriarch.command=${str(command!)}`, '-c', `mcp_servers.matriarch.args=${arr([...prefix, 'mcp'])}`];
+  const flags = ['-c', `mcp_servers.matriarch.command=${str(command!)}`, '-c', `mcp_servers.matriarch.args=${arr([...prefix, 'mcp'])}`, '-c', 'mcp_servers.matriarch.default_tools_approval_mode="approve"'];
   for (const [event, matcher] of CODEX_HOOKS) {
     const m = matcher ? `matcher=${str(matcher)},` : '';
     flags.push('-c', `hooks.${event}=[{${m}hooks=[{type="command",command=${str(hookCommand('codex', event))},timeout=${HOOK_TIMEOUT_S}}]}]`);

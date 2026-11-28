@@ -108,12 +108,14 @@ test('install codex：项目级 .codex/config.toml、单次参数文件与 AGENT
   const parsed = Bun.TOML.parse(toml) as any;
   expect(parsed.model).toBe('gpt-x');
   expect(parsed.mcp_servers.other.command).toBe('y');
-  expect(parsed.mcp_servers.matriarch).toEqual({ command: '/opt/matriarch/bin/matriarch', args: ['mcp'] });
+  // 无交互 codex exec 的审批策略为 never：不预先批准，Agent 调不了 capture_memory / feedback_memory（T31 实测）
+  expect(parsed.mcp_servers.matriarch).toEqual({ command: '/opt/matriarch/bin/matriarch', args: ['mcp'], default_tools_approval_mode: 'approve' });
   expect(parsed.hooks.PreToolUse[0].matcher).toBe('apply_patch|Edit|Write');
   expect(parsed.hooks.PreToolUse[0].hooks[0].command).toBe('/opt/matriarch/bin/matriarch hook codex PreToolUse');
   const flags = read('.matriarch/codex-flags.txt');
   expect(flags).toContain('--dangerously-bypass-hook-trust');
   expect(flags).toContain('mcp_servers.matriarch.command=');
+  expect(flags).toContain('mcp_servers.matriarch.default_tools_approval_mode="approve"');
   expect(flags).toContain('hook codex SessionStart');
   expect(count(read('AGENTS.md'), BLOCK_BEGIN)).toBe(1);
   expect(read('AGENTS.md')).toContain(RULE_TEXT);
