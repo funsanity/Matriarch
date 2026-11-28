@@ -117,7 +117,15 @@ export type MemoryPatch = Partial<Pick<Memory,
   'typeId' | 'languageIds' | 'tags' | 'title' | 'summary' | 'body' | 'triggers' | 'appliesTo' | 'evidence' | 'expiresAt' | 'threadId'>>;
 
 /** 修改记忆内容；baseVersion 与当前版本不一致时 409。 */
-export function updateMemory(db: Database, id: Id, patch: MemoryPatch, baseVersion: number, actor: Actor, now: Date = new Date()): Memory {
+export function updateMemory(
+  db: Database,
+  id: Id,
+  patch: MemoryPatch,
+  baseVersion: number,
+  actor: Actor,
+  now: Date = new Date(),
+  opts: { action?: string; onAudit?: (auditId: Id) => void } = {},
+): Memory {
   return db.transaction(() => {
     const cur = getMemory(db, id);
     if (!cur) httpError(404, 'NOT_FOUND');
@@ -126,7 +134,8 @@ export function updateMemory(db: Database, id: Id, patch: MemoryPatch, baseVersi
     writeRow(db, next);
     syncFts(db, next);
     snapshot(db, next, actor, now);
-    audit(db, { actor, action: 'update', target: id, before: { version: cur.version }, after: { version: next.version, fields: Object.keys(patch) } }, now);
+    const auditId = audit(db, { actor, action: opts.action ?? 'update', target: id, before: { version: cur.version }, after: { version: next.version, fields: Object.keys(patch) } }, now);
+    opts.onAudit?.(auditId);
     if (next.status === 'active') emit(db, next, 'updated', actor);
     return next;
   })();
@@ -146,7 +155,7 @@ export function setStatus(
   status: MemoryStatus,
   actor: Actor,
   now: Date = new Date(),
-  extra: { action?: string; mergedInto?: Id; approvedBy?: Memory['approvedBy'] } = {},
+  extra: { action?: string; mergedInto?: Id; approvedBy?: Memory['approvedBy']; onAudit?: (auditId: Id) => void; silent?: boolean } = {},
 ): Memory {
   return db.transaction(() => {
     const cur = getMemory(db, id);
@@ -165,17 +174,24 @@ export function setStatus(
     } else if (cur.status === 'recycled') {
       db.run('update memories set status_before_delete = null, deleted_at = null where id = ?', [id]);
     }
-    audit(db, {
+    const auditId = audit(db, {
       actor,
       action: extra.action ?? `status:${status}`,
       target: id,
       before: { status: cur.status, approvedBy: cur.approvedBy },
       after: { status, approvedBy: next.approvedBy, mergedInto: next.mergedInto },
     }, now);
+    extra.onAudit?.(auditId);
     const change = CHANGE_FOR[status];
-    if (change && cur.status !== status) emit(db, next, change, actor);
+    if (change && cur.status !== status && !extra.silent) emit(db, next, change, actor);
     return next;
   })();
+}
+
+/** 读取某个版本的快照。 */
+export function getSnapshot(db: Database, id: Id, version: number): Memory | null {
+  const r = db.query('select snapshot from memory_versions where memory_id = ? and version = ?').get(id, version) as { snapshot: string } | null;
+  return r ? (JSON.parse(r.snapshot) as Memory) : null;
 }
 
 /** 把记忆加入问题线；threadId 为 null 时以该记忆标题新建问题线。 */

@@ -14,7 +14,7 @@ import { ConfigPatch, getNotificationConfig, patchNotificationConfig } from './c
 import { notify } from './deliver';
 
 const SYNC_LIMIT = 200;
-const KINDS: NotificationKind[] = ['memory-active', 'returned-to-author', 'deleted', 'merged', 'updated', 'expired', 'ai-paused', 'favorite-changed', 'capture-reminder'];
+const KINDS: NotificationKind[] = ['memory-active', 'returned-to-author', 'deleted', 'merged', 'updated', 'expired', 'ai-paused', 'favorite-changed', 'capture-reminder', 'promoted', 'overturned', 'weekly-brief'];
 const MutesBody = z.object({ kinds: z.array(z.enum(KINDS as [NotificationKind, ...NotificationKind[]])).max(KINDS.length) });
 
 const CHANGE_KIND: Record<MemoryChange, NotificationKind> = {

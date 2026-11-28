@@ -4,6 +4,7 @@ import { isVerificationMissing } from '@matriarch/shared/verification';
 import type { Memory, MemoryStatus } from '@matriarch/shared/types';
 import type { AppEnv } from '../app';
 import { actorOf } from '../audit/log';
+import { mergeMemories, rollbackMemory } from './ops';
 import { undo } from '../audit/undo';
 import { assertCan, requireAuth } from '../auth/middleware';
 import { getProject, publicProjectId } from '../catalog/projects';
@@ -11,7 +12,7 @@ import { getType } from '../catalog/types';
 import { httpError } from '../http/errors';
 import { guardAgentWrite } from '../settings/ai-guard';
 import { favoriteIdsFor, feedbackCounts } from '../social/counts';
-import { inherit, likeStats } from '../social/likes';
+import { likeStats } from '../social/likes';
 import { getMemory, listMemories, purgeRecycled, setStatus, threadMembers, updateMemory } from './store';
 
 const Body = z.object({
@@ -141,16 +142,21 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
     const ids = [...new Set(fromIds)];
     if (ids.includes(to.id)) httpError(422, 'VALIDATION', '不能合并到自己');
     const sources = ids.map((id) => loadOr404(c, id));
-    for (const m of sources) {
-      assertCan(c, me, 'memory.delete', m.projectId);
-      if (isTeamStandard(c, m) && me.kind !== 'human') httpError(403, 'HUMAN_ONLY', '合并团队标准只能由人类执行');
-      if (m.status === 'merged' || m.status === 'recycled') httpError(409, 'CONFLICT', `${m.id} 已合并或已删除`);
-    }
-    db.transaction(() => {
-      for (const m of sources) setStatus(db, m.id, 'merged', actorOf(me), now(), { action: 'merge', mergedInto: to.id });
-      inherit(db, ids, to.id);
-    })();
-    return c.json({ memory: getMemory(db, to.id), merged: ids });
+    for (const m of sources) assertCan(c, me, 'memory.delete', m.projectId);
+    const { auditId } = mergeMemories(db, actorOf(me), to.id, ids, { now: now() });
+    return c.json({ memory: getMemory(db, to.id), merged: ids, auditId });
+  });
+
+  // 回滚：用某个历史版本的内容生成新版本（可撤销）
+  app.post('/api/v1/memories/:id/rollback', requireAuth, guardAgentWrite, async (c) => {
+    const { db, now } = c.get('deps');
+    const me = c.get('member');
+    const m = loadOr404(c, c.req.param('id'));
+    assertCan(c, me, 'memory.edit', m.projectId);
+    if (isTeamStandard(c, m) && me.kind !== 'human') httpError(403, 'HUMAN_ONLY', '修改团队标准只能由人类执行');
+    const { version } = z.object({ version: z.number().int().positive() }).parse(await c.req.json());
+    const r = rollbackMemory(db, actorOf(me), m.id, version, now());
+    return c.json({ memory: r.memory, auditId: r.auditId });
   });
 
   // 清空回收站：仅人类（recycle.purge）

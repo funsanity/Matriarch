@@ -24,5 +24,5 @@ test('合并：来源设为 merged 指向目标，赞被继承；普通成员 �
   expect(src.status).toBe('merged');
   expect(src.mergedInto).toBe(to.id);
   expect(likeStats(ctx.s.db, to.id).total).toBe(1);
-  expect((ctx.s.db.query("select count(*) n from audit_log where action = 'merge' and target = ?").get(from.id) as any).n).toBe(1);
+  expect((ctx.s.db.query("select count(*) n from audit_log where action = 'merge-source' and target = ?").get(from.id) as any).n).toBe(1);
 });
