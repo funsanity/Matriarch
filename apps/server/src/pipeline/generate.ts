@@ -92,6 +92,8 @@ export function buildCandidate(db: Database, author: Member, input: CaptureInput
     source: input.source,
     evidence,
     threadId: null,
+    // 起草的检查规则原样带上；校验与自检在共享时进行（不通过则丢弃并写进审查意见）
+    checkRule: (out.checkRule ?? null) as Candidate['checkRule'],
   };
 }
 

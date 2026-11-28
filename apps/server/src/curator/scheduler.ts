@@ -3,11 +3,18 @@ import type { Id, Member, ReviewRun, ReviewScope } from '@matriarch/shared/types
 import type { AppDeps } from '../app';
 import { getTypeByName } from '../catalog/types';
 import { HttpError } from '../http/errors';
+import { getMemory } from '../memories/store';
+import { isNoisyRule, ruleStats } from '../rules/hits';
 import { getSettings, type Settings } from '../settings/store';
 import { BATCH, modelCallsFor, reviewMemories } from './review';
 import { createRun, finishRun } from './runs';
 
 const DAY = 86400_000;
+
+function noisyRule(db: Database, id: Id, s: Settings): boolean {
+  const m = getMemory(db, id);
+  return !!m?.checkRule && isNoisyRule(ruleStats(db, m), s.rules);
+}
 
 /** 手动复审圈定的记忆（active / pending），低分在前；ids 优先。 */
 export function scopeIds(db: Database, scope: ReviewScope): Id[] {
@@ -71,11 +78,11 @@ export function selectScheduled(db: Database, s: Settings, now: Date): Id[] {
   const args: any[] = [];
   if (projects.length) { where.push(`m.project_id in (${projects.map(() => '?').join(',')})`); args.push(...projects); }
   const rows = db.query(
-    `select m.id, m.type_id, m.health, m.updated_at, m.reviewed_at,
+    `select m.id, m.type_id, m.health, m.updated_at, m.reviewed_at, m.check_rule is not null has_rule,
        (select max(f.created_at) from feedback f where f.memory_id = m.id) last_feedback,
        (select max(r.at) from read_logs r, json_each(r.memory_ids) j where j.value = m.id) last_read
      from memories m where ${where.join(' and ')}`,
-  ).all(...args) as { id: Id; type_id: Id; health: number | null; updated_at: string; reviewed_at: string | null; last_feedback: string | null; last_read: string | null }[];
+  ).all(...args) as { id: Id; has_rule: number; type_id: Id; health: number | null; updated_at: string; reviewed_at: string | null; last_feedback: string | null; last_read: string | null }[];
   const std = getTypeByName(db, '团队标准')?.id;
   const nowIso = now.toISOString();
   const staleBefore = new Date(now.getTime() - s.health.staleDays * DAY).toISOString();
@@ -87,8 +94,10 @@ export function selectScheduled(db: Database, s: Settings, now: Date): Id[] {
     const feedback = !!r.last_feedback && (!reviewed || r.last_feedback > reviewed);
     const low = r.health !== null && r.health < s.health.reviewBelow && (!reviewed || reviewed < recent);
     const unused = (r.last_read ?? r.updated_at) < staleBefore && (!reviewed || reviewed < recent);
-    if (!(changed || feedback || low || unused) || (reviewed && reviewed > nowIso)) continue;
-    const rank = feedback ? 0 : low ? 1 : changed ? 2 : 3;
+    // 三期：检查规则误报多 → 进入复审候选（7 天内复审过的不重复）
+    const noisy = !!r.has_rule && (!reviewed || reviewed < recent) && noisyRule(db, r.id, s);
+    if (!(changed || feedback || low || unused || noisy) || (reviewed && reviewed > nowIso)) continue;
+    const rank = feedback || noisy ? 0 : low ? 1 : changed ? 2 : 3;
     picked.push({ id: r.id, rank: rank * 1000 + (r.health ?? 100), std: r.type_id === std });
   }
   picked.sort((a, b) => Number(a.std) - Number(b.std) || a.rank - b.rank);

@@ -10,7 +10,7 @@ export const CODEX_HOOKS: [event: string, matcher?: string][] = [
   ['SessionStart'],
   ['UserPromptSubmit'],
   ['PreToolUse', 'apply_patch|Edit|Write'],
-  ['PostToolUse', 'Bash'],
+  ['PostToolUse', 'Bash|apply_patch|Edit|Write'],
   ['Stop'],
   ['SessionEnd'],
 ];

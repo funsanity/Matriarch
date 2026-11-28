@@ -2,6 +2,7 @@ import { judgeSession } from '@matriarch/shared/session-judge';
 import { resolveBinding } from '../config/binding';
 import { enqueue } from '../local/queue';
 import { RecallIndex } from '../local/recall-index';
+import { ruleGuard } from '../check/rules';
 import { safeName } from '../local/fs';
 import * as claude from './claude';
 import * as codex from './codex';
@@ -25,6 +26,8 @@ interface HookAdapter {
   canInject?(eventName: string): boolean;
 }
 const ADAPTERS: Record<HookTool, HookAdapter> = { claude, codex, gemini, cursor };
+/** 映射为 pre-edit、但实际发生在编辑之后的事件（用于检查规则）。 */
+const AFTER_EDIT_EVENTS = new Set(['AfterTool', 'afterFileEdit']);
 /** 读取记录与会话报告里的工具名。 */
 const TOOL_NAMES: Record<HookTool, string> = { claude: 'claude-code', codex: 'codex', gemini: 'gemini-cli', cursor: 'cursor' };
 export const HOOK_BUDGET_MS = 1200;
@@ -77,6 +80,13 @@ export async function handleHook(tool: HookTool, eventName: string, rawInput: Ho
 
     const records = adapter.canInject?.(event) === false ? [] : recallFor(internal, { binding, state, index });
     let text = formatInjection(records, index.entries());
+    // 三期：刚改的文件命中检查规则 → 上报 pit-recurred，能注入的工具把护栏文本放在最前（预算 300 毫秒，超时跳过）。
+    // 编辑完成的事件：PostToolUse（Claude / Codex）、AfterTool（Gemini）、afterFileEdit（Cursor，不能注入，只记录与上报）。
+    const edited = internal.kind === 'post-tool' ? internal.paths : internal.kind === 'pre-edit' && AFTER_EDIT_EVENTS.has(event) ? internal.paths : undefined;
+    if (edited?.length) {
+      const guard = await ruleGuard(binding, index, state.hinted, edited);
+      if (guard && adapter.canInject?.(event) !== false) text = text ? `${guard}\n${text}` : guard;
+    }
     if (records.length) {
       state.recalls.push(...records);
       state.injectedIds.push(...records.map((r) => r.memoryId));

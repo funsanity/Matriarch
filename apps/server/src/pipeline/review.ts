@@ -15,6 +15,9 @@ export interface ReviewResult {
   typeId: Id;
   comments: string;
   triggersOk: boolean;
+  /** 三期：检查规则是否合格（没有规则时为 true）。 */
+  ruleOk: boolean;
+  ruleComments: string;
   model: string;
 }
 
@@ -31,6 +34,7 @@ export const REVIEW_SYSTEM = `你是团队记忆系统的独立审查员。你�
 - 是否重复：与相似记忆讲的是同一件事且没有新信息时给低分，并在 comments 里说明。
 - 是否含敏感信息：含密钥、令牌、密码、个人信息时给 0 分。
 - 触发条件是否合理：文件路径与报错特征能否在相关场景准确命中、不会大量误报；不合理时 triggersOk=false。触发文件指向本项目里出过问题的文件是正常做法（用于改文件前提醒），经验本身具有通用性时不要因此扣分，可以在 type 中改为更合适的类型。
+- 检查规则（checkRule，没有时忽略）：规则用来让员工端与 CI 自动拦截同样的踩坑写法（逐行正则匹配 files 范围内的文件）。判断它是否准确（命中的确实是 diff 中被删除的踩坑写法，而不是正常代码）、是否过宽（files 范围或 pattern 会在大量正常代码上误报）。规则不合格时 ruleOk=false，并在 ruleComments 用一句话说明；规则不合格不影响记忆本身的评分。没有规则时 ruleOk=true、ruleComments 为空。
 
 同时从给定类型列表中确认或修正记忆类型（type）。comments 用一两句中文说明主要扣分点。只输出一个 JSON 对象。`;
 
@@ -41,12 +45,14 @@ export const ReviewOutput = z.object({
   type: z.string().default(''),
   comments: z.string().default(''),
   triggersOk: z.boolean().default(true),
+  ruleOk: z.boolean().default(true),
+  ruleComments: z.string().default(''),
 });
 
 export const REVIEW_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['score', 'solved', 'verified', 'type', 'comments', 'triggersOk'],
+  required: ['score', 'solved', 'verified', 'type', 'comments', 'triggersOk', 'ruleOk', 'ruleComments'],
   properties: {
     score: { type: 'number' },
     solved: { type: 'boolean' },
@@ -54,12 +60,15 @@ export const REVIEW_SCHEMA = {
     type: { type: 'string' },
     comments: { type: 'string' },
     triggersOk: { type: 'boolean' },
+    ruleOk: { type: 'boolean' },
+    ruleComments: { type: 'string' },
   },
 } as const;
 
-function describe(deps: AppDeps, c: Pick<Memory, 'typeId' | 'languageIds' | 'title' | 'summary' | 'body' | 'triggers' | 'appliesTo' | 'evidence'>) {
+function describe(deps: AppDeps, c: Pick<Memory, 'typeId' | 'languageIds' | 'title' | 'summary' | 'body' | 'triggers' | 'appliesTo' | 'evidence' | 'checkRule'>) {
   const langs = listLanguages(deps.db);
   return {
+    ...(c.checkRule ? { checkRule: c.checkRule } : {}),
     type: getType(deps.db, c.typeId)?.name ?? '',
     languages: c.languageIds.map((id) => langs.find((l) => l.id === id)?.name).filter(Boolean),
     title: c.title,
@@ -97,6 +106,8 @@ export async function reviewCandidate(deps: AppDeps, c: Candidate, ctx: { diff: 
     typeId: type?.id ?? c.typeId,
     comments: out.comments,
     triggersOk: out.triggersOk,
+    ruleOk: out.ruleOk,
+    ruleComments: out.ruleComments,
     model: adapter.label,
   };
 }

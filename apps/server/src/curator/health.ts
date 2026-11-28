@@ -2,10 +2,13 @@ import type { Database } from 'bun:sqlite';
 import type { HealthParts, Id, Memory } from '@matriarch/shared/types';
 import { json, nextSeq } from '../db';
 import { memoryFromRow } from '../memories/store';
+import { isNoisyRule, ruleStats } from '../rules/hits';
 import { feedbackCounts, likesTotal } from '../social/counts';
 import { getSettings, type Settings } from '../settings/store';
 
 const DAY = 86400_000;
+/** 检查规则误报多时证据项扣分。 */
+export const RULE_FP_PENALTY = 30;
 const clamp = (x: number) => Math.max(0, Math.min(100, x));
 
 /** 记忆的读取时间（read_logs.memory_ids 是 JSON 数组）。 */
@@ -33,7 +36,9 @@ export function computeHealth(db: Database, m: Memory, s: Settings['health'], no
   );
 
   const open = (type: string) => !!db.query("select 1 from events where memory_id = ? and type = ? and status = 'open'").get(m.id, type);
-  const evidence = open('evidence-invalid') ? 0 : open('version-mismatch') ? 50 : 100;
+  const baseEvidence = open('evidence-invalid') ? 0 : open('version-mismatch') ? 50 : 100;
+  // 三期：检查规则误报多（≥ fpMin 且率 > fpRate）→ 证据项扣 30
+  const evidence = m.checkRule && isNoisyRule(ruleStats(db, m), getSettings(db).rules) ? Math.max(0, baseEvidence - RULE_FP_PENALTY) : baseEvidence;
 
   const last = Math.max(Date.parse(m.updatedAt), ...reads.map((a) => Date.parse(a)));
   const days = (now.getTime() - last) / DAY;

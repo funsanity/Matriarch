@@ -17,6 +17,8 @@ const Edits = z.object({
   triggers: z.object({ files: z.array(z.string()), errorSignatures: z.array(z.string()), keywords: z.array(z.string()) }),
   appliesTo: z.array(z.object({ pkg: z.string(), range: z.string() })),
   evidence: z.array(z.object({ path: z.string(), lines: z.string().optional(), commit: z.string().optional(), blobSha: z.string().optional() })),
+  // 检查规则：null 表示去掉；改写的规则在共享时同样经过校验与自检
+  checkRule: z.object({ kind: z.literal('regex'), pattern: z.string(), flags: z.enum(['i', 'm', 'im']).optional(), files: z.array(z.string()), message: z.string() }).nullable(),
 }).partial().strict();
 const ShareBody = z.object({ edits: Edits.optional(), appendTo: z.string().optional() }).strict();
 

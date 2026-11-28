@@ -8,6 +8,8 @@ import { getProject } from '../catalog/projects';
 import { httpError } from '../http/errors';
 import { projectRoleOf } from '../members/repo';
 import { getMemory } from '../memories/store';
+import { recomputeHealth } from '../curator/health';
+import { listProjectRuleHits, listRuleHits, markFalsePositive, ruleStats } from '../rules/hits';
 import { guardAgentWrite } from '../settings/ai-guard';
 import { favorite, favoritesFor, unfavorite } from './favorites';
 import { recordFeedback } from './feedback';
@@ -70,6 +72,31 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
     // "错误"反馈 → 立即触发一次复审
     if (body.value === 'wrong') enqueueTrigger(db, m.id, `收到"错误"反馈${body.reason?.trim() ? `：${body.reason.trim()}` : ''}`, now());
     return c.json({ recorded });
+  });
+
+  // 三期：检查规则命中（坑复发）与误报
+  app.get('/api/v1/memories/:id/rule-hits', requireAuth, (c) => {
+    const { db } = c.get('deps');
+    const m = getMemory(db, c.req.param('id'));
+    if (!m) httpError(404, 'NOT_FOUND');
+    assertCan(c, c.get('member'), 'memory.read', m.projectId);
+    return c.json({ hits: listRuleHits(db, m.id), stats: ruleStats(db, m) });
+  });
+  app.get('/api/v1/rule-hits', requireAuth, (c) => {
+    const { db } = c.get('deps');
+    const project = c.req.query('project');
+    if (!project || !getProject(db, project)) httpError(422, 'VALIDATION', 'project 无效');
+    assertCan(c, c.get('member'), 'memory.read', project);
+    return c.json({ hits: listProjectRuleHits(db, project) });
+  });
+  app.post('/api/v1/memories/:id/rule-hits/:hitId/false-positive', requireAuth, guardAgentWrite, (c) => {
+    const { db, now } = c.get('deps');
+    const m = memoryFor(c, 'memory.feedback');
+    const hit = markFalsePositive(db, m.id, c.req.param('hitId'));
+    if (!hit) httpError(404, 'NOT_FOUND', '命中记录不存在');
+    // 误报影响健康分证据项：立即重算
+    recomputeHealth(db, { ids: [m.id], now: now() });
+    return c.json({ hit, stats: ruleStats(db, getMemory(db, m.id)!) });
   });
 
   app.get('/api/v1/ranking', requireAuth, (c) => {

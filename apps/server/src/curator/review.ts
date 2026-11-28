@@ -10,6 +10,8 @@ import { isTeamStandard } from '../memories/ops';
 import { getMemory } from '../memories/store';
 import { callJson } from '../models/json';
 import { ModelNotConfiguredError } from '../models/types';
+import { ruleStats } from '../rules/hits';
+import { validateRule } from '../rules/validate';
 import { search } from '../search/search';
 import { assertAiAllowed } from '../settings/ai-guard';
 import { getSettings, type Settings } from '../settings/store';
@@ -52,9 +54,14 @@ export function describe(db: Database, m: Memory, withStats: boolean): Record<st
     body: m.body,
     triggers: m.triggers,
     appliesTo: m.appliesTo,
+    ...(m.checkRule ? { checkRule: m.checkRule } : {}),
     updatedAt: m.updatedAt,
   };
   if (!withStats) return base;
+  if (m.checkRule) {
+    const st = ruleStats(db, m);
+    base.ruleStats = { hits: st.hits, falsePositives: st.falsePositives };
+  }
   const fb = feedbackCounts(db, m.id);
   const avoided = (db.query('select avoided_total n from memories where id = ?').get(m.id) as { n: number }).n;
   return {
@@ -110,6 +117,21 @@ export function decideExecution(_db: Database, p: Pick<Proposal, 'mustReason'>, 
 
 interface Validated { kind: ProposalKind; memories: Memory[]; content: Suggestion['content']; reason: string }
 
+/**
+ * 去掉值为 undefined 的字段；检查规则改写必须通过 validateRule（不合格的改写被丢弃，规则保持原样），
+ * null 表示去掉规则。
+ */
+function sanitizeContent(c: Suggestion['content']): Suggestion['content'] {
+  if (!c) return c;
+  const out = Object.fromEntries(Object.entries(c).filter(([, v]) => v !== undefined)) as NonNullable<Suggestion['content']>;
+  if (out.checkRule) {
+    const v = validateRule(out.checkRule);
+    if (v.ok) out.checkRule = v.rule as typeof out.checkRule;
+    else delete out.checkRule;
+  }
+  return out;
+}
+
 /** 校验一条建议：id 必须在本次提示里、可见（本批项目或公共知识库）、状态为 active/pending。 */
 function validate(db: Database, sg: Suggestion, allowed: Set<Id>, projects: Set<Id>): Validated | null {
   const ids = [...new Set(sg.ids)];
@@ -117,7 +139,9 @@ function validate(db: Database, sg: Suggestion, allowed: Set<Id>, projects: Set<
   const ms = ids.map((id) => getMemory(db, id));
   if (ms.some((m) => !m || (m.status !== 'active' && m.status !== 'pending') || !projects.has(m.projectId))) return null;
   const memories = ms as Memory[];
-  const hasContent = !!sg.content && Object.keys(sg.content).length > 0;
+  const content = sanitizeContent(sg.content);
+  sg = { ...sg, content };
+  const hasContent = !!content && Object.keys(content).length > 0;
   switch (sg.kind) {
     case 'merge':
       if (memories.length < 2 || memories[0]!.status !== 'active' || new Set(memories.map((m) => m.projectId)).size !== 1) return null;

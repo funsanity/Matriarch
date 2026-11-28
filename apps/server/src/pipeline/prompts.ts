@@ -14,8 +14,15 @@ export const GENERATE_SYSTEM = `你是团队记忆系统的"生成 AI"。你会�
 8. title 不超过 40 字，summary 不超过 120 字，能让人一眼判断是否相关。
 9. type 与 languages 只能从给定列表中选择。
 10. 不要包含密钥、令牌、密码、个人信息。
+11. checkRule（检查规则，可选）：如果这个坑的"踩坑写法"能用一行代码的正则表达式准确识别，就起草一条规则，让员工端和 CI 以后自动拦截同样的写法；否则给 null。
+    格式 { "kind": "regex", "pattern": 正则, "flags": ""/"i"/"m"/"im", "files": [仓库相对 glob，如 "src/**/*.ts"], "message": 一句话说明为什么不能这样写、应该怎么写 }。
+    要求：pattern 必须命中 diff 中被删除（-）的那行踩坑写法，且不能命中修复后新增（+）的行；逐行匹配；不超过 300 字符；不得使用反向引用或 (a+)+ 这类嵌套量词；
+    files 只覆盖相关文件，不得是 "**/*" 或 "*"。宁缺毋滥：拿不准、容易误报时给 null。
 
 只输出一个 JSON 对象。`;
+
+/** 生成 AI 起草的规则只做结构上的宽松解析（格式错误按没有规则处理，不影响生成）；真正的校验与自检在共享时进行。 */
+const DraftRule = z.object({ kind: z.string(), pattern: z.string(), flags: z.string().optional().nullable(), files: z.array(z.string()), message: z.string() }).passthrough();
 
 const Body = z.object({
   problem: z.string(),
@@ -37,6 +44,7 @@ const Worth = z.object({
   triggers: z.object({ errorSignatures: z.array(z.string()).default([]), keywords: z.array(z.string()).default([]) }).default({}),
   appliesTo: z.array(z.object({ pkg: z.string(), range: z.string() })).default([]),
   evidence: z.array(z.object({ path: z.string(), lines: z.string().optional() })).default([]),
+  checkRule: DraftRule.nullable().optional().catch(null),
 });
 const NotWorth = z.object({ worth: z.literal(false), reasonIfNot: z.string().default('') });
 
@@ -44,6 +52,19 @@ export const GenerateOutput = z.discriminatedUnion('worth', [Worth, NotWorth]);
 export type GenerateOutput = z.output<typeof GenerateOutput>;
 
 const strArr = { type: 'array', items: { type: 'string' } };
+/** 检查规则的 JSON schema（生成与整理共用）；可为 null。 */
+export const CHECK_RULE_SCHEMA = {
+  type: ['object', 'null'],
+  additionalProperties: false,
+  required: ['kind', 'pattern', 'flags', 'files', 'message'],
+  properties: {
+    kind: { type: 'string', enum: ['regex'] },
+    pattern: { type: 'string' },
+    flags: { type: 'string', enum: ['', 'i', 'm', 'im'] },
+    files: { type: 'array', items: { type: 'string' } },
+    message: { type: 'string' },
+  },
+} as const;
 export const GENERATE_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -76,6 +97,7 @@ export const GENERATE_SCHEMA = {
       type: 'array',
       items: { type: 'object', additionalProperties: false, required: ['path'], properties: { path: { type: 'string' }, lines: { type: 'string' } } },
     },
+    checkRule: CHECK_RULE_SCHEMA,
   },
 } as const;
 

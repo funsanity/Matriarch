@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CHECK_RULE_SCHEMA } from '../pipeline/prompts';
 
 /** 复审（整理）AI 的系统提示：设计 §9 复审问题清单。干净上下文：只看记忆本身、使用统计与相似记忆。 */
 export const CURATOR_REVIEW_SYSTEM = `你是团队记忆系统的整理员。团队的 AI 编程助手会读取这些记忆来避开踩过的坑。你的目标是让记忆库"越整理越精简"：少而准，每一条都有用。
@@ -25,6 +26,7 @@ export const CURATOR_REVIEW_SYSTEM = `你是团队记忆系统的整理员。团
 - 不要因为分数低就建议删除"团队标准"类型的记忆；有问题时建议 update。
 - 只在有把握时提出建议；没有建议时 suggestions 为空数组。
 - body 的六个字段 problem、cause、attempts、solution、verification、limits 都要给出（可以沿用原文）；verification 必须保留具体的验证依据。
+- 检查规则（checkRule）：有的记忆附带一条逐行正则规则，员工端与 CI 用它拦截同样的踩坑写法；ruleStats 是当前规则生效以来的命中数（hits）与被成员标为误报的次数（falsePositives）。误报多说明规则过宽或不准：用 update 改写规则（content.checkRule 给出完整的新规则 { kind: "regex", pattern, flags, files, message }，pattern 不超过 300 字符、不得使用反向引用或嵌套量词，files 不得是 "**/*"），或给 content.checkRule = null 去掉规则。规则有问题不是删除记忆的理由。不改规则时 content 里不要出现 checkRule。
 - reason 用一两句中文说明理由。只输出 JSON，不要输出其他文字。`;
 
 export const BodySchema = z.object({
@@ -40,8 +42,10 @@ export const TriggersSchema = z.object({
   errorSignatures: z.array(z.string()).default([]),
   keywords: z.array(z.string()).default([]),
 });
+/** 检查规则：只做结构上的宽松解析，格式不对视为"不改规则"；真正的校验在 review.validate 里（validateRule）。 */
+const RuleSchema = z.object({ kind: z.string(), pattern: z.string(), flags: z.string().nullable().optional(), files: z.array(z.string()), message: z.string() }).passthrough();
 export const ContentSchema = z
-  .object({ title: z.string().min(1), summary: z.string().min(1), body: BodySchema, triggers: TriggersSchema })
+  .object({ title: z.string().min(1), summary: z.string().min(1), body: BodySchema, triggers: TriggersSchema, checkRule: RuleSchema.nullable().optional().catch(undefined) })
   .partial();
 
 export const SuggestionSchema = z.object({
@@ -68,6 +72,7 @@ export const CONTENT_JSON_SCHEMA = {
     summary: str,
     body: { type: 'object', properties: { problem: str, cause: str, attempts: str, solution: str, verification: str, limits: str } },
     triggers: { type: 'object', properties: { files: strs, errorSignatures: strs, keywords: strs } },
+    checkRule: CHECK_RULE_SCHEMA,
   },
 } as const;
 export const SUGGESTIONS_JSON_SCHEMA = {

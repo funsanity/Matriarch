@@ -85,6 +85,8 @@ export interface RecallEntry {
   appliesTo: AppliesTo[];
   likes: number;
   quality: number; // ∈ [0, 0.5]
+  /** 三期：检查规则（员工端 hook / matriarch check 用） */
+  checkRule?: CheckRule | null;
 }
 
 export type RecallKind = 'session-start' | 'prompt' | 'pre-edit' | 'on-error' | 'search' | 'favorites';

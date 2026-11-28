@@ -5,7 +5,7 @@ export const CLAUDE_HOOKS: [event: string, matcher?: string][] = [
   ['SessionStart'],
   ['UserPromptSubmit'],
   ['PreToolUse', 'Edit|Write|MultiEdit|NotebookEdit'],
-  ['PostToolUse', 'Bash'],
+  ['PostToolUse', 'Bash|Edit|Write|MultiEdit|NotebookEdit'],
   ['PostToolUseFailure', 'Bash'],
   ['Stop'],
   ['SessionEnd'],

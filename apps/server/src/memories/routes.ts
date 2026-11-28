@@ -16,6 +16,7 @@ import { httpError } from '../http/errors';
 import { guardAgentWrite } from '../settings/ai-guard';
 import { favoriteIdsFor, feedbackCounts } from '../social/counts';
 import { likeStats } from '../social/likes';
+import { validateRule } from '../rules/validate';
 import { getMemory, getSnapshot, listMemories, purgeRecycled, setStatus, threadMembers, updateMemory } from './store';
 
 const Body = z.object({
@@ -34,6 +35,8 @@ const PatchBody = z.object({
     appliesTo: z.array(z.object({ pkg: z.string(), range: z.string() })).optional(),
     evidence: z.array(z.object({ path: z.string(), lines: z.string().optional(), commit: z.string().optional(), blobSha: z.string().optional() })).optional(),
     expiresAt: z.string().nullable().optional(),
+    // 三期：检查规则（null 去掉；改写须通过 validateRule）
+    checkRule: z.unknown().optional(),
   }),
 });
 
@@ -141,7 +144,14 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
     assertCan(c, me, 'memory.edit', m.projectId);
     const { baseVersion, patch } = PatchBody.parse(await c.req.json());
     if (patch.body && isVerificationMissing(patch.body.verification)) httpError(422, 'VERIFICATION_REQUIRED', '验证结果不能为空');
-    return c.json({ memory: updateMemory(db, m.id, patch, baseVersion, actorOf(me), now()) });
+    const { checkRule, ...rest } = patch;
+    let rule: Memory['checkRule'] | undefined;
+    if (checkRule !== undefined && checkRule !== null) {
+      const v = validateRule(checkRule);
+      if (!v.ok) httpError(422, 'VALIDATION', v.reason);
+      rule = v.rule;
+    } else rule = checkRule;
+    return c.json({ memory: updateMemory(db, m.id, { ...rest, ...(rule !== undefined ? { checkRule: rule } : {}) }, baseVersion, actorOf(me), now()) });
   });
 
   app.post('/api/v1/memories/:id/delete', requireAuth, guardAgentWrite, (c) => {

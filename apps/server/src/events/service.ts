@@ -11,6 +11,7 @@ import { newId } from '../db';
 import { httpError } from '../http/errors';
 import { projectRoleOf } from '../members/repo';
 import { getMemory, setStatus } from '../memories/store';
+import { notify } from '../notify/deliver';
 import { approveMemory, rejectMemory } from '../pipeline/approve-routes';
 
 export interface RaiseEventInput {
@@ -36,6 +37,12 @@ export function raiseEvent(db: Database, e: RaiseEventInput, now: Date = new Dat
   if (reason) enqueueTrigger(db, e.memoryId!, reason, now);
   // 漏召回 → 排一次漏召回改写（整理 AI 补全召回线索）
   if (e.type === 'missed-recall' && e.memoryId) enqueueTrigger(db, e.memoryId, relearnReason(e.payload), now, { relearnEventId: id });
+  // 坑复发 → 通知作者与维护者（复审已由 triggerReason 排队）
+  if (e.type === 'pit-recurred' && e.memoryId) {
+    const m = getMemory(db, e.memoryId);
+    const p = (e.payload ?? {}) as { file?: string; line?: number };
+    if (m) notify(db, 'pit-recurred', { memory: m, payload: { memoryId: m.id, title: m.title, projectId: m.projectId, file: p.file ?? null, line: p.line ?? null } }, now);
+  }
   return id;
 }
 

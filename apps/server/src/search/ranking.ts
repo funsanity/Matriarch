@@ -29,6 +29,7 @@ export function toRecallEntry(db: Database, m: Memory, avoided: number): RecallE
     typeId: m.typeId,
     triggers: m.triggers,
     appliesTo: m.appliesTo,
+    checkRule: m.checkRule ?? null,
     likes,
     quality: qualityBonus({ likes, useful: fb.useful, wrong: fb.wrong, avoided, health: m.health }),
   };

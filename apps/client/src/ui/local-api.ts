@@ -4,6 +4,7 @@ import type { Binding } from '../config/binding';
 import { collectDiff, scopeError, type DiffScope } from '../capture/git';
 import { listSessions, readSessionExcerpt } from '../capture/sessions';
 import { checkEvidence } from '../check/evidence';
+import { reportFalsePositive } from '../check/rules';
 import { RecallIndex } from '../local/recall-index';
 import { loadInbox, removeFromInbox, resolveProjectId, syncOnce } from '../local/sync';
 import { emptyBody, PersonalStore, saveReturnedAsPersonal } from '../personal/store';
@@ -142,6 +143,12 @@ export function createLocalApi(ctx: LocalApiContext) {
       const { memory } = await api.get<{ memory: Memory }>(`/memories/${evMatch[1]}`);
       if (memory.projectId !== (await pid().catch(() => null))) return json({ status: 'ok', missing: [], otherProject: true });
       return json(checkEvidence(binding.repoRoot, memory));
+    }
+    // 三期：规则命中标误报（同时记在本机，之后不再提示、不再上报）
+    if (m === 'POST' && path === '/rule-hits/false-positive') {
+      const b = await body();
+      if (typeof b.memoryId !== 'string' || typeof b.file !== 'string' || typeof b.line !== 'number') return fail(422, 'VALIDATION', '缺少 memoryId / file / line');
+      return json(await reportFalsePositive(api, binding, { memoryId: b.memoryId, file: b.file, line: b.line, hitId: typeof b.hitId === 'string' ? b.hitId : undefined, excerpt: typeof b.excerpt === 'string' ? b.excerpt : '' }));
     }
     if (m === 'POST' && path === '/handoff') {
       const b = await body();
