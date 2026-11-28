@@ -4,6 +4,8 @@ import { createApp, type AppDeps } from '../src/app';
 import { openDb } from '../src/db/index';
 import { seed } from '../src/db/seed';
 import { issueToken } from '../src/auth/tokens';
+import { getTypeByName } from '../src/catalog/types';
+import type { NewMemory } from '../src/memories/store';
 
 export interface TestServer {
   url: string;
@@ -85,4 +87,30 @@ export function rawMemory(
     [id, o.projectId, typeId, JSON.stringify(o.languageIds ?? []), o.title ?? '标题', o.summary ?? '摘要', o.status ?? 'active', authorId, now, now],
   );
   return id;
+}
+
+export function newMemory(s: TestServer, projectId: string, o: Partial<NewMemory> = {}): NewMemory {
+  const adminId = (s.db.query("select id from members where name = 'admin'").get() as any).id;
+  return {
+    projectId,
+    typeId: getTypeByName(s.db, '项目知识')!.id,
+    languageIds: [],
+    tags: ['ui'],
+    title: '刘海屏下顶栏按钮被遮挡',
+    summary: '顶栏根节点挂 SafeArea 组件',
+    body: { problem: '按钮被遮挡', cause: '未挂 SafeArea', attempts: '① 调偏移 → 无效', solution: '挂 SafeArea', verification: 'iPhone 14 真机通过', limits: '' },
+    triggers: { files: ['assets/ui/TopBar.ts'], errorSignatures: [], keywords: ['SafeArea'] },
+    appliesTo: [],
+    status: 'active',
+    authorId: adminId,
+    tool: 'claude-code',
+    source: { kind: 'web', ref: 'abc123' },
+    evidence: [{ path: 'assets/ui/TopBar.ts' }],
+    review: { score: 90, comments: 'ok', model: 'fake' },
+    threadId: null,
+    mergedInto: null,
+    approvedBy: null,
+    expiresAt: null,
+    ...o,
+  };
 }

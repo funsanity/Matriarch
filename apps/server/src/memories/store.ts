@@ -1,0 +1,242 @@
+import type { Database } from 'bun:sqlite';
+import type { Id, Memory, MemoryStatus } from '@matriarch/shared/types';
+import { audit, type Actor } from '../audit/log';
+import { json, newId, nextSeq } from '../db/index';
+import { httpError } from '../http/errors';
+
+export type { Actor };
+export type NewMemory = Omit<Memory, 'id' | 'version' | 'createdAt' | 'updatedAt'>;
+export type MemoryChange = 'activated' | 'updated' | 'deleted' | 'merged' | 'expired';
+type Listener = (memory: Memory, change: MemoryChange, actor: Actor) => void;
+
+const listeners = new WeakMap<Database, Listener[]>();
+
+/** 订阅记忆变更（通知等模块使用）。 */
+export function onMemoryChanged(db: Database, fn: Listener): void {
+  listeners.set(db, [...(listeners.get(db) ?? []), fn]);
+}
+
+function emit(db: Database, m: Memory, change: MemoryChange, actor: Actor): void {
+  for (const fn of listeners.get(db) ?? []) {
+    try {
+      fn(m, change, actor);
+    } catch (err) {
+      console.error('memory listener failed', err);
+    }
+  }
+}
+
+export function memoryFromRow(r: any): Memory {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    typeId: r.type_id,
+    languageIds: json.parse(r.language_ids, []),
+    tags: json.parse(r.tags, []),
+    title: r.title,
+    summary: r.summary,
+    body: json.parse(r.body, { problem: '', cause: '', attempts: '', solution: '', verification: '', limits: '' }),
+    triggers: json.parse(r.triggers, { files: [], errorSignatures: [], keywords: [] }),
+    appliesTo: json.parse(r.applies_to, []),
+    status: r.status,
+    authorId: r.author_id,
+    tool: r.tool ?? null,
+    source: json.parse(r.source, { kind: 'web', ref: '' }),
+    evidence: json.parse(r.evidence, []),
+    review: json.parse(r.review, { score: 0, comments: '', model: '' }),
+    version: r.version,
+    threadId: r.thread_id ?? null,
+    mergedInto: r.merged_into ?? null,
+    approvedBy: r.approved_by ?? null,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    expiresAt: r.expires_at ?? null,
+  };
+}
+
+export function getMemory(db: Database, id: Id): Memory | null {
+  const r = db.query('select * from memories where id = ?').get(id);
+  return r ? memoryFromRow(r) : null;
+}
+
+function syncFts(db: Database, m: Memory): void {
+  db.run('delete from memory_fts where memory_id = ?', [m.id]);
+  const b = m.body;
+  db.run('insert into memory_fts(memory_id, title, summary, body_text, keywords) values (?, ?, ?, ?, ?)', [
+    m.id,
+    m.title,
+    m.summary,
+    [b.problem, b.cause, b.attempts, b.solution, b.verification, b.limits].join('\n'),
+    [...m.triggers.keywords, ...m.tags].join(' '),
+  ]);
+}
+
+function snapshot(db: Database, m: Memory, actor: Actor, now: Date): void {
+  db.run('insert into memory_versions(memory_id, version, snapshot, actor, created_at) values (?, ?, ?, ?, ?)', [
+    m.id, m.version, JSON.stringify(m), JSON.stringify(actor), now.toISOString(),
+  ]);
+}
+
+function writeRow(db: Database, m: Memory): void {
+  db.run(
+    `update memories set project_id = ?, type_id = ?, language_ids = ?, tags = ?, title = ?, summary = ?, body = ?, triggers = ?,
+       applies_to = ?, status = ?, tool = ?, source = ?, evidence = ?, review = ?, version = ?, thread_id = ?, merged_into = ?,
+       approved_by = ?, updated_at = ?, expires_at = ?, change_seq = ? where id = ?`,
+    [
+      m.projectId, m.typeId, json.str(m.languageIds), json.str(m.tags), m.title, m.summary, json.str(m.body), json.str(m.triggers),
+      json.str(m.appliesTo), m.status, m.tool, json.str(m.source), json.str(m.evidence), json.str(m.review), m.version, m.threadId,
+      m.mergedInto, m.approvedBy, m.updatedAt, m.expiresAt, nextSeq(db, 'memories'), m.id,
+    ],
+  );
+}
+
+export function insertMemory(db: Database, input: NewMemory, actor: Actor, now: Date = new Date()): Memory {
+  const id = newId();
+  const at = now.toISOString();
+  return db.transaction(() => {
+    db.run(
+      `insert into memories(id, project_id, type_id, title, summary, body, triggers, status, author_id, source, review, created_at, updated_at)
+       values (?, ?, ?, '', '', '{}', '{}', ?, ?, '{}', '{}', ?, ?)`,
+      [id, input.projectId, input.typeId, input.status, input.authorId, at, at],
+    );
+    const m: Memory = { ...input, id, version: 1, createdAt: at, updatedAt: at };
+    writeRow(db, m);
+    syncFts(db, m);
+    snapshot(db, m, actor, now);
+    audit(db, { actor, action: 'create', target: id, before: null, after: { status: m.status } }, now);
+    if (m.status === 'active') emit(db, m, 'activated', actor);
+    return m;
+  })();
+}
+
+export type MemoryPatch = Partial<Pick<Memory,
+  'typeId' | 'languageIds' | 'tags' | 'title' | 'summary' | 'body' | 'triggers' | 'appliesTo' | 'evidence' | 'expiresAt' | 'threadId'>>;
+
+/** 修改记忆内容；baseVersion 与当前版本不一致时 409。 */
+export function updateMemory(db: Database, id: Id, patch: MemoryPatch, baseVersion: number, actor: Actor, now: Date = new Date()): Memory {
+  return db.transaction(() => {
+    const cur = getMemory(db, id);
+    if (!cur) httpError(404, 'NOT_FOUND');
+    if (cur.version !== baseVersion) httpError(409, 'VERSION_CONFLICT', `当前版本为 ${cur.version}`);
+    const next: Memory = { ...cur, ...patch, version: cur.version + 1, updatedAt: now.toISOString() };
+    writeRow(db, next);
+    syncFts(db, next);
+    snapshot(db, next, actor, now);
+    audit(db, { actor, action: 'update', target: id, before: { version: cur.version }, after: { version: next.version, fields: Object.keys(patch) } }, now);
+    if (next.status === 'active') emit(db, next, 'updated', actor);
+    return next;
+  })();
+}
+
+const CHANGE_FOR: Partial<Record<MemoryStatus, MemoryChange>> = {
+  active: 'activated',
+  recycled: 'deleted',
+  merged: 'merged',
+  expired: 'expired',
+};
+
+/** 改变记忆状态并写审计。action 默认 `status:<status>`；回收站状态会记录删除前状态。 */
+export function setStatus(
+  db: Database,
+  id: Id,
+  status: MemoryStatus,
+  actor: Actor,
+  now: Date = new Date(),
+  extra: { action?: string; mergedInto?: Id; approvedBy?: Memory['approvedBy'] } = {},
+): Memory {
+  return db.transaction(() => {
+    const cur = getMemory(db, id);
+    if (!cur) httpError(404, 'NOT_FOUND');
+    const at = now.toISOString();
+    const next: Memory = {
+      ...cur,
+      status,
+      updatedAt: at,
+      mergedInto: extra.mergedInto ?? (status === 'merged' ? cur.mergedInto : null),
+      approvedBy: extra.approvedBy !== undefined ? extra.approvedBy : cur.approvedBy,
+    };
+    writeRow(db, next);
+    if (status === 'recycled') {
+      db.run('update memories set status_before_delete = ?, deleted_at = ? where id = ?', [cur.status, at, id]);
+    } else if (cur.status === 'recycled') {
+      db.run('update memories set status_before_delete = null, deleted_at = null where id = ?', [id]);
+    }
+    audit(db, {
+      actor,
+      action: extra.action ?? `status:${status}`,
+      target: id,
+      before: { status: cur.status, approvedBy: cur.approvedBy },
+      after: { status, approvedBy: next.approvedBy, mergedInto: next.mergedInto },
+    }, now);
+    const change = CHANGE_FOR[status];
+    if (change && cur.status !== status) emit(db, next, change, actor);
+    return next;
+  })();
+}
+
+/** 把记忆加入问题线；threadId 为 null 时以该记忆标题新建问题线。 */
+export function appendToThread(db: Database, memoryId: Id, threadId: Id | null, now: Date = new Date()): Id {
+  const m = getMemory(db, memoryId);
+  if (!m) httpError(404, 'NOT_FOUND');
+  let tid = threadId;
+  if (!tid) {
+    tid = newId();
+    db.run('insert into threads(id, project_id, title, created_at) values (?, ?, ?, ?)', [tid, m.projectId, m.title, now.toISOString()]);
+  } else if (!db.query('select 1 from threads where id = ?').get(tid)) {
+    httpError(404, 'NOT_FOUND', '问题线不存在');
+  }
+  db.run('update memories set thread_id = ?, change_seq = ? where id = ?', [tid, nextSeq(db, 'memories'), memoryId]);
+  return tid;
+}
+
+export function threadMembers(db: Database, threadId: Id): Memory[] {
+  return (db.query('select * from memories where thread_id = ? order by created_at').all(threadId) as any[]).map(memoryFromRow);
+}
+
+/** 把到期的已生效记忆设为过期；返回处理条数。 */
+export function expireDue(db: Database, now: Date = new Date()): number {
+  const rows = db.query("select id from memories where status = 'active' and expires_at is not null and expires_at <= ?").all(now.toISOString()) as any[];
+  for (const r of rows) setStatus(db, r.id, 'expired', { kind: 'system-ai', role: 'type-policy' }, now, { action: 'expire' });
+  return rows.length;
+}
+
+export interface MemoryFilter {
+  projectIds: Id[];
+  statuses: MemoryStatus[];
+  typeId?: Id;
+  languageId?: Id;
+  authorIds?: Id[];
+  limit?: number;
+  offset?: number;
+}
+
+export function listMemories(db: Database, f: MemoryFilter): { memories: Memory[]; total: number } {
+  if (f.projectIds.length === 0 || f.statuses.length === 0) return { memories: [], total: 0 };
+  const where = [
+    `project_id in (${f.projectIds.map(() => '?').join(',')})`,
+    `status in (${f.statuses.map(() => '?').join(',')})`,
+  ];
+  const args: any[] = [...f.projectIds, ...f.statuses];
+  if (f.typeId) { where.push('type_id = ?'); args.push(f.typeId); }
+  if (f.languageId) { where.push('exists (select 1 from json_each(language_ids) where value = ?)'); args.push(f.languageId); }
+  if (f.authorIds?.length) { where.push(`author_id in (${f.authorIds.map(() => '?').join(',')})`); args.push(...f.authorIds); }
+  const w = where.join(' and ');
+  const total = (db.query(`select count(*) n from memories where ${w}`).get(...args) as any).n;
+  const rows = db.query(`select * from memories where ${w} order by updated_at desc limit ? offset ?`).all(...args, f.limit ?? 50, f.offset ?? 0) as any[];
+  return { memories: rows.map(memoryFromRow), total };
+}
+
+/** 彻底删除回收站中的记忆（仅人类）。 */
+export function purgeRecycled(db: Database, projectId?: Id): number {
+  const rows = (projectId
+    ? db.query("select id from memories where status = 'recycled' and project_id = ?").all(projectId)
+    : db.query("select id from memories where status = 'recycled'").all()) as any[];
+  db.transaction(() => {
+    for (const r of rows) {
+      for (const t of ['memory_versions', 'memory_fts']) db.run(`delete from ${t} where memory_id = ?`, [r.id]);
+      for (const t of ['likes', 'favorites', 'feedback']) db.run(`delete from ${t} where memory_id = ?`, [r.id]);
+      db.run('delete from memories where id = ?', [r.id]);
+    }
+  })();
+  return rows.length;
+}

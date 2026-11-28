@@ -1,0 +1,140 @@
+import type { Hono } from 'hono';
+import { z } from 'zod';
+import { isVerificationMissing } from '@matriarch/shared/verification';
+import type { Memory, MemoryStatus } from '@matriarch/shared/types';
+import type { AppEnv } from '../app';
+import { actorOf } from '../audit/log';
+import { undo } from '../audit/undo';
+import { assertCan, requireAuth } from '../auth/middleware';
+import { getProject, publicProjectId } from '../catalog/projects';
+import { getType } from '../catalog/types';
+import { httpError } from '../http/errors';
+import { getMemory, listMemories, purgeRecycled, setStatus, threadMembers, updateMemory } from './store';
+
+const Body = z.object({
+  problem: z.string(), cause: z.string(), attempts: z.string(), solution: z.string(), verification: z.string(), limits: z.string(),
+});
+const PatchBody = z.object({
+  baseVersion: z.number().int().positive(),
+  patch: z.object({
+    typeId: z.string().optional(),
+    languageIds: z.array(z.string()).optional(),
+    tags: z.array(z.string()).optional(),
+    title: z.string().trim().min(1).max(200).optional(),
+    summary: z.string().trim().min(1).max(500).optional(),
+    body: Body.optional(),
+    triggers: z.object({ files: z.array(z.string()), errorSignatures: z.array(z.string()), keywords: z.array(z.string()) }).optional(),
+    appliesTo: z.array(z.object({ pkg: z.string(), range: z.string() })).optional(),
+    evidence: z.array(z.object({ path: z.string(), lines: z.string().optional(), commit: z.string().optional(), blobSha: z.string().optional() })).optional(),
+    expiresAt: z.string().nullable().optional(),
+  }),
+});
+
+const STATUSES: MemoryStatus[] = ['pending', 'active', 'expired', 'merged', 'recycled'];
+
+function loadOr404(c: any, id: string): Memory {
+  const m = getMemory(c.get('deps').db, id);
+  if (!m) httpError(404, 'NOT_FOUND');
+  return m;
+}
+
+function isTeamStandard(c: any, m: Memory): boolean {
+  return getType(c.get('deps').db, m.typeId)?.name === '团队标准';
+}
+
+export function registerMemoryRoutes(app: Hono<AppEnv>): void {
+  app.get('/api/v1/memories', requireAuth, (c) => {
+    const { db } = c.get('deps');
+    const me = c.get('member');
+    const project = c.req.query('project');
+    if (!project) httpError(422, 'VALIDATION', 'project 必填');
+    if (!getProject(db, project)) httpError(404, 'NOT_FOUND');
+    assertCan(c, me, 'memory.read', project);
+    const projectIds = [project];
+    if (c.req.query('includePublic') === '1') projectIds.push(publicProjectId(db));
+    const statuses = (c.req.query('status')?.split(',') ?? ['active']).filter((x): x is MemoryStatus => STATUSES.includes(x as MemoryStatus));
+    const author = c.req.query('author');
+    return c.json(listMemories(db, {
+      projectIds,
+      statuses,
+      typeId: c.req.query('type'),
+      languageId: c.req.query('language'),
+      authorIds: author ? [author] : undefined,
+      limit: Math.min(Number(c.req.query('limit') ?? 50), 200),
+      offset: Number(c.req.query('offset') ?? 0),
+    }));
+  });
+
+  app.get('/api/v1/memories/:id', requireAuth, (c) => {
+    const m = loadOr404(c, c.req.param('id'));
+    assertCan(c, c.get('member'), 'memory.read', m.projectId);
+    const { db } = c.get('deps');
+    return c.json({ memory: m, thread: m.threadId ? threadMembers(db, m.threadId).map((x) => ({ id: x.id, title: x.title, createdAt: x.createdAt, status: x.status })) : [] });
+  });
+
+  app.get('/api/v1/memories/:id/versions', requireAuth, (c) => {
+    const m = loadOr404(c, c.req.param('id'));
+    assertCan(c, c.get('member'), 'memory.read', m.projectId);
+    const rows = c.get('deps').db.query('select version, actor, created_at from memory_versions where memory_id = ? order by version desc').all(m.id) as any[];
+    return c.json({ versions: rows.map((r) => ({ version: r.version, actor: JSON.parse(r.actor), createdAt: r.created_at })) });
+  });
+
+  app.patch('/api/v1/memories/:id', requireAuth, async (c) => {
+    const { db, now } = c.get('deps');
+    const me = c.get('member');
+    const m = loadOr404(c, c.req.param('id'));
+    assertCan(c, me, 'memory.edit', m.projectId);
+    const { baseVersion, patch } = PatchBody.parse(await c.req.json());
+    if (patch.body && isVerificationMissing(patch.body.verification)) httpError(422, 'VERIFICATION_REQUIRED', '验证结果不能为空');
+    return c.json({ memory: updateMemory(db, m.id, patch, baseVersion, actorOf(me), now()) });
+  });
+
+  app.post('/api/v1/memories/:id/delete', requireAuth, (c) => {
+    const { db, now } = c.get('deps');
+    const me = c.get('member');
+    const m = loadOr404(c, c.req.param('id'));
+    assertCan(c, me, 'memory.delete', m.projectId);
+    if (isTeamStandard(c, m) && me.kind !== 'human') httpError(403, 'HUMAN_ONLY', '删除团队标准只能由人类执行');
+    if (m.status === 'recycled') httpError(409, 'CONFLICT', '已在回收站');
+    return c.json({ memory: setStatus(db, m.id, 'recycled', actorOf(me), now(), { action: 'delete' }) });
+  });
+
+  app.post('/api/v1/memories/:id/restore', requireAuth, (c) => {
+    const { db, now } = c.get('deps');
+    const me = c.get('member');
+    const m = loadOr404(c, c.req.param('id'));
+    assertCan(c, me, 'memory.delete', m.projectId);
+    if (m.status !== 'recycled') httpError(409, 'CONFLICT', '不在回收站');
+    const before = (db.query('select status_before_delete s from memories where id = ?').get(m.id) as any).s ?? 'active';
+    return c.json({ memory: setStatus(db, m.id, before, actorOf(me), now(), { action: 'restore' }) });
+  });
+
+  app.post('/api/v1/memories/:id/undo/:auditId', requireAuth, (c) => {
+    const { db, now } = c.get('deps');
+    const me = c.get('member');
+    const m = loadOr404(c, c.req.param('id'));
+    assertCan(c, me, 'memory.edit', m.projectId);
+    const entry = db.query('select target from audit_log where id = ?').get(c.req.param('auditId')) as any;
+    if (!entry || entry.target !== m.id) httpError(404, 'NOT_FOUND');
+    undo(db, c.req.param('auditId'), actorOf(me), now());
+    return c.json({ memory: getMemory(db, m.id) });
+  });
+
+  // 清空回收站：仅人类（recycle.purge）
+  app.post('/api/v1/recycle/purge', requireAuth, (c) => {
+    const me = c.get('member');
+    assertCan(c, me, 'recycle.purge', null);
+    const body = c.req.query('project');
+    return c.json({ purged: purgeRecycled(c.get('deps').db, body ?? undefined) });
+  });
+
+  app.get('/api/v1/recycle', requireAuth, (c) => {
+    const { db } = c.get('deps');
+    const me = c.get('member');
+    const rows = (db.query("select * from memories where status = 'recycled' order by deleted_at desc limit 200").all() as any[]);
+    const visible = rows.filter((r) => {
+      try { assertCan(c, me, 'memory.delete', r.project_id); return true; } catch { return false; }
+    });
+    return c.json({ memories: visible.map((r) => ({ id: r.id, projectId: r.project_id, title: r.title, deletedAt: r.deleted_at })) });
+  });
+}
