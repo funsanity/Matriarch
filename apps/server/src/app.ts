@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { ZodError } from 'zod';
 import type { Member } from '@matriarch/shared/types';
 import { registerAuthRoutes } from './auth/routes';
+import { registerCatalogRoutes } from './catalog/routes';
 import { HttpError } from './http/errors';
 import { registerMemberRoutes } from './members/routes';
 
@@ -44,6 +45,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 
   registerAuthRoutes(app);
   registerMemberRoutes(app);
+  registerCatalogRoutes(app);
 
   app.notFound((c) => c.json({ code: 'NOT_FOUND', message: 'not found' }, 404));
   return app;

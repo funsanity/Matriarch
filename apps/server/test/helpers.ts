@@ -69,3 +69,20 @@ export function api(s: TestServer, token: string) {
     del: (p: string) => call('DELETE', p),
   };
 }
+
+/** 测试用：直接插入一条记忆行（绕过流水线）。 */
+export function rawMemory(
+  db: Database,
+  o: { projectId: string; status?: string; typeId?: string; languageIds?: string[]; authorId?: string; title?: string; summary?: string },
+): string {
+  const id = `m-${Math.random().toString(36).slice(2)}`;
+  const typeId = o.typeId ?? (db.query("select id from memory_types where name = '项目知识'").get() as any).id;
+  const authorId = o.authorId ?? (db.query("select id from members where name = 'admin'").get() as any).id;
+  const now = new Date().toISOString();
+  db.run(
+    `insert into memories(id, project_id, type_id, language_ids, title, summary, body, triggers, status, author_id, source, review, created_at, updated_at)
+     values (?, ?, ?, ?, ?, ?, '{}', '{"files":[],"errorSignatures":[],"keywords":[]}', ?, ?, '{"kind":"web","ref":""}', '{"score":90,"comments":"","model":"fake"}', ?, ?)`,
+    [id, o.projectId, typeId, JSON.stringify(o.languageIds ?? []), o.title ?? '标题', o.summary ?? '摘要', o.status ?? 'active', authorId, now, now],
+  );
+  return id;
+}
