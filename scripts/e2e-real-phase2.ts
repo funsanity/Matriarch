@@ -178,7 +178,8 @@ try {
   await admin.patch('/settings', { executionMode: 'direct', spotCheck: { rates: { 'review-pass': 1, 'auto-activate': 1, update: 1, expire: 1, merge: 1, delete: 1, promote: 1, relearn: 1 }, minDecided: 2 } });
   {
     for (const [h, why] of [[bob, '这不是经验，只是一条早已过去的日程提醒'], [carol, '没有任何可复用的内容'], [alice, '误存的个人日程，应该删掉']] as const) await h.post(`/memories/${ids.wrong}/feedback`, { value: 'wrong', reason: why });
-    const t = await R.waitFor(async () => (await runsOf(game)).filter((x) => x.kind === 'trigger'), (xs) => xs.some((x) => x.status === 'done' || x.status === 'failed'), 10 * MIN, 5000);
+    // 只看由这次"错误"反馈触发的运行（之前 P5 的漏召回也会产生触发型运行）
+    const t = await R.waitFor(async () => (await runsOf(game)).filter((x) => x.kind === 'trigger' && (x.scope?.reason ?? '').includes('"错误"反馈')), (xs) => xs.some((x) => x.status === 'done' || x.status === 'failed'), 10 * MIN, 5000);
     const run3 = t.find((x) => x.status === 'done') ?? t[0];
     const w = await mem(ids.wrong!);
     record('P3', '"错误"反馈触发复审（整理 AI 真实运行）', run3?.status === 'done' && w.reviewedAt ? '通过' : '失败', `触发运行：${t.map((x) => `${x.status} ${x.scope?.reason ?? ''}`).join('；')}\n汇总 ${JSON.stringify(run3?.summary)}\n该记忆现在 ${w.status}，reviewedAt=${w.reviewedAt}`);
