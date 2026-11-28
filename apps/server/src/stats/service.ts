@@ -15,29 +15,30 @@ export interface Stats {
 }
 
 /** 价值统计：避坑、漏召回、新增与净变化、最有用记忆、待处理事件。 */
-export function stats(db: Database, q: { projectId?: Id; since: string; memberIds?: Id[] }): Stats {
+export function stats(db: Database, q: { projectId?: Id; since: string; until?: string; memberIds?: Id[] }): Stats {
   const p = q.projectId;
   const who = q.memberIds?.length ? q.memberIds : null;
   const whoSql = (col: string) => (who ? `and ${col} in (${who.map(() => '?').join(',')})` : '');
   const reportFilter = `${p ? 'and s.project_id = ?' : ''} ${whoSql('s.member_id')}`;
-  const args = (...xs: string[]) => [...xs, ...(p ? [p] : []), ...(who ?? [])];
+  const range = (col: string) => `${col} >= ?${q.until ? ` and ${col} < ?` : ''}`;
+  const args = (...xs: string[]) => [...xs, ...(q.until ? [q.until] : []), ...(p ? [p] : []), ...(who ?? [])];
   const avoidedRows = db.query(
-    `select j.value id, count(*) n from session_reports s, json_each(s.verdict, '$.avoided') j where s.created_at >= ? ${reportFilter} group by j.value`,
+    `select j.value id, count(*) n from session_reports s, json_each(s.verdict, '$.avoided') j where ${range('s.created_at')} ${reportFilter} group by j.value`,
   ).all(...args(q.since)) as { id: Id; n: number }[];
   const missed = (db.query(
-    `select count(*) n from session_reports s, json_each(s.verdict, '$.missed') j where s.created_at >= ? ${reportFilter}`,
+    `select count(*) n from session_reports s, json_each(s.verdict, '$.missed') j where ${range('s.created_at')} ${reportFilter}`,
   ).get(...args(q.since)) as { n: number }).n;
   const memFilter = `${p ? 'and m.project_id = ?' : ''} ${whoSql('m.author_id')}`;
   const reminded = (db.query(
-    `select count(*) n from read_logs r where r.kind = 'inject' and r.at >= ? ${p ? 'and r.project_id = ?' : ''} ${whoSql('r.member_id')}`,
+    `select count(*) n from read_logs r where r.kind = 'inject' and ${range('r.at')} ${p ? 'and r.project_id = ?' : ''} ${whoSql('r.member_id')}`,
   ).get(...args(q.since)) as { n: number }).n;
   const created = (db.query(
     `select count(distinct a.target) n from audit_log a join memories m on m.id = a.target
-     where a.at >= ? ${memFilter} and (a.action in ('approve', 'auto-activate') or (a.action = 'create' and json_extract(a.after, '$.status') = 'active'))`,
+     where ${range('a.at')} ${memFilter} and (a.action in ('approve', 'auto-activate') or (a.action = 'create' and json_extract(a.after, '$.status') = 'active'))`,
   ).get(...args(q.since)) as { n: number }).n;
   const removed = (db.query(
     `select count(*) n from audit_log a join memories m on m.id = a.target
-     where a.at >= ? ${memFilter} and a.undone_at is null and json_extract(a.before, '$.status') = 'active'
+     where ${range('a.at')} ${memFilter} and a.undone_at is null and json_extract(a.before, '$.status') = 'active'
        and json_extract(a.after, '$.status') in ('recycled', 'expired', 'merged')`,
   ).get(...args(q.since)) as { n: number }).n;
   const titles = new Map(

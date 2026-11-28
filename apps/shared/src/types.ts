@@ -181,3 +181,16 @@ export interface SpotCheck {
   decidedAt: string | null;
 }
 export interface WeeklyBrief { id: Id; week: string; stats: any; text: string; createdAt: string }
+export type CuratorCommandStatus = 'preview' | 'confirmed' | 'cancelled' | 'failed';
+/** "对整理 AI 说"：一条自然语言整理指令（先预览为建议，确认后执行）。 */
+export interface CuratorCommand {
+  id: Id;
+  projectId: Id | null;
+  text: string;
+  status: CuratorCommandStatus;
+  proposalIds: Id[];
+  reply: string;
+  createdBy: Id;
+  createdAt: string;
+  decidedAt: string | null;
+}

@@ -7,6 +7,7 @@ import { seed } from './db/seed';
 import { expireDue } from './memories/store';
 import { dbModelRegistry } from './models/registry';
 import { purgeExpiredDrafts } from './pipeline/generate';
+import { tickBrief } from './curator/brief';
 import { recomputeHealth } from './curator/health';
 import { tickScheduler } from './curator/scheduler';
 import { drainTriggers, onTriggerQueued } from './curator/triggers';
@@ -31,6 +32,7 @@ const hourly = () => {
   tickScheduler(deps).catch((err) => console.error('scheduled review failed', err));
   drainTriggers(deps).catch((err) => console.error('drain review triggers failed', err));
   resumeQueue(deps).catch((err) => console.error('resume capture queue failed', err));
+  tickBrief(deps).catch((err) => console.error('weekly brief failed', err));
 };
 onTriggerQueued(db, () => setTimeout(() => drainTriggers(deps).catch((err) => console.error('drain review triggers failed', err)), 0));
 hourly();

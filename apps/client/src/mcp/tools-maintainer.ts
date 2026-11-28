@@ -102,6 +102,28 @@ export function registerMaintainerTools(server: McpServer, s: McpSession): void 
       return fail(explain(err));
     }
   });
+
+  server.registerTool('curator_command', {
+    description: '对整理 AI 说（两步）：preview 用自然语言下达整理指令（如"把讲超时重试的几条合并"），只返回操作预览、不做修改；人确认后再用 confirm（执行全部，可撤销；任一失败则整体不执行）或 cancel。不要未经确认就 confirm。',
+    inputSchema: { action: z.enum(['preview', 'confirm', 'cancel']), text: z.string().max(2000).optional(), id: z.string().optional() },
+  }, async ({ action, text, id }) => {
+    const list = (proposals: any[]) => proposals.map((p) => `- [${p.id}] ${p.kind}（${p.status}）：${p.memories.map((m: any) => `《${m.title}》`).join(' ← ')}${p.reason ? `\n  理由：${p.reason}` : ''}`).join('\n');
+    try {
+      if (action === 'preview') {
+        if (!text?.trim()) return fail('preview 需要 text');
+        const r = await s.api.post<{ command: any; proposals: any[]; reply: string }>('/curator/commands', { text, projectId: s.projectId ?? undefined });
+        if (r.proposals.length === 0) return ok(`${r.reply}\n指令 ${r.command.id}：没有可执行的操作。`);
+        return ok(`${r.reply}\n${list(r.proposals)}\n指令 ${r.command.id}：确认后用 action=confirm 执行，或 action=cancel 取消。`);
+      }
+      if (!id) return fail(`${action} 需要 id`);
+      const r = await s.api.post<{ command: any; proposals: any[]; error?: string }>(`/curator/commands/${encodeURIComponent(id)}/${action}`);
+      if (action === 'cancel') return ok('已取消，建议均已拒绝。');
+      if (r.command.status === 'failed') return fail(`执行失败，未做任何修改：${r.error ?? ''}\n${list(r.proposals)}`);
+      return ok(`已执行 ${r.proposals.length} 条（可在后台撤销）。\n${list(r.proposals)}`);
+    } catch (err) {
+      return fail(explain(err));
+    }
+  });
 }
 
 export function registerAdminTools(server: McpServer, s: McpSession): void {

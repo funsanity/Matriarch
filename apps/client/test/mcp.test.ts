@@ -235,3 +235,26 @@ test('维护者 list_proposals / decide_proposal；涉及团队标准时 Agent �
   expect(denied.isError).toBe(true);
   expect(text(denied)).toContain('人类');
 });
+
+test('维护者 curator_command：preview 只预览不修改，confirm 后执行；cancel', async () => {
+  const ctx = await serverWithAgent(t.repo);
+  s = ctx.s;
+  await ctx.admin.put(`/projects/${ctx.projectId}/roles`, { roles: [{ memberId: ctx.humanId, role: 'maintainer' }] });
+  const a = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId, { title: '超时重试 A' }), sys);
+  const b = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId, { title: '超时重试 B' }), sys);
+  const { installCurator } = await import('../../server/test/curator-helpers');
+  installCurator(ctx.s, () => ({ reply: '建议合并两条超时重试。', suggestions: [{ kind: 'merge', ids: [a.id, b.id], reason: '重复', content: null }] }));
+  const c = await connect(ctx.binding);
+  const status = () => (ctx.s.db.query('select status from memories where id = ?').get(b.id) as any).status;
+  const preview = text(await c.callTool({ name: 'curator_command', arguments: { action: 'preview', text: '把讲超时重试的几条合并' } }));
+  expect(preview).toContain('建议合并两条超时重试');
+  expect(preview).toContain('超时重试 B');
+  expect(status()).toBe('active');
+  const id = /指令 (\S+)：/.exec(preview)![1]!;
+  expect(text(await c.callTool({ name: 'curator_command', arguments: { action: 'confirm', id } }))).toContain('已执行 1 条');
+  expect(status()).toBe('merged');
+  const again = text(await c.callTool({ name: 'curator_command', arguments: { action: 'preview', text: '把讲超时重试的几条' } }));
+  expect(again).toContain('没有可执行的操作');
+  const id2 = /指令 (\S+)：/.exec(again)![1]!;
+  expect(text(await c.callTool({ name: 'curator_command', arguments: { action: 'cancel', id: id2 } }))).toContain('已取消');
+});

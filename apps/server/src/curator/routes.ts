@@ -10,6 +10,8 @@ import { getMemory } from '../memories/store';
 import { guardAgentWrite } from '../settings/ai-guard';
 import type { Database } from 'bun:sqlite';
 import { applyProposal, rejectProposal } from './apply';
+import { getBrief, lastWeekStart, listBriefs, publishBrief } from './brief';
+import { cancelCommand, canSeeCommand, confirmCommand, createCommand, listCommands } from './command';
 import { getProposal, listProposals } from './proposals';
 import { getRun, runFromRow } from './runs';
 import { estimateRun, startManualRun } from './scheduler';
@@ -145,5 +147,67 @@ export function registerCuratorRoutes(app: Hono<AppEnv>): void {
     const p = loadProposal(c);
     const body = z.object({ note: z.string().max(2000).optional() }).parse(await c.req.json().catch(() => ({})));
     return c.json({ proposal: withMemories(db, rejectProposal(db, p, actorOf(c.get('member')), body.note, now())) });
+  });
+
+  registerBriefRoutes(app);
+  registerCommandRoutes(app);
+}
+
+/** 简报：管理员与任一项目的维护者可看。 */
+function assertCanSeeBriefs(db: Database, me: Member): void {
+  if (!me.isAdmin && !listProjects(db).some((p) => canResolve(db, me, p.id))) httpError(403, 'FORBIDDEN', '简报仅管理员与维护者可见');
+}
+
+function registerBriefRoutes(app: Hono<AppEnv>): void {
+  app.get('/api/v1/briefs', requireAuth, (c) => {
+    const { db } = c.get('deps');
+    assertCanSeeBriefs(db, c.get('member'));
+    const limit = Math.min(Math.max(Number(c.req.query('limit') ?? 52) || 52, 1), 200);
+    return c.json({ briefs: listBriefs(db, limit).map((b) => ({ ...b, text: [...b.text].length > 200 ? `${[...b.text].slice(0, 200).join('')}…` : b.text })) });
+  });
+
+  app.get('/api/v1/briefs/:id', requireAuth, (c) => {
+    const { db } = c.get('deps');
+    assertCanSeeBriefs(db, c.get('member'));
+    const brief = getBrief(db, c.req.param('id'));
+    if (!brief) httpError(404, 'NOT_FOUND');
+    return c.json({ brief });
+  });
+
+  app.post('/api/v1/briefs/run', requireAuth, guardAgentWrite, async (c) => {
+    const deps = c.get('deps');
+    assertCan(c, c.get('member'), 'admin.settings', null);
+    return c.json({ brief: await publishBrief(deps, lastWeekStart(deps.now())) });
+  });
+}
+
+/** 对整理 AI 说：预览 → 确认 / 取消。 */
+function registerCommandRoutes(app: Hono<AppEnv>): void {
+  app.post('/api/v1/curator/commands', requireAuth, guardAgentWrite, async (c) => {
+    const deps = c.get('deps');
+    const body = z.object({ text: z.string().trim().min(1).max(2000), projectId: z.string().min(1).optional() }).parse(await c.req.json());
+    const r = await createCommand(deps, c.get('member'), body);
+    return c.json({ command: r.command, proposals: r.proposals.map((p) => withMemories(deps.db, p)), reply: r.reply });
+  });
+
+  app.post('/api/v1/curator/commands/:id/confirm', requireAuth, guardAgentWrite, (c) => {
+    const deps = c.get('deps');
+    const r = confirmCommand(deps, c.get('member'), c.req.param('id'));
+    return c.json({ command: r.command, proposals: r.proposals.map((p) => withMemories(deps.db, p)), ...(r.error ? { error: r.error } : {}) });
+  });
+
+  app.post('/api/v1/curator/commands/:id/cancel', requireAuth, guardAgentWrite, (c) => {
+    const deps = c.get('deps');
+    const r = cancelCommand(deps, c.get('member'), c.req.param('id'));
+    return c.json({ command: r.command, proposals: r.proposals.map((p) => withMemories(deps.db, p)) });
+  });
+
+  app.get('/api/v1/curator/commands', requireAuth, (c) => {
+    const { db } = c.get('deps');
+    const me = c.get('member');
+    const project = c.req.query('project') || undefined;
+    if (project) assertCan(c, me, 'event.resolve', project);
+    const limit = Math.min(Math.max(Number(c.req.query('limit') ?? 100) || 100, 1), 200);
+    return c.json({ commands: listCommands(db, { projectId: project, limit }).filter((x) => canSeeCommand(db, me, x)) });
   });
 }
