@@ -46,3 +46,6 @@ npm-debug.log*
 # ---- 规划阶段的界面草图预览（临时）----
 .superpowers/
 .matriarch.json
+
+# ---- 子任务并行用的 git worktree ----
+.claude/worktrees/
