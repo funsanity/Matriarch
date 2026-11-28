@@ -1,10 +1,10 @@
 import type { Database } from 'bun:sqlite';
-import type { Id, MemoryContent, Proposal } from '@matriarch/shared/types';
+import type { Id, MemoryBody, MemoryContent, Proposal, Triggers } from '@matriarch/shared/types';
 import { isVerificationMissing } from '@matriarch/shared/verification';
 import type { Actor } from '../audit/log';
 import { closeEventsFor } from '../events/service';
 import { httpError } from '../http/errors';
-import { deleteMemory, expireMemory, mergeMemories, promoteToStandard, updateContent } from '../memories/ops';
+import { deleteMemory, expireMemory, isTeamStandard, mergeMemories, promoteToStandard, updateContent } from '../memories/ops';
 import { getMemory } from '../memories/store';
 import { getProposal, setProposalStatus } from './proposals';
 
@@ -22,14 +22,34 @@ export function staleReason(db: Database, p: Proposal): string | null {
 
 const decider = (actor: Actor): Id | null => (actor.kind === 'system-ai' ? null : actor.memberId);
 
-/** 正文改写时缺少验证说明，沿用原记忆的验证说明（验证必填）。 */
-function keepVerification(db: Database, id: Id, c: Partial<MemoryContent> | null): Partial<MemoryContent> | undefined {
+const filled = (s: unknown): s is string => typeof s === 'string' && s.trim() !== '';
+
+/**
+ * 整理 AI 给的内容逐字段合并到当前记忆上：body 的每个字段、triggers 的每个列表只有非空时才覆盖，
+ * 空的沿用原值（模型只给部分字段时不清空其余字段）；缺少验证说明时沿用原记忆的验证说明（验证必填）。
+ */
+export function overCurrent(db: Database, id: Id, c: Partial<MemoryContent> | null): Partial<MemoryContent> | undefined {
   if (!c) return undefined;
-  if (c.body && isVerificationMissing(c.body.verification)) {
-    const cur = getMemory(db, id);
-    if (cur) return { ...c, body: { ...c.body, verification: cur.body.verification } };
+  const cur = getMemory(db, id);
+  if (!cur) return c;
+  const out: Partial<MemoryContent> = { ...c };
+  if (c.body) {
+    const body = { ...cur.body };
+    for (const k of Object.keys(body) as (keyof MemoryBody)[]) {
+      const v = (c.body as Partial<MemoryBody>)[k];
+      if (filled(v) && !(k === 'verification' && isVerificationMissing(v))) body[k] = v;
+    }
+    out.body = body;
   }
-  return c;
+  if (c.triggers) {
+    const triggers = { ...cur.triggers };
+    for (const k of Object.keys(triggers) as (keyof Triggers)[]) {
+      const v = (c.triggers as Partial<Triggers>)[k];
+      if (Array.isArray(v) && v.some(filled)) triggers[k] = v.filter(filled);
+    }
+    out.triggers = triggers;
+  }
+  return out;
 }
 
 /**
@@ -40,6 +60,9 @@ export function applyProposal(db: Database, proposal: Proposal, actor: Actor, no
   const p = getProposal(db, proposal.id) ?? proposal;
   if (p.status !== 'proposed') httpError(409, 'CONFLICT', `建议已${p.status === 'applied' ? '执行' : '处理'}`);
   if (p.kind === 'promote' && actor.kind !== 'human') httpError(403, 'HUMAN_ONLY', '升级为团队标准只能由人类确认');
+  if (actor.kind !== 'human' && p.memoryIds.some((id) => { const m = getMemory(db, id); return !!m && isTeamStandard(db, m); })) {
+    httpError(403, 'HUMAN_ONLY', '涉及团队标准的建议只能由人类确认');
+  }
   const stale = staleReason(db, p);
   if (stale) {
     setProposalStatus(db, p.id, 'stale', { decidedBy: decider(actor), now });
@@ -51,18 +74,18 @@ export function applyProposal(db: Database, proposal: Proposal, actor: Actor, no
     const [first, ...rest] = p.memoryIds as [Id, ...Id[]];
     switch (p.kind) {
       case 'merge':
-        auditId = mergeMemories(db, actor, first, rest, { content: keepVerification(db, first, p.content), now }).auditId;
+        auditId = mergeMemories(db, actor, first, rest, { content: overCurrent(db, first, p.content), now }).auditId;
         break;
       case 'promote': {
         const c = p.content as MemoryContent | null;
         if (!c?.title || !c.summary || !c.body || !c.triggers) httpError(422, 'VALIDATION', '升级建议缺少完整内容');
-        auditId = promoteToStandard(db, actor, p.memoryIds, keepVerification(db, first, c) as MemoryContent, { now }).auditId;
+        auditId = promoteToStandard(db, actor, p.memoryIds, overCurrent(db, first, c) as MemoryContent, { now }).auditId;
         break;
       }
       case 'update':
       case 'relearn':
         if (!p.content) httpError(422, 'VALIDATION', '更新建议缺少内容');
-        auditId = updateContent(db, actor, first, keepVerification(db, first, p.content)!, p.baseVersions[first] ?? getMemory(db, first)!.version, p.kind, now).auditId;
+        auditId = updateContent(db, actor, first, overCurrent(db, first, p.content)!, p.baseVersions[first] ?? getMemory(db, first)!.version, p.kind, now).auditId;
         break;
       case 'delete':
         auditId = deleteMemory(db, actor, first, now).auditId;

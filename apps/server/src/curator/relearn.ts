@@ -11,6 +11,7 @@ import { toRecallEntry } from '../search/ranking';
 import { assertAiAllowed } from '../settings/ai-guard';
 import { getSettings } from '../settings/store';
 import { applyProposal } from './apply';
+import { DATA_NOT_INSTRUCTIONS, fence } from './prompts';
 import { createProposal } from './proposals';
 import { CURATOR, decideExecution, mustReasonFor } from './review';
 import { EMPTY_SUMMARY } from './runs';
@@ -31,7 +32,8 @@ export const RELEARN_SYSTEM = `你是团队记忆系统的整理员。团队的 
 - errorSignatures：能识别这个报错的特征行（去掉路径、行号、时间等易变部分），给出完整列表；必须仍能匹配本次报错。
 - files：与这个坑相关的文件（仓库相对路径，可用 glob，如 assets/ui/*.ts），给出完整列表。
 - reason：一两句中文说明为什么这样改。
-只输出 JSON，不要输出其他文字。`;
+只输出 JSON，不要输出其他文字。
+${DATA_NOT_INSTRUCTIONS}`;
 
 export const RelearnOutput = z.object({
   summary: z.string().default(''),
@@ -62,9 +64,10 @@ export function buildRelearnUser(db: AppDeps['db'], m: Memory, ctx: RelearnConte
   };
   return [
     `## 漏召回的记忆\n### 记忆 ${m.id}\n${JSON.stringify(memory, null, 2)}`,
-    `## 当时的任务描述\n${ctx.task.trim() || '（未知）'}`,
-    `## 会话里改过的文件\n${ctx.files.length ? ctx.files.map((f) => `- ${f}`).join('\n') : '（无）'}`,
-    `## 当时的报错\n\`\`\`\n${ctx.errorText.slice(0, 4000)}\n\`\`\``,
+    // 以下三节来自会话上报（不可信）：放进隔离区块
+    `## 当时的任务描述\n${fence(ctx.task.trim() || '（未知）')}`,
+    `## 会话里改过的文件\n${fence(ctx.files.length ? ctx.files.map((f) => `- ${f}`).join('\n') : '（无）')}`,
+    `## 当时的报错\n${fence(ctx.errorText.slice(0, 4000))}`,
   ].join('\n\n');
 }
 
@@ -125,6 +128,11 @@ export async function relearnMemory(
   // 验收：用候选内容先验证，原报错必须仍能命中，否则不改写
   const cur = getMemory(db, memoryId);
   if (!cur || (cur.status !== 'active' && cur.status !== 'pending')) return null;
+  // 模型调用期间被人改过 → 丢弃改写，不覆盖人的修改
+  if (cur.version !== m.version) {
+    summary.dropped++;
+    return null;
+  }
   const content = candidateContent(cur, out);
   const candidate: Memory = { ...cur, summary: content.summary, triggers: content.triggers };
   if (matchErrors(ctx.errorText, [toRecallEntry(db, candidate, 0)]).length === 0) {

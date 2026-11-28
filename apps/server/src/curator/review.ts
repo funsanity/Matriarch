@@ -16,7 +16,7 @@ import { getSettings, type Settings } from '../settings/store';
 import { feedbackCounts, likesTotal } from '../social/counts';
 import { applyProposal } from './apply';
 import { recomputeHealth } from './health';
-import { CURATOR_REVIEW_SCHEMA, CURATOR_REVIEW_SYSTEM, CuratorReviewOutput, type Suggestion } from './prompts';
+import { CURATOR_REVIEW_SCHEMA, CURATOR_REVIEW_SYSTEM, CuratorReviewOutput, fence, type Suggestion } from './prompts';
 import { createProposal, listProposals, reductionOf } from './proposals';
 import { EMPTY_SUMMARY } from './runs';
 
@@ -85,7 +85,8 @@ function similarFor(db: Database, batch: Memory[]): Memory[] {
 
 export function buildCuratorUser(db: Database, batch: Memory[], similar: Memory[], reason?: string): string {
   return [
-    reason ? `## 本次复审原因\n${reason}` : '',
+    // 原因可能含用户反馈理由、上报内容（不可信）：放进隔离区块
+    reason ? `## 本次复审原因\n${fence(reason)}` : '',
     `## 本批记忆（${batch.length} 条）\n${batch.map((m) => `### 记忆 ${m.id}\n${JSON.stringify(describe(db, m, true), null, 2)}`).join('\n\n')}`,
     `## 相似记忆\n${similar.length ? similar.map((m) => `### 相似 ${m.id}\n${JSON.stringify(describe(db, m, false), null, 2)}`).join('\n\n') : '（无）'}`,
   ].filter(Boolean).join('\n\n');
@@ -100,22 +101,29 @@ export function mustReasonFor(db: Database, s: Settings, kind: ProposalKind, mem
   const hot = affected.filter((m) => likesTotal(db, m.id) >= s.spotCheck.popular || favoritesCount(db, m.id) >= s.spotCheck.popular);
   if (hot.length) reasons.push(`热门记忆（点赞或收藏 ≥ ${s.spotCheck.popular}）：${hot.map((m) => `《${m.title}》`).join('、')}`);
   if (s.aiRolePaused.curator) reasons.push('整理 AI 已被抽查护栏自动暂停');
+  if (s.aiPaused) reasons.push('AI 自动操作已全部暂停');
   return reasons.length ? reasons.join('；') : null;
 }
 
-/** 是否直接执行：执行模式为 direct 且没有必须确认的原因。 */
+/** 是否直接执行：执行模式为 direct、没有必须确认的原因、且 AI 未被暂停（全局或整理角色；模型调用期间可能刚被暂停）。 */
 export function decideExecution(_db: Database, p: Pick<Proposal, 'mustReason'>, s: Settings): { direct: boolean; mustReason: string | null } {
-  return { direct: s.executionMode === 'direct' && !p.mustReason && !s.aiRolePaused.curator, mustReason: p.mustReason };
+  return { direct: s.executionMode === 'direct' && !p.mustReason && !s.aiRolePaused.curator && !s.aiPaused, mustReason: p.mustReason };
 }
 
 interface Validated { kind: ProposalKind; memories: Memory[]; content: Suggestion['content']; reason: string }
 
-/** 校验一条建议：id 必须在本次提示里、可见（本批项目或公共知识库）、状态为 active/pending。 */
-function validate(db: Database, sg: Suggestion, allowed: Set<Id>, projects: Set<Id>): Validated | null {
+/** 提示里每条记忆当时的版本（id → version）。 */
+export const versionsOf = (ms: Memory[]): Map<Id, number> => new Map(ms.map((m) => [m.id, m.version]));
+
+/**
+ * 校验一条建议：id 必须在本次提示里、可见（本批项目或公共知识库）、状态为 active/pending，
+ * 且版本与提示快照一致（模型调用期间被人改过 → 丢弃，避免覆盖人的修改）。
+ */
+function validate(db: Database, sg: Suggestion, snapshot: Map<Id, number>, projects: Set<Id>): Validated | null {
   const ids = [...new Set(sg.ids)];
-  if (!ids.every((id) => allowed.has(id))) return null;
+  if (!ids.every((id) => snapshot.has(id))) return null;
   const ms = ids.map((id) => getMemory(db, id));
-  if (ms.some((m) => !m || (m.status !== 'active' && m.status !== 'pending') || !projects.has(m.projectId))) return null;
+  if (ms.some((m) => !m || (m.status !== 'active' && m.status !== 'pending') || !projects.has(m.projectId) || m.version !== snapshot.get(m.id))) return null;
   const memories = ms as Memory[];
   const hasContent = !!sg.content && Object.keys(sg.content).length > 0;
   switch (sg.kind) {
@@ -158,19 +166,28 @@ function writeVerdict(db: Database, id: Id, a: { health: number; purpose: string
 export function processSuggestions(
   deps: AppDeps,
   suggestions: Suggestion[],
-  ctx: { runId: Id | null; allowed: Set<Id>; projects: Set<Id>; summary: ReviewRunSummary; forcePreview?: boolean },
+  ctx: {
+    runId: Id | null;
+    snapshot: Map<Id, number>;
+    projects: Set<Id>;
+    summary: ReviewRunSummary;
+    forcePreview?: boolean;
+    /** 触发型复审（由反馈 / 上报触发，原因可能被注入）：涉及这些记忆以外的建议一律先确认。 */
+    confineTo?: Set<Id>;
+  },
 ): Proposal[] {
   const { db } = deps;
   const now = deps.now();
   const s = getSettings(db);
   const created: Proposal[] = [];
   for (const sg of suggestions) {
-    const v = validate(db, sg, ctx.allowed, ctx.projects);
+    const v = validate(db, sg, ctx.snapshot, ctx.projects);
     if (!v) { ctx.summary.dropped++; continue; }
     const ids = v.memories.map((m) => m.id);
     const projectId = v.memories[0]!.projectId;
     if (!ctx.forcePreview && sameOpenProposal(db, projectId, v.kind, ids)) continue;
-    const mustReason = mustReasonFor(db, s, v.kind, v.memories);
+    const outside = ctx.confineTo && ids.some((id) => !ctx.confineTo!.has(id)) ? '由反馈或上报触发的复审涉及被触发记忆以外的记忆' : null;
+    const mustReason = [mustReasonFor(db, s, v.kind, v.memories), outside].filter(Boolean).join('；') || null;
     let p = createProposal(db, {
       runId: ctx.runId,
       projectId,
@@ -180,7 +197,8 @@ export function processSuggestions(
       reason: v.reason,
       mustConfirm: !!mustReason,
       mustReason,
-      baseVersions: Object.fromEntries(v.memories.map((m) => [m.id, m.version])),
+      // 取自提示快照（validate 已保证与当前版本一致）
+      baseVersions: Object.fromEntries(v.memories.map((m) => [m.id, ctx.snapshot.get(m.id)!])),
     }, now);
     ctx.summary.suggestions[v.kind] = (ctx.summary.suggestions[v.kind] ?? 0) + 1;
     ctx.summary.potentialReduction += reductionOf(p);
@@ -210,7 +228,7 @@ export function processSuggestions(
 }
 
 /** 整理 AI 复审一组记忆：每 BATCH 条一次模型调用；按执行模式直接执行或产生待确认建议。 */
-export async function reviewMemories(deps: AppDeps, ids: Id[], run: Pick<ReviewRun, 'id' | 'scope'>): Promise<ReviewRunSummary> {
+export async function reviewMemories(deps: AppDeps, ids: Id[], run: Pick<ReviewRun, 'id' | 'scope'> & { kind?: ReviewRun['kind'] }): Promise<ReviewRunSummary> {
   const { db } = deps;
   const summary: ReviewRunSummary = { ...EMPTY_SUMMARY, suggestions: {} };
   const memories = [...new Set(ids)].map((id) => getMemory(db, id)).filter((m): m is Memory => !!m && (m.status === 'active' || m.status === 'pending'));
@@ -224,12 +242,13 @@ export async function reviewMemories(deps: AppDeps, ids: Id[], run: Pick<ReviewR
     if (batch.length === 0) continue;
     assertAiAllowed(db, CURATOR, 'review', deps.now());
     const similar = similarFor(db, batch);
+    const snapshot = versionsOf([...batch, ...similar]);
     const out = await callJson(adapter, { system: CURATOR_REVIEW_SYSTEM, user: buildCuratorUser(db, batch, similar, run.scope.reason), schema: CURATOR_REVIEW_SCHEMA }, CuratorReviewOutput);
     summary.modelCalls++;
     summary.reviewed += batch.length;
-    const allowed = new Set([...batch, ...similar].map((m) => m.id));
     const projects = new Set([...batch.map((m) => m.projectId), pub]);
-    const created = processSuggestions(deps, out.suggestions, { runId: run.id, allowed, projects, summary });
+    const confineTo = run.kind === 'trigger' ? new Set(ids) : undefined;
+    const created = processSuggestions(deps, out.suggestions, { runId: run.id, snapshot, projects, summary, confineTo });
     const now = deps.now();
     for (const m of batch) {
       const kinds = created.filter((p) => p.memoryIds.includes(m.id)).map((p) => p.kind);

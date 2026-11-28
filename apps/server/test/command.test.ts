@@ -5,6 +5,8 @@ import { commandQuery } from '../src/curator/command';
 import { getProposal } from '../src/curator/proposals';
 import { getMemory, insertMemory, updateMemory } from '../src/memories/store';
 import type { ModelRequest } from '../src/models/types';
+import { fakeEmbedder } from '../src/search/embed';
+import { backfill } from '../src/search/vectors';
 import { installCurator } from './curator-helpers';
 import { newMemory } from './helpers';
 import { pipelineServer } from './pipeline-helpers';
@@ -147,4 +149,37 @@ test('普通成员 → 403；不传项目时按指令里的项目代码定位；
   expect((await u.client.get(`/curator/commands?project=${ctx.project.id}`)).status).toBe(403);
   expect((await u.client.get('/curator/commands')).body.commands).toEqual([]);
   expect((await ctx.admin.get('/curator/commands')).body.commands).toHaveLength(1);
+});
+
+test('I2 指令的模型调用期间人类改了候选记忆 → 涉及它的建议丢弃，baseVersions 取自提示快照', async () => {
+  const { db, a, b, m } = await setup();
+  installCurator(ctx.s, () => {
+    updateMemory(db, a.id, { title: '人刚改的标题' }, 1, { kind: 'human', memberId: m.id });
+    return { reply: '', suggestions: [{ kind: 'merge', ids: [a.id, b.id], reason: '重复', content: null }] };
+  });
+  const r = await m.client.post('/curator/commands', { text: '把讲超时重试的几条合并', projectId: ctx.project.id });
+  expect(r.status).toBe(200);
+  expect(r.body.proposals).toHaveLength(0);
+  expect(r.body.reply).toContain('丢弃');
+  const run = db.query("select summary from review_runs where kind = 'command'").get() as any;
+  expect(JSON.parse(run.summary).dropped).toBe(1);
+});
+
+test('I7 指令候选用混合检索：同义表述（卡住 ≈ 超时）也能进候选；没有向量模型时退回关键词', async () => {
+  const { db, a, m } = await setup();
+  const syn = insertMemory(db, newMemory(ctx.s, ctx.project.id, { title: '接口卡住要加抖动', summary: '请求卡住时退避', tags: [], triggers: { files: [], errorSignatures: [], keywords: [] } }), sys);
+  let prompt = '';
+  installCurator(ctx.s, (_ids, req: ModelRequest) => {
+    prompt = req.user;
+    return { reply: '', suggestions: [] };
+  });
+  expect((await m.client.post('/curator/commands', { text: '把讲超时的几条合并', projectId: ctx.project.id })).status).toBe(200);
+  expect(prompt).toContain(a.id);
+  expect(prompt).not.toContain(syn.id);
+  const emb = fakeEmbedder([['超时', '卡住']]);
+  await backfill(db, emb);
+  ctx.s.deps.embedder = emb;
+  expect((await m.client.post('/curator/commands', { text: '把讲超时的几条合并', projectId: ctx.project.id })).status).toBe(200);
+  expect(prompt).toContain(a.id);
+  expect(prompt).toContain(syn.id);
 });
