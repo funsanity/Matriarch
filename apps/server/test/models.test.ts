@@ -52,6 +52,19 @@ test('fake 脚本按 match 选择响应', () => {
   });
 });
 
+test('fake 脚本：响应里的 {{id:标题}} 换成提示中该标题记忆的 id（### 记忆 / ### 相似 块）；找不到时原样保留', async () => {
+  const dir = resolve('temp/fake-models-test');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'cur.json'), JSON.stringify([
+    { match: '甲', response: { suggestions: [{ kind: 'merge', ids: ['{{id:标题甲}}', '{{id:标题乙}}', '{{id:不存在}}'], reason: '合并 {{id:标题甲}}' }] } },
+  ]));
+  const block = (label: string, id: string, title: string) => `### ${label} ${id}\n${JSON.stringify({ type: 'x', title, body: { problem: 'p' } }, null, 2)}`;
+  const user = ['## 本批记忆（1 条）', block('记忆', 'id-a1', '标题甲'), '## 相似记忆', block('相似', 'id-b2', '标题乙')].join('\n\n');
+  const out = JSON.parse(await fakeFromScript(dir, 'cur').complete({ ...req, user }));
+  expect(out.suggestions[0].ids).toEqual(['id-a1', 'id-b2', '{{id:不存在}}']);
+  expect(out.suggestions[0].reason).toBe('合并 id-a1');
+});
+
 test('claude-cli 参数：无会话持久化、无工具、不加载用户设置与 MCP，空目录运行', async () => {
   let seen: { cmd: string[]; cwd: string; env: Record<string, string | undefined> } | null = null;
   const run = async (cmd: string[], opts: { cwd: string; env: Record<string, string | undefined>; stdin?: string }): Promise<RunResult> => {

@@ -1,0 +1,51 @@
+[
+  { "match": "## 上周统计", "response": { "text": "E2E-BRIEF 上周团队记忆周报：避坑与漏召回统计见下，记忆库在整理 AI 的帮助下越来越精简。" } },
+  { "match": "## 漏召回的记忆", "response": {
+    "summary": "给界面加翻译或新语言时，所有语言包要同时补齐键，否则启动报 E_I18N_KEY_MISSING 崩溃",
+    "keywords": ["多语言包", "繁体", "翻译"],
+    "errorSignatures": ["E_I18N_KEY_MISSING"],
+    "files": ["locales/*.json", "src/shop/i18n.ts"],
+    "reason": "当时的任务是加繁体中文翻译并改 src/shop/i18n.ts，原关键词与文件都没覆盖到"
+  } },
+  { "match": "## 指令\\n把讲支付回调验签的几条合并", "response": {
+    "reply": "找到两条讲支付回调验签的记忆，建议把《支付回调验签不通过》并入《支付回调验签失败》。",
+    "suggestions": [{ "kind": "merge", "ids": ["{{id:支付回调验签失败}}", "{{id:支付回调验签不通过}}"], "reason": "两条讲同一个坑：验签要用原始请求体", "content": null }]
+  } },
+  { "match": "收到\"错误\"反馈", "response": {
+    "assessments": [{ "id": "{{id:图片上传大小上限 2MB}}", "health": 40, "purpose": "避免大图上传失败", "stillValid": false, "notes": "网关上限已改为 5MB" }],
+    "suggestions": [{ "kind": "update", "ids": ["{{id:图片上传大小上限 2MB}}"], "reason": "反馈指出网关上限已调整为 5MB", "content": { "title": "图片上传大小上限 5MB", "summary": "上传前把图片压到 5MB 以内（网关上限已调整）" } }]
+  } },
+  { "match": "依赖升级后版本不符", "response": {
+    "assessments": [{ "id": "{{id:left-pad 1.x 补零要传字符串}}", "health": 35, "purpose": "left-pad 1.x 补零", "stillValid": false, "notes": "项目已升级到 left-pad 2.x" }],
+    "suggestions": [{ "kind": "expire", "ids": ["{{id:left-pad 1.x 补零要传字符串}}"], "reason": "项目已升级 left-pad 到 2.x，这条只适用于 1.x，留档后过期", "content": null }]
+  } },
+  { "match": "## 本次复审原因\\n定时复审", "response": {
+    "assessments": [
+      { "id": "{{id:离线包更新后图标不刷新}}", "health": 80, "purpose": "离线包图标刷新", "stillValid": true, "notes": "" },
+      { "id": "{{id:离线包图标缓存未刷新}}", "health": 20, "purpose": "同上", "stillValid": true, "notes": "与《离线包更新后图标不刷新》完全重复" }
+    ],
+    "suggestions": [{ "kind": "delete", "ids": ["{{id:离线包图标缓存未刷新}}"], "reason": "与《离线包更新后图标不刷新》完全重复且没有新信息", "content": null }]
+  } },
+  { "match": "### 记忆 \\S+\\n[^#]*\"title\": \"离线包更新后图标不刷新\"", "response": {
+    "assessments": [],
+    "suggestions": [{ "kind": "delete", "ids": ["{{id:离线包图标缓存未刷新}}"], "reason": "与《离线包更新后图标不刷新》完全重复且没有新信息", "content": null }]
+  } },
+  { "match": "### 记忆 \\S+\\n[^#]*\"title\": \"热更新后脚本仍是旧版本\"", "response": {
+    "assessments": [],
+    "suggestions": [{ "kind": "merge", "ids": ["{{id:热更新后脚本仍是旧版本}}", "{{id:热更新脚本版本没变}}"], "reason": "两条讲同一件事：热更新要按文件哈希比较", "content": null }]
+  } },
+  { "match": "### 记忆 \\S+\\n[^#]*\"title\": \"WebSocket 断线后不自动重连\"", "response": {
+    "assessments": [],
+    "suggestions": [{ "kind": "merge", "ids": ["{{id:WebSocket 断线后不自动重连}}", "{{id:长连接掉线不重连}}"], "reason": "两条讲同一件事：close 事件里重连", "content": null }]
+  } },
+  { "match": "### 记忆 \\S+\\n[^#]*\"title\": \"订单金额用整数分计算\"", "response": {
+    "assessments": [],
+    "suggestions": [{ "kind": "promote", "ids": ["{{id:订单金额用整数分计算}}", "{{id:退款金额用整数分计算}}"], "reason": "订单与退款反复出现同一条规则，提炼为团队标准", "content": {
+      "title": "金额一律用整数分计算",
+      "summary": "所有金额（订单、退款）都以分为单位做整数运算，不用浮点",
+      "body": { "problem": "订单、退款金额差一分", "cause": "浮点运算的舍入误差", "attempts": "① toFixed → 仍差", "solution": "金额以分为单位存储与计算，展示时再格式化", "verification": "订单对账 1000 单、退款对账 500 单均无差异", "limits": "" },
+      "triggers": { "files": [], "errorSignatures": [], "keywords": ["金额", "整数分"] }
+    } }]
+  } },
+  { "response": { "assessments": [], "suggestions": [] } }
+]

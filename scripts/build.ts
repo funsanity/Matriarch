@@ -26,6 +26,8 @@ ${exe('matriarch-server')}   服务端（API + 后台网页）
   混合检索：把向量模型 Xenova/bge-small-zh-v1.5（q8）放到 <数据目录>/models/Xenova/bge-small-zh-v1.5/，
     或用 MATRIARCH_EMBED_MODEL_DIR 指定模型目录；MATRIARCH_EMBED=off 关闭；MATRIARCH_EMBED_DOWNLOAD=1 允许自动下载。
     onnxruntime/ 目录须与 ${exe('matriarch-server')} 放在一起；模型缺失或加载失败时自动退回纯关键词检索。
+  维护任务（过期、健康分、定时复审、触发复审、每周简报等）默认每小时检查一次；
+    MATRIARCH_MAINTENANCE_INTERVAL_MS 可调（毫秒，最小 1000）。到点时间仍按后台设置（定时复审的小时、简报的星期与小时）。
   首次启动后用 admin / 7410 登录后台，并立即修改密码。
 
 ${exe('matriarch')}          员工端（命令行、MCP、hook、本地网页）

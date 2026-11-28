@@ -41,6 +41,22 @@ export function fakeEmbedder(synonyms: string[][], opts: { model?: string } = {}
   };
 }
 
+/** 内置同义词表（只给 MATRIARCH_EMBED=fake 的端到端测试用；每组是同一语义的不同中英文说法）。 */
+export const FAKE_SYNONYMS: string[][] = [
+  ['限流', '太频繁', '频率限制', '请求过多', 'rate limit', '429'],
+  ['缓存', '旧数据', '没刷新', 'stale', 'cache'],
+  ['超时', '卡住不动', '没响应', 'timeout'],
+  ['崩溃', '闪退', '挂掉', 'crash'],
+  ['内存泄漏', '内存一直涨', 'oom', 'memory leak'],
+  ['舍入', '进位误差', '精度丢失', 'rounding'],
+  ['乱码', '编码错误', 'bom', 'encoding'],
+];
+
+/** 端到端测试用的假向量器：内置同义词表，不加载任何模型。 */
+export function builtinFakeEmbedder(): Embedder {
+  return fakeEmbedder(FAKE_SYNONYMS, { model: 'fake-builtin' });
+}
+
 export interface LocalEmbedderOptions {
   /** 模型目录：<modelDir>/<model>/{config.json, tokenizer.json, onnx/model_quantized.onnx}。 */
   modelDir: string;

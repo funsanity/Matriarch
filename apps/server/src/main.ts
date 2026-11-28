@@ -14,7 +14,7 @@ import { drainTriggers, onTriggerQueued } from './curator/triggers';
 import { drainMirror } from './mirror/service';
 import { drainQueue, resumeQueue } from './pipeline/queue';
 import { purgeOldReads } from './reads/retention';
-import { localEmbedder } from './search/embed';
+import { builtinFakeEmbedder, localEmbedder } from './search/embed';
 import { backfill } from './search/vectors';
 import { getSettings } from './settings/store';
 import { serveOptions } from './web';
@@ -47,7 +47,11 @@ const backfillAll = async () => {
     backfilling = false;
   }
 };
-if (config.embed.enabled) {
+if (config.embed.enabled && config.embed.fake) {
+  // 端到端测试（MATRIARCH_FAKE_MODELS + MATRIARCH_EMBED=fake）：内置同义词假向量器
+  deps.embedder = builtinFakeEmbedder();
+  console.log('[embed] 使用测试用假向量器（内置同义词表）');
+} else if (config.embed.enabled) {
   localEmbedder({ modelDir: config.embed.modelDir, allowDownload: config.embed.allowDownload })
     .then((e) => {
       deps.embedder = e;
@@ -70,6 +74,7 @@ const hourly = () => {
 };
 onTriggerQueued(db, () => setTimeout(() => drainTriggers(deps).catch((err) => console.error('drain review triggers failed', err)), 0));
 hourly();
-setInterval(hourly, 3600_000);
+// 默认每小时；MATRIARCH_MAINTENANCE_INTERVAL_MS 可调（最小 1 秒），到点判断仍按设置里的时间
+setInterval(hourly, config.maintenanceIntervalMs);
 const server = Bun.serve({ port: config.port, ...serveOptions(app, undefined, createRealtime(deps)) });
 console.log(`Matriarch server listening on http://localhost:${server.port}`);
