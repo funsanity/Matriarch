@@ -9,6 +9,7 @@ import { HttpError } from './http/errors';
 import { registerMemberRoutes } from './members/routes';
 import { registerMemoryRoutes } from './memories/routes';
 import { registerSearchRoutes } from './search/routes';
+import { registerSettingsRoutes } from './settings/routes';
 
 export interface AppDeps {
   db: Database;
@@ -52,6 +53,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   registerMemoryRoutes(app);
   registerAuditRoutes(app);
   registerSearchRoutes(app);
+  registerSettingsRoutes(app);
 
   app.notFound((c) => c.json({ code: 'NOT_FOUND', message: 'not found' }, 404));
   return app;

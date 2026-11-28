@@ -9,6 +9,7 @@ import { assertCan, requireAuth } from '../auth/middleware';
 import { getProject, publicProjectId } from '../catalog/projects';
 import { getType } from '../catalog/types';
 import { httpError } from '../http/errors';
+import { guardAgentWrite } from '../settings/ai-guard';
 import { getMemory, listMemories, purgeRecycled, setStatus, threadMembers, updateMemory } from './store';
 
 const Body = z.object({
@@ -79,7 +80,7 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
     return c.json({ versions: rows.map((r) => ({ version: r.version, actor: JSON.parse(r.actor), createdAt: r.created_at })) });
   });
 
-  app.patch('/api/v1/memories/:id', requireAuth, async (c) => {
+  app.patch('/api/v1/memories/:id', requireAuth, guardAgentWrite, async (c) => {
     const { db, now } = c.get('deps');
     const me = c.get('member');
     const m = loadOr404(c, c.req.param('id'));
@@ -89,7 +90,7 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
     return c.json({ memory: updateMemory(db, m.id, patch, baseVersion, actorOf(me), now()) });
   });
 
-  app.post('/api/v1/memories/:id/delete', requireAuth, (c) => {
+  app.post('/api/v1/memories/:id/delete', requireAuth, guardAgentWrite, (c) => {
     const { db, now } = c.get('deps');
     const me = c.get('member');
     const m = loadOr404(c, c.req.param('id'));
@@ -99,7 +100,7 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
     return c.json({ memory: setStatus(db, m.id, 'recycled', actorOf(me), now(), { action: 'delete' }) });
   });
 
-  app.post('/api/v1/memories/:id/restore', requireAuth, (c) => {
+  app.post('/api/v1/memories/:id/restore', requireAuth, guardAgentWrite, (c) => {
     const { db, now } = c.get('deps');
     const me = c.get('member');
     const m = loadOr404(c, c.req.param('id'));
@@ -109,7 +110,7 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
     return c.json({ memory: setStatus(db, m.id, before, actorOf(me), now(), { action: 'restore' }) });
   });
 
-  app.post('/api/v1/memories/:id/undo/:auditId', requireAuth, (c) => {
+  app.post('/api/v1/memories/:id/undo/:auditId', requireAuth, guardAgentWrite, (c) => {
     const { db, now } = c.get('deps');
     const me = c.get('member');
     const m = loadOr404(c, c.req.param('id'));
