@@ -451,5 +451,6 @@
   "inbox.kind.favorite-changed": "A favorite changed",
   "admin.open": "Open admin console",
   "local.evidence.pending-merge": "Evidence not in this checkout yet (maybe unmerged): {files}",
-  "local.evidence.invalid": "Evidence files were removed; this memory may be stale: {files}"
+  "local.evidence.invalid": "Evidence files were removed; this memory may be stale: {files}",
+  "cap.rangePick": "Pick a commit range"
 }

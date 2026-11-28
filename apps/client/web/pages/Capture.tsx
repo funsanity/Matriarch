@@ -13,6 +13,11 @@ interface Draft { id: Id; worth: boolean; reasonIfNot?: string; candidate?: Cand
 type Result = { kind: 'pending' | 'active'; memoryId: Id } | { kind: 'returned'; score: number; comments: string } | { kind: 'queued' } | { kind: 'personal' } | { kind: 'discarded' };
 
 const BODY_KEYS: (keyof MemoryBody)[] = ['problem', 'cause', 'attempts', 'solution', 'verification', 'limits'];
+/** 服务端草稿候选还带 projectId/authorId 等字段；共享与存个人时只回传可编辑部分。 */
+const editable = (c: Candidate): Candidate => ({
+  typeId: c.typeId, languageIds: c.languageIds, tags: c.tags, title: c.title, summary: c.summary,
+  body: c.body, triggers: c.triggers, appliesTo: c.appliesTo, evidence: c.evidence,
+});
 const lines = (xs: string[]) => xs.join('\n');
 const unlines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean);
 const when = (iso: string) => iso.replace('T', ' ').slice(5, 16);
@@ -61,7 +66,7 @@ export function Capture() {
       const scope = kind === 'range' ? { kind, from, to } : { kind };
       const r = await s.client.local.post<{ draft: Draft }>('/drafts', { scope, sessionId: sessionId || undefined });
       setDraft(r.draft);
-      setEdit(r.draft.candidate ? structuredClone(r.draft.candidate) : null);
+      setEdit(r.draft.candidate ? editable(structuredClone(r.draft.candidate)) : null);
       setAppendTo(null);
       setQuota((q) => (q ? { ...q, used: q.used + 1 } : q));
     } catch (err) {
@@ -175,7 +180,7 @@ export function Capture() {
           <div className="mx-sources">
             {opt('uncommitted', t('cap.uncommitted'), summary(info.uncommitted))}
             {opt('commit', t('cap.lastCommit'), info.commit?.commits[0] ? `${info.commit.commits[0].sha.slice(0, 7)} ${info.commit.commits[0].message.split('\n')[0]}` : summary(info.commit))}
-            {opt('range', t('cap.range'), `${from || '…'}..${to || '…'}`)}
+            {opt('range', t('cap.range'), from ? `${from}..${to || 'HEAD'}` : t('cap.rangePick'))}
           </div>
           {kind === 'range' && (
             <div className="mx-form-grid">

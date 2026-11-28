@@ -451,5 +451,6 @@
   "inbox.kind.favorite-changed": "收藏的记忆有变化",
   "admin.open": "打开管理后台",
   "local.evidence.pending-merge": "证据文件在本机不存在，可能还没合入：{files}",
-  "local.evidence.invalid": "证据文件已被删除，这条记忆可能过时：{files}"
+  "local.evidence.invalid": "证据文件已被删除，这条记忆可能过时：{files}",
+  "cap.rangePick": "选择起止提交"
 }

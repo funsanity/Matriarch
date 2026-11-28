@@ -91,7 +91,7 @@ function Shell() {
       <LangSwitch />
       <ThemeToggle />
       <span className="mx-account" title={s.isHuman ? t('local.humanIdentity') : t('local.agentIdentity')}>
-        <span className={`mx-avatar${s.isHuman ? '' : ' is-agent'}`} aria-hidden="true">{s.isHuman ? s.ctx.profile.name.slice(0, 1).toUpperCase() : '🤖'}</span>
+        <span className={`mx-avatar${s.isHuman ? '' : ' is-agent'}`} aria-hidden="true">{s.isHuman ? (s.me?.name ?? s.ctx.profile.name).slice(0, 1).toUpperCase() : '🤖'}</span>
         {s.me?.name ?? s.ctx.profile.name}
       </span>
     </>

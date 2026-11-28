@@ -84,10 +84,12 @@ test('创建记忆：验证写"未验证"时共享按钮不可用，只能存为
 });
 
 test('创建记忆：验证结果已填写时共享按钮可用，共享带上修改后的候选', async () => {
-  const verified = { ...candidate, body: { ...candidate.body, verification: '本地构建 3 次均为新代码' } };
+  // 服务端草稿里的候选带 projectId/authorId 等字段；共享时只能回传可编辑字段（服务端 edits 是严格 schema）
+  const verified = { ...candidate, projectId: 'P1', authorId: 'U1', tool: null, source: { kind: 'web', ref: '' }, threadId: null, body: { ...candidate.body, verification: '本地构建 3 次均为新代码' } };
+  let sent: any = null;
   const { serverCalls } = renderAt('/capture', {
     local: { 'POST /drafts': { draft: { id: 'D1', worth: true, candidate: verified, similar: [] } } },
-    server: { 'POST /drafts/D1/share': { kind: 'pending', memoryId: 'M9' } },
+    server: { 'POST /drafts/D1/share': (body: any) => ((sent = body), { kind: 'pending', memoryId: 'M9' }) },
   });
   fireEvent.click(await screen().findByRole('button', { name: '创建记忆' }));
   const share = (await screen().findByRole('button', { name: '共享' })) as HTMLButtonElement;
@@ -96,6 +98,7 @@ test('创建记忆：验证结果已填写时共享按钮可用，共享带上�
   fireEvent.click(share);
   expect(await screen().findByText('已提交，等待批准')).toBeTruthy();
   expect(serverCalls).toContain('POST /drafts/D1/share');
+  expect(Object.keys(sent.edits).sort()).toEqual(['appliesTo', 'body', 'evidence', 'languageIds', 'summary', 'tags', 'title', 'triggers', 'typeId']);
 });
 
 test('Agent 档案下项目记忆页不显示点赞按钮；人类档案显示', async () => {
