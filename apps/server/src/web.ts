@@ -7,10 +7,15 @@ export const WEB_PATHS = ['/', '/login', '/memories', '/ranking', '/events', '/r
 
 /** Bun.serve 选项：/api 走 Hono，前端路径返回打包后的 index.html（开发时即时打包，编译后内嵌）。 */
 export function serveOptions(app: Hono<AppEnv>, development = process.env.NODE_ENV !== 'production') {
-  const routes: Record<string, unknown> = { '/api/*': (req: Request) => app.fetch(req) };
+  // 写请求可能要等模型生成与审查（数分钟），对它们关闭 Bun 的空闲超时（默认 10 秒会直接断开连接）
+  const api = (req: Request, server: { timeout(req: Request, seconds: number): void }) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') server.timeout(req, 0);
+    return app.fetch(req);
+  };
+  const routes: Record<string, unknown> = { '/api/*': api };
   for (const p of WEB_PATHS) {
     routes[p] = index;
     if (p !== '/') routes[`${p}/*`] = index;
   }
-  return { routes: routes as any, fetch: (req: Request) => app.fetch(req), development };
+  return { routes: routes as any, fetch: api as (req: Request, server: any) => Response | Promise<Response>, development };
 }

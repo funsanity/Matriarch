@@ -20,6 +20,9 @@ export class ApiError extends Error {
 
 type Query = Record<string, string | number | boolean | undefined | null>;
 
+/** 需要服务端调用模型（生成 + 审查，可能重试）的请求：等待上限 10 分钟。 */
+export const MODEL_CALL_TIMEOUT_MS = 600_000;
+
 export class Api {
   private readonly base: string;
   private readonly timeoutMs: number;
@@ -33,8 +36,8 @@ export class Api {
     return this.request<T>('GET', path, undefined, query);
   }
 
-  post<T = any>(path: string, body?: unknown): Promise<T> {
-    return this.request<T>('POST', path, body ?? {});
+  post<T = any>(path: string, body?: unknown, opts: { timeoutMs?: number } = {}): Promise<T> {
+    return this.request<T>('POST', path, body ?? {}, undefined, opts.timeoutMs);
   }
 
   put<T = any>(path: string, body?: unknown): Promise<T> {
@@ -45,7 +48,7 @@ export class Api {
     return this.request<T>('DELETE', path);
   }
 
-  async request<T>(method: string, path: string, body?: unknown, query?: Query): Promise<T> {
+  async request<T>(method: string, path: string, body?: unknown, query?: Query, timeoutMs = this.timeoutMs): Promise<T> {
     const url = new URL(`${this.base}${path.startsWith('/') ? path : `/${path}`}`);
     for (const [k, v] of Object.entries(query ?? {})) if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
     let res: Response;
@@ -54,7 +57,7 @@ export class Api {
         method,
         headers: { authorization: `Bearer ${this.profile.token}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
         body: body !== undefined ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (err) {
       throw new ApiUnavailable(`服务端不可达：${err instanceof Error ? err.message : String(err)}`);

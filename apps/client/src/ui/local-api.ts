@@ -1,5 +1,5 @@
 import type { Id, Memory } from '@matriarch/shared/types';
-import { Api, ApiError, ApiUnavailable } from '../api/client';
+import { Api, ApiError, ApiUnavailable, MODEL_CALL_TIMEOUT_MS } from '../api/client';
 import type { Binding } from '../config/binding';
 import { collectDiff, type DiffScope } from '../capture/git';
 import { listSessions, readSessionExcerpt } from '../capture/sessions';
@@ -43,7 +43,7 @@ function diffSummary(diff: string) {
  */
 export function createLocalApi(ctx: LocalApiContext) {
   const { binding } = ctx;
-  const api = new Api(binding.profile, { timeoutMs: 180_000 });
+  const api = new Api(binding.profile, { timeoutMs: MODEL_CALL_TIMEOUT_MS });
   let projectId: Id | null = null;
   const pid = async () => {
     if (projectId) return projectId;
@@ -62,7 +62,7 @@ export function createLocalApi(ctx: LocalApiContext) {
         method: req.method,
         headers,
         body: req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.arrayBuffer(),
-        signal: AbortSignal.timeout(180_000),
+        signal: AbortSignal.timeout(req.method === 'GET' ? 30_000 : MODEL_CALL_TIMEOUT_MS),
       });
       return new Response(res.body, { status: res.status, headers: { 'content-type': res.headers.get('content-type') ?? 'application/json' } });
     } catch {

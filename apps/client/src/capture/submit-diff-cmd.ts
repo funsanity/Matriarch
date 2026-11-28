@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util';
-import { Api, ApiError, ApiUnavailable } from '../api/client';
+import { Api, ApiError, ApiUnavailable, MODEL_CALL_TIMEOUT_MS } from '../api/client';
 import { findUp } from '../config/binding';
 import { collectDiff } from './git';
 import type { CaptureIo } from './capture-cmd';
@@ -24,7 +24,7 @@ export async function submitDiffCommand(args: string[], io: CaptureIo): Promise<
     io.out('没有改动，跳过。');
     return 0;
   }
-  const api = new Api({ server, token }, { timeoutMs: 300_000 });
+  const api = new Api({ server, token }, { timeoutMs: MODEL_CALL_TIMEOUT_MS });
   try {
     const { projects } = await api.get<{ projects: { id: string; code: string }[] }>('/projects');
     const p = projects.find((x) => x.code === project);

@@ -1,6 +1,6 @@
 import { isVerificationMissing } from '@matriarch/shared/verification';
 import type { Id, Memory } from '@matriarch/shared/types';
-import { Api, ApiError, ApiUnavailable } from '../api/client';
+import { Api, ApiError, ApiUnavailable, MODEL_CALL_TIMEOUT_MS } from '../api/client';
 import { resolveBinding } from '../config/binding';
 import { RecallIndex } from '../local/recall-index';
 import { resolveProjectId } from '../local/sync';
@@ -98,7 +98,7 @@ export async function captureCommand(args: string[], io: CaptureIo): Promise<num
     }
     session = readSessionExcerpt(ref);
   }
-  const api = new Api(binding.profile, { timeoutMs: 180_000 });
+  const api = new Api(binding.profile, { timeoutMs: MODEL_CALL_TIMEOUT_MS });
   try {
     const index = RecallIndex.load(binding.project);
     const projectId = await resolveProjectId(api, index);

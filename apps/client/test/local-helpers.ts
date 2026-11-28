@@ -15,9 +15,12 @@ export function tempHome(name: string) {
       rmSync(root, { recursive: true, force: true });
       mkdirSync(join(root, 'repo/.git'), { recursive: true });
       process.env.MATRIARCH_HOME = join(root, 'home');
+      // 占位的空 .git 不是有效仓库，git 会继续向上找到本项目自己的仓库；用天花板挡住
+      process.env.GIT_CEILING_DIRECTORIES = root;
     },
     teardown() {
       process.env.MATRIARCH_HOME = prev;
+      delete process.env.GIT_CEILING_DIRECTORIES;
       rmSync(root, { recursive: true, force: true });
     },
   };

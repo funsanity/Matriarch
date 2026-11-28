@@ -21,7 +21,12 @@ export async function startUi(opts: { cwd: string; port?: number; open?: boolean
   const token = randomBytes(24).toString('base64url');
   let port = 0;
   const handle = createLocalApi({ binding, token, port: () => port });
-  const routes: Record<string, unknown> = { '/local/*': handle };
+  // 生成/共享要等模型（数分钟）：对写请求关闭 Bun 默认 10 秒的空闲超时
+  const local = (req: Request, server: { timeout(req: Request, seconds: number): void }) => {
+    if (req.method !== 'GET') server.timeout(req, 0);
+    return handle(req);
+  };
+  const routes: Record<string, unknown> = { '/local/*': local };
   for (const p of WEB_PATHS) {
     routes[p] = index;
     if (p !== '/') routes[`${p}/*`] = index;

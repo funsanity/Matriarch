@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
-import { Api, ApiError, ApiUnavailable } from './api/client';
+import { Api, ApiError, ApiUnavailable, MODEL_CALL_TIMEOUT_MS } from './api/client';
 import { bindingDirFor, readBindingFile, resolveBinding, writeBinding } from './config/binding';
 import { matriarchHome } from './config/home';
 import { getProfile, loadProfiles, saveProfile } from './config/profiles';
@@ -160,7 +160,7 @@ const commands: Record<string, Command> = {
       const { RecallIndex } = await import('./local/recall-index');
       const { resolveProjectId } = await import('./local/sync');
       try {
-        const api = new Api(b.profile, { timeoutMs: 180_000 });
+        const api = new Api(b.profile, { timeoutMs: MODEL_CALL_TIMEOUT_MS });
         const projectId = await resolveProjectId(api, RecallIndex.load(b.project));
         const r = await PersonalStore.share(b.project, args[1], { repoRoot: b.repoRoot, api, projectId });
         io.out(JSON.stringify(r));

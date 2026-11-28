@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Memory, RecallEntry } from '@matriarch/shared/types';
-import { ApiUnavailable } from '../api/client';
+import { ApiUnavailable, MODEL_CALL_TIMEOUT_MS } from '../api/client';
 import { collectDiff, type DiffScope } from '../capture/git';
 import { checkEvidence } from '../check/evidence';
 import { checkVersions } from '../check/versions';
@@ -120,7 +120,7 @@ export function registerMemberTools(server: McpServer, s: McpSession): void {
         agentSummary: summary_of_attempts,
         errorText: error_text,
         commitMessages: commits.map((c) => c.message),
-      });
+      }, { timeoutMs: MODEL_CALL_TIMEOUT_MS });
       const text: Record<string, string> = {
         'not-worth': `服务端判断不值得记录：${r.reason ?? ''}`,
         returned: `审查未通过（${r.score} 分）：${r.comments}。候选已退回到你的消息中心，可存为个人记忆。`,

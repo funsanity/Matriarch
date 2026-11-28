@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -105,6 +105,27 @@ test('feedback / favorite / save_personal_memory / capture_memory', async () => 
   const cap = await c.callTool({ name: 'capture_memory', arguments: { summary_of_attempts: '试了很多', diff_scope: 'uncommitted' } });
   expect(text(cap)).toMatch(/没有改动|模型|未配置|不可用/);
 });
+
+test('capture_memory 等待真实模型（超过会话默认超时）也能拿到服务端结果', async () => {
+  const ctx = await serverWithAgent(t.repo);
+  s = ctx.s;
+  const { genOutput } = await import('../../server/test/pipeline-helpers');
+  const slow = (out: unknown) => ({ label: 'slow', complete: async () => { await Bun.sleep(1200); return JSON.stringify(out); } });
+  const gen = slow(genOutput({ path: 'src/a.ts' }));
+  const rev = slow({ score: 92, solved: true, verified: true, type: '', comments: '好' });
+  ctx.s.deps.models = { has: () => true, get: (role: string) => (role === 'generator' ? gen : rev) } as any;
+  const g = (...a: string[]) => Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@x.com', ...a], { cwd: t.repo });
+  rmSync(join(t.repo, '.git'), { recursive: true, force: true });
+  g('init', '-q');
+  mkdirSync(join(t.repo, 'src'), { recursive: true });
+  writeFileSync(join(t.repo, 'src/a.ts'), 'export const a = 1;\n');
+  g('add', '.');
+  g('commit', '-qm', 'init');
+  writeFileSync(join(t.repo, 'src/a.ts'), 'export const a = 2;\n');
+  const c = await connect(ctx.binding);
+  const cap = await c.callTool({ name: 'capture_memory', arguments: { summary_of_attempts: '改了 a，验证通过', diff_scope: 'uncommitted' } });
+  expect(text(cap)).toContain('等待批准');
+}, 15_000);
 
 test('维护者 merge_memories 与 start_review', async () => {
   const ctx = await serverWithAgent(t.repo);
