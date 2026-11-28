@@ -2,6 +2,7 @@ import type { Hono } from 'hono';
 import type { AppEnv } from '../app';
 import { actorOf } from '../audit/log';
 import { requireAuth, requirePerm } from '../auth/middleware';
+import { notify } from '../notify/deliver';
 import { emitAiResumed } from './ai-guard';
 import { getSettings, patchSettings, setAiPaused, SettingsPatch } from './store';
 
@@ -17,6 +18,7 @@ export function registerSettingsRoutes(app: Hono<AppEnv>): void {
   app.post('/api/v1/ai/pause', requireAuth, requirePerm('admin.settings'), (c) => {
     const { db, now } = c.get('deps');
     setAiPaused(db, true, actorOf(c.get('member')), now());
+    notify(db, 'ai-paused', { exclude: [c.get('member').id], payload: { by: c.get('member').name } }, now());
     return c.json({ aiPaused: true });
   });
 

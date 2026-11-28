@@ -85,6 +85,15 @@ export type EventType = 'pending-approval' | 'possible-duplicate' | 'evidence-in
 export type NotificationKind = 'memory-active' | 'returned-to-author' | 'deleted' | 'merged'
   | 'updated' | 'expired' | 'ai-paused' | 'favorite-changed' | 'capture-reminder';
 
+export interface Notification {
+  id: Id;
+  seq: number;
+  kind: NotificationKind;
+  payload: any;
+  createdAt: string;
+  readAt: string | null;
+}
+
 export type Recipient = 'author' | 'favoriters' | 'maintainers' | 'admins';
 export type ApprovalMode = 'human' | 'approver' | 'auto';
 

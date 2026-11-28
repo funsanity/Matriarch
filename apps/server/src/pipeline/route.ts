@@ -8,7 +8,7 @@ import { raiseEvent } from '../events/service';
 import { httpError, HttpError } from '../http/errors';
 import { appendToThread, getMemory, insertMemory, setStatus } from '../memories/store';
 import { ModelOutputError } from '../models/types';
-import { deliver } from '../notify/deliver';
+import { notify } from '../notify/deliver';
 import { assertAiAllowed } from '../settings/ai-guard';
 import { deleteDraft, loadDraft, type Candidate } from './generate';
 import { reviewCandidate, type ReviewResult } from './review';
@@ -65,7 +65,7 @@ export async function shareDraft(deps: AppDeps, actor: Member, draftId: Id, edit
   const final = strictestType([authorType, generatedType ?? authorType, reviewType]);
 
   if (!passes(review, final.threshold)) {
-    deliver(db, actor.id, 'returned-to-author', { draftId, projectId: draft.projectId, score: review.score, comments: review.comments, candidate }, now);
+    notify(db, 'returned-to-author', { authorId: actor.id, projectId: draft.projectId, payload: { draftId, projectId: draft.projectId, score: review.score, comments: review.comments, candidate } }, now);
     deleteDraft(db, draftId);
     return { kind: 'returned', score: review.score, comments: review.comments };
   }
@@ -94,7 +94,6 @@ export async function shareDraft(deps: AppDeps, actor: Member, draftId: Id, edit
     try {
       assertAiAllowed(db, { kind: 'system-ai', role: 'type-policy' }, 'auto-activate', now);
       setStatus(db, memory.id, 'active', { kind: 'system-ai', role: 'type-policy' }, now, { action: 'auto-activate', approvedBy: 'system:type-policy' });
-      deliver(db, memory.authorId, 'memory-active', { memoryId: memory.id, title: memory.title }, now);
       return { kind: 'active', memoryId: memory.id };
     } catch (err) {
       if (!(err instanceof HttpError && err.status === 423)) throw err;

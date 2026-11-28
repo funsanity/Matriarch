@@ -5,7 +5,7 @@ import type { Id, Member } from '@matriarch/shared/types';
 import { newId } from '../db';
 import { raiseEvent } from '../events/service';
 import { getMemory } from '../memories/store';
-import { deliver } from '../notify/deliver';
+import { notify } from '../notify/deliver';
 
 export const ReadLogEntry = z.object({
   sessionKey: z.string().min(1).max(200),
@@ -85,7 +85,7 @@ export function recordSessionReport(
       raiseEvent(db, { type: 'missed-recall', projectId: mem.projectId, memoryId: mem.id, payload: { at: m.at, errorText: m.errorText, sessionKey: r.sessionKey, tool: r.tool, reportedBy: member.id }, dedupeKey: `missed-recall:${mem.id}` }, now);
     }
     if (verdict.failThenFix && verdict.failThenFix.command !== before.failThenFix?.command) {
-      deliver(db, partyOf(member), 'capture-reminder', { sessionKey: r.sessionKey, projectId: r.projectId, tool: r.tool, reportedBy: member.id, ...verdict.failThenFix }, now);
+      notify(db, 'capture-reminder', { extraRecipients: [partyOf(member)], payload: { sessionKey: r.sessionKey, projectId: r.projectId, tool: r.tool, reportedBy: member.id, ...verdict.failThenFix } }, now);
     }
   })();
 }

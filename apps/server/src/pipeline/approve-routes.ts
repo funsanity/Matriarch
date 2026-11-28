@@ -11,7 +11,6 @@ import { closeEventsFor } from '../events/service';
 import { httpError } from '../http/errors';
 import { getMember } from '../members/repo';
 import { getMemory, setStatus } from '../memories/store';
-import { deliver } from '../notify/deliver';
 import { guardAgentWrite } from '../settings/ai-guard';
 
 /** 批准待审核记忆：human 模式要求人类；拒绝与作者同一责任方。 */
@@ -25,7 +24,6 @@ export function approveMemory(db: Database, me: Member, memoryId: Id, now: Date)
   if (author && partyOf(author) === partyOf(me)) httpError(403, 'SAME_PARTY', '不能批准自己（或自己的 Agent）提交的记忆');
   const memory = setStatus(db, m.id, 'active', actorOf(me), now, { action: 'approve', approvedBy: me.id });
   closeEventsFor(db, m.id, 'pending-approval', 'approve', me.id, now);
-  deliver(db, m.authorId, 'memory-active', { memoryId: m.id, title: m.title }, now);
   return memory;
 }
 
