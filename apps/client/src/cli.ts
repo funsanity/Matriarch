@@ -47,7 +47,8 @@ const HELP = `用法：matriarch <命令>
   install claude|codex [--as <档案名>] [--project <代码>]     在项目级配置中接入 Agent 工具（MCP、hook、入口规则）
   uninstall claude|codex                                      移除接入
   ui [--port <端口>] [--no-open] [--profile <人类档案>]        打开本地网页（仅本机 127.0.0.1，以人类身份）
-  mcp                                                         启动 MCP 服务（stdio，供 Agent 工具调用）`;
+  mcp                                                         启动 MCP 服务（stdio，供 Agent 工具调用）
+  mirror status                                               查看本项目记忆 Git 镜像状态（只读；设置在管理后台）`;
 
 function opts(args: string[], spec: Record<string, { type: 'string' | 'boolean' }>) {
   return parseArgs({ args, options: spec, allowPositionals: true, strict: false }).values as Record<string, string | boolean | undefined>;
@@ -418,6 +419,10 @@ const commands: Record<string, Command> = {
       io.out(err instanceof ApiUnavailable ? '连接：服务端不可达（离线模式）' : `连接：${describeError(err)}`);
     }
     return 0;
+  },
+
+  async mirror(args, io) {
+    return (await import('./mirror-cmd')).mirrorCommand(args, io);
   },
 };
 

@@ -658,5 +658,22 @@
   "ev.type.pit-recurred": "坑复发",
   "ev.type.mirror-failed": "镜像推送失败",
   "notif.kind.pit-recurred": "坑复发",
-  "inbox.kind.pit-recurred": "坑复发"
+  "inbox.kind.pit-recurred": "坑复发",
+  "proj.mirror": "记忆 Git 仓库（镜像）",
+  "proj.mirror.hint": "严格单向：只从服务端提交并推送，不接受反向修改；只镜像已生效与已过期的记忆，每次变更一个提交。远程认证使用服务端主机自己的 git 凭据，系统不保存密码或令牌，地址里不能带凭据。",
+  "proj.mirror.mode": "镜像方式",
+  "proj.mirror.mode.off": "不使用",
+  "proj.mirror.mode.local": "服务端本地仓库",
+  "proj.mirror.mode.remote": "远程仓库",
+  "proj.mirror.url": "镜像仓库地址",
+  "proj.mirror.branch": "镜像分支",
+  "proj.mirror.save": "保存镜像设置",
+  "proj.mirror.resync": "重新全量同步",
+  "proj.mirror.lastCommit": "最近提交",
+  "proj.mirror.lastPush": "最近推送",
+  "proj.mirror.queue": "队列",
+  "proj.mirror.pending": "待处理 {n}",
+  "proj.mirror.lastError": "最近错误",
+  "proj.mirror.never": "尚无",
+  "recycle.mirrorWarning": "已从系统与镜像工作区删除；但开启镜像的项目（{projects}）的 Git 历史中仍有内容，改写历史只能由人类在仓库里执行。"
 }
