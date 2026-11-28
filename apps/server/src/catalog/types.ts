@@ -45,6 +45,7 @@ export function updateType(db: Database, id: Id, patch: Partial<TypeInput>): Mem
   const t = getType(db, id);
   if (!t) httpError(404, 'NOT_FOUND');
   if (patch.name !== undefined && patch.name !== t.name) {
+    if (t.builtin) httpError(422, 'VALIDATION', '内置类型不能改名');
     if (getTypeByName(db, patch.name)) httpError(409, 'CONFLICT');
     db.run('update memory_types set name = ? where id = ?', [patch.name, id]);
   }

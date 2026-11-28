@@ -9,7 +9,7 @@ import { createLanguage, deleteLanguage, listLanguages, renameLanguage } from '.
 import {
   createProject, deleteProject, getProject, getProjectRoles, listProjects, restoreProject, setProjectRoles, updateProject,
 } from './projects';
-import { createType, deleteType, listTypes, updateType } from './types';
+import { createType, deleteType, getType, listTypes, updateType } from './types';
 
 const ProjectBody = z.object({
   code: z.string().trim().regex(/^[a-zA-Z0-9_-]{1,40}$/),
@@ -81,6 +81,8 @@ export function registerCatalogRoutes(app: Hono<AppEnv>): void {
     c.json({ type: updateType(c.get('deps').db, c.req.param('id'), TypeBody.partial().parse(await c.req.json())) }),
   );
   app.delete('/api/v1/types/:id', ...adminCatalog, (c) => {
+    const t = getType(c.get('deps').db, c.req.param('id'));
+    if (t?.name === '团队标准' && c.get('member').kind !== 'human') httpError(403, 'HUMAN_ONLY', '删除团队标准类型只能由人类执行');
     deleteType(c.get('deps').db, c.req.param('id'), c.req.query('migrateTo'));
     return c.json({ ok: true });
   });

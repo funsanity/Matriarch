@@ -103,3 +103,18 @@ test('语言增删改，删除使用中的语言需要迁移目标', async () =>
   expect(JSON.parse((s.db.query('select language_ids from memories where id = ?').get(m) as any).language_ids)).toEqual([ts.id]);
   expect((await admin.patch(`/languages/${ts.id}`, { name: 'TS' })).body.language.name).toBe('TS');
 });
+
+test('内置类型不能改名（团队标准的保护按名称识别）；Agent 管理员不能删除团队标准类型', async () => {
+  const admin = await setup();
+  const types = (await admin.get('/types')).body.types;
+  const std = types.find((x: any) => x.name === '团队标准');
+  const r = await admin.patch(`/types/${std.id}`, { name: '普通经验' });
+  expect(r.status).toBe(422);
+  expect((await admin.get('/types')).body.types.some((x: any) => x.name === '团队标准')).toBe(true);
+  expect((await admin.patch(`/types/${std.id}`, { threshold: 90 })).status).toBe(200);
+  const adminId = (await admin.get('/me')).body.member.id;
+  const bot = (await admin.post('/members', { name: 'ops', kind: 'agent', ownerId: adminId, isAdmin: true })).body.member;
+  const ops = api(s, await s.agentToken(bot.id));
+  const pk = types.find((x: any) => x.name === '项目知识');
+  expect((await ops.del(`/types/${std.id}?migrateTo=${pk.id}`)).status).toBe(403);
+});
