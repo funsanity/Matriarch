@@ -189,6 +189,16 @@ test('规则命中页：列出命中，标为误报走本机接口（同时记�
   await waitFor(() => expect(stub.localCalls).toContain('local POST /rule-hits/false-positive'));
 });
 
+test('规则命中页：Agent 认为误报的命中标出"待确认"，人类可确认', async () => {
+  const hits = [
+    { id: 'H3', memoryId: 'M1', memoryTitle: '金额用整数分', file: 'src/c.ts', line: 7, excerpt: 'c.toFixed(2)', falsePositive: false, falsePositiveSuggested: true, createdAt: '2026-11-29T10:00:00Z' },
+  ];
+  const stub = renderAt('/rule-hits', { server: { 'GET /rule-hits': { hits } }, local: { 'POST /rule-hits/false-positive': { marked: 1, confirmed: true } } });
+  expect(await screen().findByText('Agent 认为误报，待确认')).toBeTruthy();
+  fireEvent.click(screen().getByRole('button', { name: '确认误报' }));
+  await waitFor(() => expect(stub.localCalls).toContain('local POST /rule-hits/false-positive'));
+});
+
 test('记忆详情显示健康分与分项；健康分为空时不显示', async () => {
   const healthy = { ...memory, health: 72, healthParts: { review: 80, usage: 60, evidence: 100, freshness: 50 } };
   renderAt('/project?id=M1', { server: { 'GET /memories/M1': detail(healthy) } });

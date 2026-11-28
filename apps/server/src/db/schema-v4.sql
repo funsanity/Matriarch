@@ -27,7 +27,9 @@ create table if not exists mirror_state (
   last_error text
 );
 
--- 员工端上报的规则命中（坑复发）；同一成员同一位置只记一次
+-- 员工端上报的规则命中（坑复发）；同一成员同一位置（行 + 摘录）只记一次
+-- false_positive = 1：人类确认的误报（计入统计、抑制上报、导出给 CI）；
+-- fp_suggested = 1：Agent 认为是误报，待人确认（不计入任何统计）；fp_marked_by：最后标记者
 create table if not exists rule_hits (
   id text primary key,
   memory_id text not null,
@@ -36,7 +38,9 @@ create table if not exists rule_hits (
   line integer not null,
   excerpt text not null,
   false_positive integer not null default 0,
+  fp_suggested integer not null default 0,
+  fp_marked_by text,
   created_at text not null,
-  unique (memory_id, member_id, file, line)
+  unique (memory_id, member_id, file, line, excerpt)
 );
 create index if not exists rule_hits_memory on rule_hits(memory_id);

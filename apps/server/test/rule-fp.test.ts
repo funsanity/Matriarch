@@ -32,7 +32,8 @@ async function setup() {
   const agentId = (await admin.get('/members')).body.members.find((x: any) => x.ownerId === repId).id as string;
   const rep = api(s, await s.agentToken(agentId));
   const vis = api(s, await s.login('Vis', 'pass-vis'));
-  return { admin, projectId, m, rep, vis };
+  const human = api(s, await s.login('Rep', 'pass-rep'));
+  return { admin, projectId, m, rep, vis, human, agentId };
 }
 
 const report = (client: ReturnType<typeof api>, memoryId: string, file = 'src/pay.ts', line = 3, excerpt = 'return amount.toFixed(2);') =>
@@ -47,16 +48,17 @@ function seedHits(memoryId: string, total: number, fps: number, at = new Date())
   }
 }
 
-test('标误报：成员（含 Agent）可标；之后同一位置（同行或同摘录）不再记录；列表可见；访客与不存在的命中被拒', async () => {
+test('标误报：人类成员标记即确认；之后同一位置（同摘录）不再记录；列表可见；访客与不存在的命中被拒', async () => {
   const c = await setup();
   const hitId = (await report(c.rep, c.m.id)).body.hitId as string;
   const list = (await c.rep.get(`/memories/${c.m.id}/rule-hits`)).body.hits;
   expect(list).toHaveLength(1);
   expect(list[0]).toMatchObject({ id: hitId, file: 'src/pay.ts', line: 3, falsePositive: false });
   expect((await c.vis.post(`/memories/${c.m.id}/rule-hits/${hitId}/false-positive`)).status).toBe(403);
-  expect((await c.rep.post(`/memories/${c.m.id}/rule-hits/nope/false-positive`)).status).toBe(404);
-  const r = await c.rep.post(`/memories/${c.m.id}/rule-hits/${hitId}/false-positive`);
+  expect((await c.human.post(`/memories/${c.m.id}/rule-hits/nope/false-positive`)).status).toBe(404);
+  const r = await c.human.post(`/memories/${c.m.id}/rule-hits/${hitId}/false-positive`);
   expect(r.status).toBe(200);
+  expect(r.body.confirmed).toBe(true);
   expect(r.body.hit.falsePositive).toBe(true);
   expect(r.body.stats).toMatchObject({ hits: 1, falsePositives: 1 });
   s!.advance(25 * 3600_000);
@@ -66,6 +68,59 @@ test('标误报：成员（含 Agent）可标；之后同一位置（同行或�
   // 项目级列表（本地网页用）
   const all = (await c.rep.get(`/rule-hits?project=${c.projectId}`)).body.hits;
   expect(all.map((h: any) => h.memoryTitle)).toContain('金额用整数分');
+});
+
+test('误报按 文件 + 摘录（规范化空白）匹配：同一行号写出新的坑照常记录；摘录相同仅空白不同视为同一处', async () => {
+  const c = await setup();
+  const hitId = (await report(c.rep, c.m.id, 'src/pay.ts', 42, 'const label = price.toFixed(2); // 展示用')).body.hitId as string;
+  await c.human.post(`/memories/${c.m.id}/rule-hits/${hitId}/false-positive`);
+  // 同一行号，后来写出了真正的坑
+  const real = await report(c.rep, c.m.id, 'src/pay.ts', 42, 'return amount.toFixed(2);');
+  expect(real.body.status).toBe('recorded');
+  const rows = s!.db.query('select * from rule_hits where memory_id = ? and file = ? and line = 42 order by created_at').all(c.m.id, 'src/pay.ts') as any[];
+  expect(rows.map((x) => [x.excerpt, x.false_positive])).toEqual([['const label = price.toFixed(2); // 展示用', 1], ['return amount.toFixed(2);', 0]]);
+  // 原误报位置挪了行、空白有变化 → 仍是同一处
+  expect((await report(c.rep, c.m.id, 'src/pay.ts', 50, 'const  label = price.toFixed(2);   // 展示用')).body.status).toBe('false-positive');
+  // 其他文件同样的摘录不算
+  expect((await report(c.rep, c.m.id, 'src/other.ts', 42, 'const label = price.toFixed(2); // 展示用')).body.status).toBe('recorded');
+});
+
+test('Agent 标误报只是"待人确认"的建议：不计入误报统计、不抑制上报；人类在同位置再标一次即确认', async () => {
+  const c = await setup();
+  const now = new Date();
+  const db = s!.db;
+  const m = () => getMemory(db, c.m.id)!;
+  const evidence = () => computeHealth(db, m(), getSettings(db).health, new Date()).parts.evidence;
+  db.run('update memories set updated_at = ?, reviewed_at = ?, health = 90 where id = ?', [new Date(now.getTime() - 9 * DAY).toISOString(), new Date(now.getTime() - 8 * DAY).toISOString(), c.m.id]);
+  // Agent 连标 3 处
+  const ids: string[] = [];
+  for (const f of ['src/a.ts', 'src/b.ts', 'src/c.ts']) ids.push((await report(c.rep, c.m.id, f, 1, `${f}.toFixed(2)`)).body.hitId);
+  for (const id of ids) {
+    const r = await c.rep.post(`/memories/${c.m.id}/rule-hits/${id}/false-positive`);
+    expect(r.status).toBe(200);
+    expect(r.body.confirmed).toBe(false);
+    expect(r.body.hit).toMatchObject({ falsePositive: false, falsePositiveSuggested: true });
+  }
+  expect(ruleStats(db, m())).toMatchObject({ hits: 3, falsePositives: 0 });
+  expect(evidence()).toBe(100);
+  expect(selectScheduled(db, getSettings(db), now)).not.toContain(c.m.id);
+  // 同一位置照常上报（服务端不抑制）
+  expect((await report(c.rep, c.m.id, 'src/a.ts', 1, 'src/a.ts.toFixed(2)')).body.status).not.toBe('false-positive');
+  // 列表里标出"Agent 认为误报，待确认"
+  const listed = (await c.human.get(`/rule-hits?project=${c.projectId}`)).body.hits as any[];
+  expect(listed.find((h) => h.id === ids[0])).toMatchObject({ falsePositive: false, falsePositiveSuggested: true });
+  // 确认误报导出接口只给人类确认过的
+  expect((await c.rep.get(`/rule-false-positives?project=${c.projectId}`)).body.items).toEqual([]);
+  // 人类确认
+  const ok = await c.human.post(`/memories/${c.m.id}/rule-hits/${ids[0]}/false-positive`);
+  expect(ok.body.confirmed).toBe(true);
+  expect(ok.body.hit).toMatchObject({ falsePositive: true });
+  expect(ruleStats(db, m())).toMatchObject({ falsePositives: 1 });
+  expect((await report(c.rep, c.m.id, 'src/a.ts', 1, 'src/a.ts.toFixed(2)')).body.status).toBe('false-positive');
+  const items = (await c.rep.get(`/rule-false-positives?project=${c.projectId}`)).body.items;
+  expect(items).toEqual([{ memoryId: c.m.id, file: 'src/a.ts', line: 1, excerpt: 'src/a.ts.toFixed(2)' }]);
+  expect((await c.vis.get(`/rule-false-positives?project=${c.projectId}`)).status).toBe(200);
+  expect((await c.rep.get('/rule-false-positives?project=nope')).status).toBe(422);
 });
 
 test('误报 ≥ fpMin 且误报率 > fpRate → 证据项扣 30、进入定时复审候选；不够数或率不够不扣；规则改了统计重新算', async () => {

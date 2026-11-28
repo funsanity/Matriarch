@@ -4,7 +4,8 @@ import { dirname, join } from 'node:path';
 import type { CheckRule, RecallEntry } from '@matriarch/shared/types';
 import { insertMemory } from '../../server/src/memories/store';
 import { newMemory, type TestServer } from '../../server/test/helpers';
-import { scanRules, rulesFromIndex, HOOK_RULE_BUDGET_MS } from '../src/check/rules';
+import { scanRules, rulesFromIndex, HOOK_RULE_BUDGET_MS, CHECK_BUDGET_MS, CI_CHECK_BUDGET_MS, formatGuard, markLocalFalsePositive, withoutFalsePositives } from '../src/check/rules';
+import { api as serverApi } from '../../server/test/helpers';
 import { main } from '../src/cli';
 import { homePath } from '../src/config/home';
 import { saveProfile } from '../src/config/profiles';
@@ -215,7 +216,7 @@ async function mcp(binding: any) {
   return c;
 }
 
-test('MCP report_rule_false_positive：服务端命中标为误报，本机同一位置不再提示、不再上报', async () => {
+test('MCP report_rule_false_positive（Agent）：只是待人确认的建议——护栏不再对这处重复提示，但仍上报、CI 仍失败；人类确认后 check 才放行', async () => {
   const ctx = await serverWithAgent(t.repo);
   s = ctx.s;
   const m = insertMemory(ctx.s.db, { ...newMemory(ctx.s, ctx.projectId, { title: '金额用整数分' }), status: 'active', checkRule: RULE }, { kind: 'system-ai', role: 'reviewer' });
@@ -224,16 +225,26 @@ test('MCP report_rule_false_positive：服务端命中标为误报，本机同�
   expect(await main(['check', '--ci'], io)).toBe(1);
   const c = await mcp(ctx.binding);
   const r = await c.callTool({ name: 'report_rule_false_positive', arguments: { id: m.id, file: join(t.repo, 'src/pay.ts'), line: 2 } });
-  expect((r.content as any[])[0].text).toContain('已标为误报');
+  const text = (r.content as any[])[0].text as string;
+  expect(text).toContain('人类复核');
+  expect(text).not.toContain('已标为误报');
   await c.close();
   const hit = ctx.s.db.query('select * from rule_hits where memory_id = ?').get(m.id) as any;
-  expect(hit.false_positive).toBe(1);
-  const out: string[] = [];
-  expect(await main(['check', '--ci'], { ...io, out: (x: string) => out.push(x) })).toBe(0);
-  expect(out.join('\n')).toContain('未发现');
-  // hook 也不再提示
+  expect(hit).toMatchObject({ false_positive: 0, fp_suggested: 1 });
+  // hook 不再对这处重复提示（避免死循环）
   const guard = await hook('PostToolUse', { tool_name: 'Edit', tool_input: { file_path: join(t.repo, 'src/pay.ts') }, tool_response: {} });
   expect(guard).toBe('');
+  // CI 仍然失败，输出标出"Agent 认为误报，待人确认"
+  const out: string[] = [];
+  expect(await main(['check', '--ci'], { ...io, out: (x: string) => out.push(x) })).toBe(1);
+  expect(out.join('\n')).toContain('src/pay.ts:2');
+  expect(out.join('\n')).toContain('待人确认');
+  // 人类（例如在后台或本地网页）确认 → check 拉取已确认的误报后放行
+  const human = serverApi(ctx.s, await ctx.s.login('A', 'pass-a'));
+  expect((await human.post(`/memories/${m.id}/rule-hits/${hit.id}/false-positive`)).body.confirmed).toBe(true);
+  out.length = 0;
+  expect(await main(['check', '--ci'], { ...io, out: (x: string) => out.push(x) })).toBe(0);
+  expect(out.join('\n')).toContain('未发现');
 });
 
 test('整理 AI 用 update 去掉规则后，同步到员工端不再检出', async () => {
@@ -250,4 +261,102 @@ test('整理 AI 用 update 去掉规则后，同步到员工端不再检出', as
   expect(await main(['check', '--ci'], { ...io, out: (x: string) => out.push(x) })).toBe(0);
   expect(out.join('\n')).toContain('没有检查规则');
   expect(rulesFromIndex(RecallIndex.load('game'))).toEqual([]);
+});
+
+// ---- 三期最终审查修复 ----
+
+test('护栏文案：误报需人类复核后生效', () => {
+  const text = formatGuard([{ memoryId: 'm1', file: 'src/pay.ts', line: 2, excerpt: 'x', title: '金额', message: '别用 toFixed' }]);
+  expect(text).toContain('人类复核后生效');
+  expect(text).toContain('report_rule_false_positive');
+});
+
+test('Agent 本机标过的误报：护栏不再提示，但命中照常上报服务端', async () => {
+  offlineBinding();
+  seedIndex([entry('m1', RULE, { title: '金额用整数分' })]);
+  write('src/pay.ts', PAY);
+  markLocalFalsePositive('game', { memoryId: 'm1', file: 'src/pay.ts', line: 2, excerpt: 'return a.toFixed(2);', confirmed: false });
+  const out = await hook('PostToolUse', { tool_name: 'Edit', tool_input: { file_path: join(t.repo, 'src/pay.ts') }, tool_response: {} });
+  expect(out).toBe('');
+  expect(queued('event').map((q) => q.body.payload.file)).toEqual(['src/pay.ts']);
+});
+
+test('本机误报按 文件 + 摘录匹配：同一行号写出不同代码照常提示', () => {
+  offlineBinding();
+  markLocalFalsePositive('game', { memoryId: 'm1', file: 'src/pay.ts', line: 2, excerpt: 'const label = p.toFixed(2);', confirmed: true });
+  const hits = [
+    { memoryId: 'm1', file: 'src/pay.ts', line: 2, excerpt: 'return a.toFixed(2);' },
+    { memoryId: 'm1', file: 'src/pay.ts', line: 9, excerpt: 'const  label = p.toFixed(2);' },
+  ];
+  expect(withoutFalsePositives('game', hits).map((h) => h.line)).toEqual([2]);
+});
+
+function bigRepo(n: number, kb: number) {
+  const filler = `${'export const filler = 1; // padding padding padding padding\n'.repeat(Math.ceil((kb * 1024) / 60))}`;
+  for (let i = 0; i < n; i++) write(`src/f${String(i).padStart(3, '0')}.ts`, filler);
+}
+
+test('check --ci 扫描不完整 → 退出码 3，绝不打印"未发现已知的坑"；--budget 可指定预算', async () => {
+  bigRepo(40, 200);
+  const file = join(t.root, 'rules.json');
+  writeFileSync(file, JSON.stringify({ version: 1, project: 'game', rules: [{ memoryId: 'm1', title: '金额', rule: RULE }] }));
+  const out: string[] = [];
+  const err: string[] = [];
+  const io = { cwd: t.repo, out: (x: string) => out.push(x), err: (x: string) => err.push(x) };
+  expect(await main(['check', '--ci', '--rules', file, '--budget', '1'], io)).toBe(3);
+  expect(out.join('\n')).not.toContain('未发现已知的坑');
+  expect(err.join('\n')).toContain('1 ms');
+  expect(err.join('\n')).toContain('--budget');
+  // 预算足够 → 完整扫描，通过
+  out.length = 0;
+  expect(await main(['check', '--ci', '--rules', file, '--budget', '60000'], io)).toBe(0);
+  expect(out.join('\n')).toContain('未发现已知的坑');
+  // 非法预算
+  expect(await main(['check', '--ci', '--rules', file, '--budget', 'abc'], io)).toBe(2);
+});
+
+test('check --ci 默认预算比交互检查大', () => {
+  expect(CI_CHECK_BUDGET_MS).toBeGreaterThanOrEqual(30_000);
+  expect(CHECK_BUDGET_MS).toBe(2000);
+  expect(HOOK_RULE_BUDGET_MS).toBe(300);
+});
+
+test('scanRules 分批读文件交给 Worker（读一批匹配一批），跨批次的命中都在', async () => {
+  bigRepo(12, 64);
+  write('src/f003.ts', `${PAY}`);
+  write('src/zz.ts', PAY);
+  const r = await scanRules(t.repo, [{ memoryId: 'm1', title: '金额', rule: RULE }], { budgetMs: 10_000, batchBytes: 100 * 1024 });
+  expect(r.complete).toBe(true);
+  expect(r.batches).toBeGreaterThan(3);
+  expect(r.hits.map((h) => `${h.file}:${h.line}`)).toEqual(['src/f003.ts:2', 'src/zz.ts:2']);
+});
+
+test('rules export 附上服务端人类确认的误报；check --ci --rules 应用它们（只跳过同一处）', async () => {
+  const ctx = await serverWithAgent(t.repo);
+  s = ctx.s;
+  const m = insertMemory(ctx.s.db, { ...newMemory(ctx.s, ctx.projectId, { title: '金额用整数分' }), status: 'active', checkRule: RULE }, { kind: 'system-ai', role: 'reviewer' });
+  write('src/pay.ts', PAY);
+  const io = { cwd: t.repo, out: () => {}, err: () => {} };
+  expect(await main(['check'], io)).toBe(0); // 上报命中
+  const hit = ctx.s.db.query('select * from rule_hits where memory_id = ?').get(m.id) as any;
+  const human = serverApi(ctx.s, await ctx.s.login('A', 'pass-a'));
+  await human.post(`/memories/${m.id}/rule-hits/${hit.id}/false-positive`);
+  const out = join(t.root, 'ci-rules.json');
+  expect(await main(['rules', 'export', '--out', out], io)).toBe(0);
+  const exported = JSON.parse(readFileSync(out, 'utf8'));
+  expect(exported.rules[0].falsePositives).toEqual([{ file: 'src/pay.ts', line: 2, excerpt: 'return a.toFixed(2);' }]);
+  // CI：另一处目录，无绑定、无档案
+  const ci = join(t.root, 'ci');
+  mkdirSync(join(ci, 'src'), { recursive: true });
+  mkdirSync(join(ci, '.git'), { recursive: true });
+  writeFileSync(join(ci, 'src/pay.ts'), PAY);
+  const lines: string[] = [];
+  const ciIo = { cwd: ci, out: (x: string) => lines.push(x), err: (x: string) => lines.push(x) };
+  expect(await main(['check', '--ci', '--rules', out], ciIo)).toBe(0);
+  // 误报挪了行仍跳过；另一处真正的坑照常失败
+  writeFileSync(join(ci, 'src/pay.ts'), `// moved\n${PAY}export const b = (x: number) => x.toFixed(2);\n`);
+  lines.length = 0;
+  expect(await main(['check', '--ci', '--rules', out], ciIo)).toBe(1);
+  expect(lines.join('\n')).not.toContain('src/pay.ts:3 ');
+  expect(lines.join('\n')).toContain('src/pay.ts:5 ');
 });

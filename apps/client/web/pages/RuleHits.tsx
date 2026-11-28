@@ -3,9 +3,9 @@ import { Link, useT } from '@matriarch/shared/ui';
 import { errorText, qs } from '../api';
 import { useLocal } from '../app';
 
-interface Hit { id: string; memoryId: string; memoryTitle: string; file: string; line: number; excerpt: string; falsePositive: boolean; createdAt: string }
+interface Hit { id: string; memoryId: string; memoryTitle: string; file: string; line: number; excerpt: string; falsePositive: boolean; falsePositiveSuggested?: boolean; createdAt: string }
 
-/** 规则命中（坑复发）列表：成员可把误报标出来，同一位置之后不再提示、不再上报。 */
+/** 规则命中（坑复发）列表：人类成员把误报标出来即确认（同一位置之后不再提示、不再上报、CI 跳过）；Agent 的标记显示为待确认。 */
 export function RuleHits() {
   const s = useLocal();
   const t = useT();
@@ -41,7 +41,11 @@ export function RuleHits() {
                 <td><code>{h.file}:{h.line}</code></td>
                 <td><code>{h.excerpt}</code></td>
                 <td>{h.createdAt.slice(0, 16).replace('T', ' ')}</td>
-                <td>{h.falsePositive ? <span className="mx-muted">{t('ruleHits.fp')}</span> : <button type="button" className="mx-btn mx-btn-sm" onClick={() => mark(h)}>{t('ruleHits.markFp')}</button>}</td>
+                <td>
+                  {h.falsePositive ? <span className="mx-muted">{t('ruleHits.fp')}</span> : h.falsePositiveSuggested ? (
+                    <><span className="mx-muted">{t('ruleHits.fpSuggested')}</span>{' '}<button type="button" className="mx-btn mx-btn-sm" onClick={() => mark(h)}>{t('ruleHits.confirmFp')}</button></>
+                  ) : <button type="button" className="mx-btn mx-btn-sm" onClick={() => mark(h)}>{t('ruleHits.markFp')}</button>}
+                </td>
               </tr>
             ))}
           </tbody>

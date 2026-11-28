@@ -1,11 +1,11 @@
 import type { Database } from 'bun:sqlite';
 import type { Id, Member, Memory } from '@matriarch/shared/types';
-import { EXCERPT_MAX } from '@matriarch/shared/check-rule';
+import { EXCERPT_MAX, sameSpot } from '@matriarch/shared/check-rule';
 import { newId } from '../db';
-import { raiseEvent } from '../events/service';
+import { notifyPitRecurred, raiseEvent } from '../events/service';
 
-/** 同一记忆 + 文件的复发 24 小时内只记一次事件、只触发一次复审。 */
-export const RECUR_DEDUPE_MS = 24 * 3600_000;
+/** 一个 pit-recurred 事件里最多累加的位置数（之后只计数）。 */
+export const RECUR_LOCATIONS_MAX = 100;
 
 export interface RuleHitRow {
   id: Id;
@@ -14,42 +14,64 @@ export interface RuleHitRow {
   file: string;
   line: number;
   excerpt: string;
+  /** 人类确认的误报：计入误报统计、抑制上报、导出给 CI。 */
   falsePositive: boolean;
+  /** Agent 认为是误报，待人确认（不计入任何统计、不抑制上报）。 */
+  falsePositiveSuggested: boolean;
   createdAt: string;
 }
 
 export function hitFromRow(r: any): RuleHitRow {
-  return { id: r.id, memoryId: r.memory_id, memberId: r.member_id, file: r.file, line: r.line, excerpt: r.excerpt, falsePositive: !!r.false_positive, createdAt: r.created_at };
+  return {
+    id: r.id, memoryId: r.memory_id, memberId: r.member_id, file: r.file, line: r.line, excerpt: r.excerpt,
+    falsePositive: r.false_positive === 1, falsePositiveSuggested: r.false_positive !== 1 && r.fp_suggested === 1, createdAt: r.created_at,
+  };
 }
 
 export type ReportStatus = 'recorded' | 'duplicate' | 'false-positive' | 'no-rule';
 
-/** 同一位置（同记忆、同文件，行号或摘录相同）是否已被标为误报。 */
+/** 同一处（同记忆、同文件、规范化摘录相同；没有摘录时按行号）是否已被人类确认为误报。 */
 export function isMarkedFalsePositive(db: Database, memoryId: Id, file: string, line: number, excerpt: string): boolean {
-  return !!db.query('select 1 from rule_hits where memory_id = ? and file = ? and false_positive = 1 and (line = ? or (excerpt = ? and excerpt != \'\'))').get(memoryId, file, line, excerpt);
+  const rows = db.query('select file, line, excerpt from rule_hits where memory_id = ? and file = ? and false_positive = 1').all(memoryId, file) as { file: string; line: number; excerpt: string }[];
+  return rows.some((r) => sameSpot(r, { file, line, excerpt }));
 }
+
+export interface RecurLocation { file: string; line: number; excerpt: string; hitId: Id; reportedBy: Id; at: string }
 
 /**
  * 员工端上报的坑复发（规则命中）：
  * - 记忆没有规则（员工端索引过时）→ no-rule，不记录；
- * - 同一位置已被标为误报 → false-positive，不再记录；
- * - 同一记忆 + 文件 24 小时内已有命中 → 只记这条命中，不重复记事件 / 触发复审（duplicate）；
- * - 否则记录命中并记 pit-recurred 事件（事件触发复审并通知作者与维护者）。
+ * - 同一处已被人类确认为误报 → false-positive，不再记录（Agent 的误报建议不抑制）；
+ * - 否则记录命中。每条记忆同时只有一个打开的 pit-recurred 事件（dedupeKey `pit-recurred:<记忆 id>`）：
+ *   没有 → 新建事件（触发复审、通知作者与维护者）；已有且这处已在事件里 → duplicate；
+ *   已有且是新位置 → 累加进事件 payload.locations，通知（同一记忆每人 24 小时最多一条），不再排复审。
  */
 export function reportRuleHit(db: Database, member: Member, m: Memory, hit: { file: string; line: number; excerpt: string }, now: Date): { status: ReportStatus; hitId: Id | null } {
   if (!m.checkRule) return { status: 'no-rule', hitId: null };
   const excerpt = hit.excerpt.trim().slice(0, EXCERPT_MAX);
   if (isMarkedFalsePositive(db, m.id, hit.file, hit.line, excerpt)) return { status: 'false-positive', hitId: null };
-  const since = new Date(now.getTime() - RECUR_DEDUPE_MS).toISOString();
-  const recent = !!db.query('select 1 from rule_hits where memory_id = ? and file = ? and created_at > ?').get(m.id, hit.file, since);
-  const row = db.query(
-    `insert into rule_hits(id, memory_id, member_id, file, line, excerpt, created_at) values (?, ?, ?, ?, ?, ?, ?)
-       on conflict(memory_id, member_id, file, line) do update set excerpt = excluded.excerpt, created_at = excluded.created_at
-       returning id`,
-  ).get(newId(), m.id, member.id, hit.file, hit.line, excerpt, now.toISOString()) as { id: Id };
-  if (recent) return { status: 'duplicate', hitId: row.id };
-  raiseEvent(db, { type: 'pit-recurred', projectId: m.projectId, memoryId: m.id, payload: { file: hit.file, line: hit.line, excerpt, hitId: row.id, reportedBy: member.id } }, now);
-  return { status: 'recorded', hitId: row.id };
+  return db.transaction(() => {
+    const row = db.query(
+      `insert into rule_hits(id, memory_id, member_id, file, line, excerpt, created_at) values (?, ?, ?, ?, ?, ?, ?)
+         on conflict(memory_id, member_id, file, line, excerpt) do update set created_at = excluded.created_at
+         returning id`,
+    ).get(newId(), m.id, member.id, hit.file, hit.line, excerpt, now.toISOString()) as { id: Id };
+    const loc: RecurLocation = { file: hit.file, line: hit.line, excerpt, hitId: row.id, reportedBy: member.id, at: now.toISOString() };
+    const dedupeKey = `pit-recurred:${m.id}`;
+    const open = db.query("select id, payload from events where dedupe_key = ? and status = 'open'").get(dedupeKey) as { id: Id; payload: string } | null;
+    if (!open) {
+      raiseEvent(db, { type: 'pit-recurred', projectId: m.projectId, memoryId: m.id, payload: { file: hit.file, line: hit.line, excerpt, hitId: row.id, reportedBy: member.id, locations: [loc], count: 1 }, dedupeKey }, now);
+      return { status: 'recorded' as const, hitId: row.id };
+    }
+    const payload = JSON.parse(open.payload) as { locations?: RecurLocation[]; count?: number };
+    const locations = Array.isArray(payload.locations) ? payload.locations : [];
+    if (locations.some((l) => sameSpot(l, loc))) return { status: 'duplicate' as const, hitId: row.id };
+    if (locations.length < RECUR_LOCATIONS_MAX) locations.push(loc);
+    const next = { ...payload, locations, count: (payload.count ?? locations.length - 1) + 1 };
+    db.run('update events set payload = ? where id = ?', [JSON.stringify(next), open.id]);
+    notifyPitRecurred(db, m, loc, now);
+    return { status: 'recorded' as const, hitId: row.id };
+  })();
 }
 
 // ---- 误报与统计 ----
@@ -74,7 +96,7 @@ export function ruleSince(db: Database, m: Memory): string | null {
 export function ruleStats(db: Database, m: Memory): RuleStats {
   if (!m.checkRule) return { hits: 0, falsePositives: 0, rate: 0, since: null };
   const since = ruleSince(db, m);
-  const r = db.query('select count(*) n, coalesce(sum(false_positive), 0) fp from rule_hits where memory_id = ? and created_at >= ?').get(m.id, since ?? '') as { n: number; fp: number };
+  const r = db.query('select count(*) n, coalesce(sum(false_positive = 1), 0) fp from rule_hits where memory_id = ? and created_at >= ?').get(m.id, since ?? '') as { n: number; fp: number };
   return { hits: r.n, falsePositives: r.fp, rate: r.n ? r.fp / r.n : 0, since };
 }
 
@@ -96,9 +118,27 @@ export function listProjectRuleHits(db: Database, projectId: Id, limit = 200): (
   return rows.map((r) => ({ ...hitFromRow(r), memoryTitle: r.title }));
 }
 
-/** 标为误报；返回更新后的命中，不存在（或不属于该记忆）返回 null。 */
-export function markFalsePositive(db: Database, memoryId: Id, hitId: Id): RuleHitRow | null {
-  db.run('update rule_hits set false_positive = 1 where id = ? and memory_id = ?', [hitId, memoryId]);
+/**
+ * 标误报：人类标记即确认（false_positive = 1）；Agent 标记只记为"待人确认"的建议（fp_suggested = 1），
+ * 已确认的不会被 Agent 改回。返回更新后的命中，不存在（或不属于该记忆）返回 null。
+ */
+export function markFalsePositive(db: Database, memoryId: Id, hitId: Id, by: Pick<Member, 'id' | 'kind'>): RuleHitRow | null {
+  if (by.kind === 'human') db.run('update rule_hits set false_positive = 1, fp_marked_by = ? where id = ? and memory_id = ?', [by.id, hitId, memoryId]);
+  else db.run('update rule_hits set fp_suggested = 1, fp_marked_by = ? where id = ? and memory_id = ? and false_positive = 0', [by.id, hitId, memoryId]);
   const r = db.query('select * from rule_hits where id = ? and memory_id = ?').get(hitId, memoryId);
   return r ? hitFromRow(r) : null;
+}
+
+/** 项目里人类确认过的误报位置（按 记忆 + 同一处 去重），供 `matriarch rules export` 与 `matriarch check` 使用。 */
+export function listConfirmedFalsePositives(db: Database, projectId: Id): { memoryId: Id; file: string; line: number; excerpt: string }[] {
+  const rows = db.query(
+    `select h.memory_id, h.file, h.line, h.excerpt from rule_hits h join memories m on m.id = h.memory_id
+       where m.project_id = ? and m.status in ('active', 'pending') and h.false_positive = 1 order by h.created_at, h.id`,
+  ).all(projectId) as any[];
+  const out: { memoryId: Id; file: string; line: number; excerpt: string }[] = [];
+  for (const r of rows) {
+    const x = { memoryId: r.memory_id as Id, file: r.file as string, line: r.line as number, excerpt: r.excerpt as string };
+    if (!out.some((o) => o.memoryId === x.memoryId && sameSpot(o, x))) out.push(x);
+  }
+  return out;
 }

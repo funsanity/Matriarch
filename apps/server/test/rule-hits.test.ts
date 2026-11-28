@@ -51,20 +51,55 @@ test('上报坑复发 → 记录命中、pit-recurred 事件、触发复审（�
   expect(notified).toContain(c.maintId);
 });
 
-test('同一记忆 + 文件 24 小时内去重：不重复记事件、不重复触发', async () => {
+test('同一记忆只有一个打开的 pit-recurred 事件：新位置累加进 payload；同一位置重复上报 → duplicate；复审只排一次', async () => {
   const c = await setup();
   await report(c.rep, c.m.id, 'src/pay.ts', 3);
-  // 让第一次复审结束，确认第二次不会再排队
+  // 让第一次复审结束，确认之后的新位置不会再排队
   s!.db.run("update review_runs set status = 'done'");
-  const again = await report(c.rep, c.m.id, 'src/pay.ts', 9);
-  expect(again.body.status).toBe('duplicate');
+  expect((await report(c.rep, c.m.id, 'src/b.ts', 9)).body.status).toBe('recorded');
+  expect((await report(c.rep, c.m.id, 'src/c.ts', 1)).body.status).toBe('recorded');
+  expect((await report(c.rep, c.m.id, 'src/b.ts', 9)).body.status).toBe('duplicate');
+  const evs = s!.db.query("select * from events where type = 'pit-recurred'").all() as any[];
+  expect(evs).toHaveLength(1);
+  expect(evs[0].dedupe_key).toBe(`pit-recurred:${c.m.id}`);
+  const p = JSON.parse(evs[0].payload);
+  expect(p).toMatchObject({ file: 'src/pay.ts', line: 3 });
+  expect(p.locations.map((l: any) => `${l.file}:${l.line}`)).toEqual(['src/pay.ts:3', 'src/b.ts:9', 'src/c.ts:1']);
+  expect((s!.db.query("select count(*) n from review_runs where kind = 'trigger'").get() as any).n).toBe(1);
+  // 24 小时后仍累加进同一个打开的事件
+  s!.advance(25 * 3600_000);
+  expect((await report(c.rep, c.m.id, 'src/d.ts', 2)).body.status).toBe('recorded');
   expect((s!.db.query("select count(*) n from events where type = 'pit-recurred'").get() as any).n).toBe(1);
   expect((s!.db.query("select count(*) n from review_runs where kind = 'trigger'").get() as any).n).toBe(1);
-  // 另一个文件不受影响
-  expect((await report(c.rep, c.m.id, 'src/other.ts', 1)).body.status).toBe('recorded');
-  // 24 小时后再报 → 重新记录
+  // 事件处理（关闭）后再命中 → 新事件、重新复审
+  s!.db.run("update events set status = 'resolved' where type = 'pit-recurred'");
+  expect((await report(c.rep, c.m.id, 'src/e.ts', 2)).body.status).toBe('recorded');
+  expect((s!.db.query("select count(*) n from events where type = 'pit-recurred'").get() as any).n).toBe(2);
+  expect((s!.db.query("select count(*) n from review_runs where kind = 'trigger'").get() as any).n).toBe(2);
+});
+
+test('坑复发通知：同一记忆每人 24 小时内最多一条', async () => {
+  const c = await setup();
+  const count = (id: string) => (s!.db.query("select count(*) n from notifications where kind = 'pit-recurred' and member_id = ?").get(id) as any).n;
+  for (let i = 1; i <= 5; i++) await report(c.rep, c.m.id, `src/f${i}.ts`, i);
+  expect(count(c.authorId)).toBe(1);
+  expect(count(c.maintId)).toBe(1);
   s!.advance(25 * 3600_000);
-  expect((await report(c.rep, c.m.id, 'src/pay.ts', 3)).body.status).toBe('recorded');
+  await report(c.rep, c.m.id, 'src/g.ts', 1);
+  await report(c.rep, c.m.id, 'src/h.ts', 1);
+  expect(count(c.authorId)).toBe(2);
+  expect(count(c.maintId)).toBe(2);
+});
+
+test('上报 pit-recurred 需要能写记忆（访客 403）；文件不在规则 files 范围内 → 422', async () => {
+  const c = await setup();
+  const visId = (await c.admin.post('/members', { name: 'Vis', kind: 'human', password: 'pass-vis' })).body.member.id as string;
+  await c.admin.put(`/projects/${c.projectId}/roles`, { roles: [{ memberId: c.authorId, role: 'member' }, { memberId: c.maintId, role: 'maintainer' }, { memberId: c.reporterId, role: 'member' }, { memberId: visId, role: 'visitor' }] });
+  const vis = api(s!, await s!.login('Vis', 'pass-vis'));
+  expect((await report(vis, c.m.id)).status).toBe(403);
+  expect((await report(c.rep, c.m.id, 'lib/pay.js', 3)).status).toBe(422);
+  expect((s!.db.query('select count(*) n from rule_hits').get() as any).n).toBe(0);
+  expect((s!.db.query("select count(*) n from events where type = 'pit-recurred'").get() as any).n).toBe(0);
 });
 
 test('没有检查规则的记忆、payload 缺文件 → 不记录', async () => {
