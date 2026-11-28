@@ -28,6 +28,8 @@ ${exe('matriarch-server')}   服务端（API + 后台网页）
     onnxruntime/ 目录须与 ${exe('matriarch-server')} 放在一起；模型缺失或加载失败时自动退回纯关键词检索。
   维护任务（过期、健康分、定时复审、触发复审、每周简报等）默认每小时检查一次；
     MATRIARCH_MAINTENANCE_INTERVAL_MS 可调（毫秒，最小 1000）。到点时间仍按后台设置（定时复审的小时、简报的星期与小时）。
+  Git 镜像（项目设置里开启）：工作区在 <数据目录>/mirrors/，系统需装有 git；镜像只单向推送（服务端 → git）。
+    默认不读取本机 git 全局配置；推送远程需要本机凭据（如 SSH 密钥、credential helper）时设 MATRIARCH_MIRROR_HOST_GIT=1。
   首次启动后用 admin / 7410 登录后台，并立即修改密码。
 
 ${exe('matriarch')}          员工端（命令行、MCP、hook、本地网页）
