@@ -1,9 +1,19 @@
+import type { Database } from 'bun:sqlite';
 import type { Hono } from 'hono';
 import type { AppEnv } from '../app';
 import { assertCan, requireAuth } from '../auth/middleware';
 import { getProject } from '../catalog/projects';
 import { httpError } from '../http/errors';
 import { search } from './search';
+
+/** types / languages 参数可为 id 或名称（名称不区分大小写）；未知值保留为不可能匹配的占位，过滤不会因此放宽。 */
+function resolveIds(db: Database, table: 'memory_types' | 'languages', values: string[] | undefined): string[] | undefined {
+  if (!values?.length) return undefined;
+  return [...new Set(values.map((v) => {
+    const r = db.query(`select id from ${table} where id = ? or lower(name) = lower(?) order by (id = ?) desc limit 1`).get(v, v.trim(), v) as { id: string } | null;
+    return r?.id ?? '';
+  }))];
+}
 
 export function registerSearchRoutes(app: Hono<AppEnv>): void {
   app.get('/api/v1/search', requireAuth, (c) => {
@@ -17,8 +27,8 @@ export function registerSearchRoutes(app: Hono<AppEnv>): void {
       member: me,
       projectId: project,
       text: c.req.query('q') ?? '',
-      typeIds: list('types'),
-      languageIds: list('languages'),
+      typeIds: resolveIds(db, 'memory_types', list('types')),
+      languageIds: resolveIds(db, 'languages', list('languages')),
       limit: Math.min(Number(c.req.query('limit') ?? 10), 50),
     });
     return c.json({ hits });

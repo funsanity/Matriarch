@@ -1,7 +1,7 @@
 import type { Id, Memory } from '@matriarch/shared/types';
 import { Api, ApiError, ApiUnavailable, MODEL_CALL_TIMEOUT_MS } from '../api/client';
 import type { Binding } from '../config/binding';
-import { collectDiff, type DiffScope } from '../capture/git';
+import { collectDiff, scopeError, type DiffScope } from '../capture/git';
 import { listSessions, readSessionExcerpt } from '../capture/sessions';
 import { checkEvidence } from '../check/evidence';
 import { RecallIndex } from '../local/recall-index';
@@ -24,12 +24,15 @@ const fail = (status: number, code: string, message: string) => json({ code, mes
 function scopeFrom(q: URLSearchParams | Record<string, any>): DiffScope {
   const get = (k: string) => (q instanceof URLSearchParams ? q.get(k) : q[k]) ?? undefined;
   const kind = get('kind') ?? get('scope');
-  if (kind === 'commit') return get('sha') ? { kind: 'commit', sha: get('sha') } : { kind: 'commit' };
+  let scope: DiffScope = { kind: 'uncommitted' };
+  if (kind === 'commit') scope = get('sha') ? { kind: 'commit', sha: String(get('sha')) } : { kind: 'commit' };
   if (kind === 'range') {
     if (!get('from') || !get('to')) throw new ApiError(422, 'VALIDATION', '提交范围需要起止');
-    return { kind: 'range', from: get('from'), to: get('to') };
+    scope = { kind: 'range', from: String(get('from')), to: String(get('to')) };
   }
-  return { kind: 'uncommitted' };
+  const bad = scopeError(scope);
+  if (bad) throw new ApiError(422, 'VALIDATION', bad);
+  return scope;
 }
 
 function diffSummary(diff: string) {

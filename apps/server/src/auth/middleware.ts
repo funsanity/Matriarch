@@ -6,7 +6,7 @@ import type { Id, Member, Permission } from '@matriarch/shared/types';
 import type { AppEnv } from '../app';
 import { httpError } from '../http/errors';
 import { getMember, projectRoleOf } from '../members/repo';
-import { resolveToken } from './tokens';
+import { resolveToken, touchToken } from './tokens';
 
 export const SESSION_COOKIE = 'mx_session';
 
@@ -24,6 +24,9 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!resolved) httpError(401, 'UNAUTHENTICATED');
   const member = getMember(db, resolved.memberId);
   if (!member || member.disabled) httpError(401, 'UNAUTHENTICATED');
+  // 负责人被停用时其 Agent 一并失效
+  if (member.kind === 'agent' && member.ownerId && getMember(db, member.ownerId)?.disabled !== false) httpError(401, 'UNAUTHENTICATED');
+  touchToken(db, resolved.id, now());
   c.set('member', member);
   c.set('token', token);
   await next();

@@ -6,6 +6,7 @@ import { newId } from '../db';
 import { raiseEvent } from '../events/service';
 import { HttpError } from '../http/errors';
 import { getMember } from '../members/repo';
+import { dailyCount } from '../settings/ai-guard';
 import { getSettings } from '../settings/store';
 import { deleteDraft, generateDraft, type CaptureInput } from './generate';
 import { shareDraft, type ShareOutcome } from './route';
@@ -78,4 +79,19 @@ export async function drainQueue(deps: AppDeps): Promise<number> {
     draining.delete(db);
   }
   return done;
+}
+
+/**
+ * 每小时任务：有排队的捕获、AI 未暂停、且生成 / 审查今日仍有额度时继续处理。
+ * 因每日额度用尽而排队的捕获在额度恢复（次日）后由此自动处理；额度仍用尽时不调用模型。
+ */
+export async function resumeQueue(deps: AppDeps): Promise<number> {
+  const { db } = deps;
+  const pending = (db.query("select count(*) n from capture_queue where status in ('queued', 'processing')").get() as { n: number }).n;
+  if (pending === 0) return 0;
+  const settings = getSettings(db);
+  if (settings.aiPaused) return 0;
+  const now = deps.now();
+  if (['generator', 'reviewer'].some((role) => dailyCount(db, `ai:${role}`, now) >= settings.aiLimits.perDay)) return 0;
+  return drainQueue(deps);
 }

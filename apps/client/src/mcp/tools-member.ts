@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Memory, RecallEntry } from '@matriarch/shared/types';
 import { ApiError, ApiUnavailable, MODEL_CALL_TIMEOUT_MS } from '../api/client';
-import { collectDiff, type DiffScope } from '../capture/git';
+import { collectDiff, scopeError, type DiffScope } from '../capture/git';
 import { checkEvidence } from '../check/evidence';
 import { checkVersions } from '../check/versions';
 import { cachedMemory, cacheMemory } from '../local/cache';
@@ -43,18 +43,23 @@ export function registerMemberTools(server: McpServer, s: McpSession): void {
   server.registerTool('search_memory', {
     description: '检索团队记忆（摘要）。改动不熟悉的代码、遇到报错、开始新任务前先查一下。返回 id、标题、摘要、召回理由，★ 表示收藏。',
     inputSchema: { query: z.string().min(1).max(500), types: z.array(z.string()).optional(), languages: z.array(z.string()).optional(), limit: z.number().int().min(1).max(20).optional() },
-  }, async ({ query, limit }) => {
+  }, async ({ query, types, languages, limit }) => {
     let hits: SearchHit[] = [];
     let offline = false;
     let note = '';
+    const filtered = !!(types?.length || languages?.length);
     try {
       if (!s.projectId) throw new ApiUnavailable('项目未同步');
-      hits = (await s.api.get<{ hits: SearchHit[] }>('/search', { project: s.projectId, q: query, limit: limit ?? 8 })).hits;
+      const params: Record<string, string | number> = { project: s.projectId, q: query, limit: limit ?? 8 };
+      if (types?.length) params.types = types.join(',');
+      if (languages?.length) params.languages = languages.join(',');
+      hits = (await s.api.get<{ hits: SearchHit[] }>('/search', params)).hits;
     } catch (err) {
       const fb = fallbackNote(err);
       if (fb === null) return fail(explain(err));
       offline = true;
-      note = fb;
+      // 本地索引没有类型 / 语言名称：离线时不过滤并如实说明
+      note = filtered ? `${fb || '离线结果，来自本地索引'}；离线时未按类型 / 语言过滤` : fb;
       hits = searchOffline(s.binding.project, query, limit ?? 8);
     }
     const personal = PersonalStore.search(s.binding.project, query, 3);
@@ -124,6 +129,8 @@ export function registerMemberTools(server: McpServer, s: McpSession): void {
       if (!from || !to) return fail('diff_scope=range 时需要 range，例如 abc123..def456');
       scope = { kind: 'range', from, to };
     } else scope = diff_scope === 'uncommitted' ? { kind: 'uncommitted' } : { kind: 'commit' };
+    const bad = scopeError(scope);
+    if (bad) return fail(bad);
     const { diff, commits } = collectDiff(s.binding.repoRoot, scope);
     if (!diff.trim()) return ok('没有改动可提交（diff 为空）。请确认改动范围。');
     if (!s.projectId) return fail('服务端不可用（离线），请稍后再试。');

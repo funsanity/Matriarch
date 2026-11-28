@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util';
 import { Api, ApiError, ApiUnavailable, MODEL_CALL_TIMEOUT_MS } from '../api/client';
 import { findUp } from '../config/binding';
-import { collectDiff } from './git';
+import { collectDiff, scopeError } from './git';
 import type { CaptureIo } from './capture-cmd';
 
 /** CI：matriarch submit-diff --base <sha> --head <sha>；档案来自 MATRIARCH_TOKEN / MATRIARCH_SERVER / MATRIARCH_PROJECT。 */
@@ -18,8 +18,14 @@ export async function submitDiffCommand(args: string[], io: CaptureIo): Promise<
     io.err('需要 --base 与 --head');
     return 2;
   }
+  const scope = { kind: 'range' as const, from: values.base, to: values.head };
+  const bad = scopeError(scope);
+  if (bad) {
+    io.err(bad);
+    return 2;
+  }
   const repoRoot = findUp(io.cwd, '.git') ?? io.cwd;
-  const { diff, commits } = collectDiff(repoRoot, { kind: 'range', from: values.base, to: values.head });
+  const { diff, commits } = collectDiff(repoRoot, scope);
   if (!diff.trim()) {
     io.out('没有改动，跳过。');
     return 0;

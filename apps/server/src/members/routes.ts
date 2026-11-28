@@ -1,7 +1,9 @@
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
+import type { Member } from '@matriarch/shared/types';
 import { z } from 'zod';
 import type { AppEnv } from '../app';
 import { requireAuth, requirePerm } from '../auth/middleware';
+import { listTokens, revokeTokenById } from '../auth/tokens';
 import { httpError } from '../http/errors';
 import { guardAgentWrite } from '../settings/ai-guard';
 import { createMember, getMember, issueAgentToken, listMembers, ownedAgents, rolesOf, updateMember } from './service';
@@ -22,6 +24,19 @@ const PatchBody = z.object({
   password: z.string().min(4).optional(),
 });
 const TokenBody = z.object({ label: z.string().max(64).optional() });
+
+/** 本人、该 Agent 的人类负责人或（未停用的）管理员可管理令牌；Agent 管理员不能管理人类成员的令牌。 */
+function tokenTarget(c: Context<AppEnv>): Member {
+  const { db } = c.get('deps');
+  const me = c.get('member');
+  const target = getMember(db, c.req.param('id')!);
+  if (!target) httpError(404, 'NOT_FOUND');
+  const self = target.id === me.id;
+  const owner = me.kind === 'human' && target.kind === 'agent' && target.ownerId === me.id;
+  const admin = me.isAdmin && !me.disabled && !(me.kind === 'agent' && target.kind === 'human');
+  if (!self && !owner && !admin) httpError(403, 'FORBIDDEN');
+  return target;
+}
 
 export function registerMemberRoutes(app: Hono<AppEnv>): void {
   app.get('/api/v1/me', requireAuth, (c) => {
@@ -60,5 +75,19 @@ export function registerMemberRoutes(app: Hono<AppEnv>): void {
     if (!(me.isAdmin && !me.disabled) && !isOwner) httpError(403, 'FORBIDDEN');
     const body = TokenBody.parse(await c.req.json().catch(() => ({})));
     return c.json({ token: issueAgentToken(db, target.id, now(), body.label) });
+  });
+
+  // 列出令牌：不返回明文，只有 id、类型、创建时间、最后使用时间
+  app.get('/api/v1/members/:id/tokens', requireAuth, (c) => {
+    const { db, now } = c.get('deps');
+    const target = tokenTarget(c);
+    return c.json({ tokens: listTokens(db, target.id, now()) });
+  });
+
+  app.delete('/api/v1/members/:id/tokens/:tokenId', requireAuth, guardAgentWrite, (c) => {
+    const { db } = c.get('deps');
+    const target = tokenTarget(c);
+    if (!revokeTokenById(db, target.id, c.req.param('tokenId'))) httpError(404, 'NOT_FOUND');
+    return c.json({ ok: true });
   });
 }

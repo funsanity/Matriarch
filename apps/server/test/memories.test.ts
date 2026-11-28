@@ -98,6 +98,34 @@ test('GET /memories 默认只返回 active；访客 PATCH → 403；无角色读
   expect((await vApi.patch(`/memories/${list[0]!.id}`, { baseVersion: 1, patch: { summary: 'x' } })).status).toBe(403);
 });
 
+test('访客读取待批准 / 回收站记忆 → 404，列表与检索也不含；项目成员仍可见', async () => {
+  const { admin, p, actor } = await setup();
+  const active = insertMemory(s.db, newMemory(s, p.id, { title: '刘海屏 生效' }), actor, new Date());
+  const pending = insertMemory(s.db, newMemory(s, p.id, { status: 'pending', title: '刘海屏 待审' }), actor, new Date());
+  const recycled = insertMemory(s.db, newMemory(s, p.id, { status: 'recycled', title: '刘海屏 已删' }), actor, new Date());
+  const v = (await admin.post('/members', { name: 'V', kind: 'human', password: 'pass-v' })).body.member;
+  const m = (await admin.post('/members', { name: 'M', kind: 'human', password: 'pass-m' })).body.member;
+  await admin.put(`/projects/${p.id}/roles`, { roles: [{ memberId: v.id, role: 'visitor' }, { memberId: m.id, role: 'member' }] });
+  const vApi = api(s, await s.login('V', 'pass-v'));
+  const mApi = api(s, await s.login('M', 'pass-m'));
+
+  const vList = await vApi.get(`/memories?project=${p.id}&status=active,pending,recycled`);
+  expect(vList.status).toBe(200);
+  expect(vList.body.memories.map((x: Memory) => x.id)).toEqual([active.id]);
+  expect(vList.body.total).toBe(1);
+  expect((await vApi.get(`/memories/${active.id}`)).status).toBe(200);
+  for (const id of [pending.id, recycled.id]) {
+    expect((await vApi.get(`/memories/${id}`)).status).toBe(404);
+    expect((await vApi.get(`/memories/${id}/versions`)).status).toBe(404);
+  }
+  const hits = (await vApi.get(`/search?project=${p.id}&q=刘海屏`)).body.hits.map((h: any) => h.entry.id);
+  expect(hits).toEqual([active.id]);
+
+  const mList = await mApi.get(`/memories?project=${p.id}&status=active,pending`);
+  expect(mList.body.memories.map((x: Memory) => x.id).sort()).toEqual([active.id, pending.id].sort());
+  expect((await mApi.get(`/memories/${pending.id}`)).status).toBe(200);
+});
+
 test('过期任务把到期记忆设为 expired 并触发 expired 变更', async () => {
   const { p, actor } = await setup();
   const changes: string[] = [];

@@ -3,7 +3,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { installModels } from '../../server/test/pipeline-helpers';
 import type { TestServer } from '../../server/test/helpers';
-import { collectDiff } from '../src/capture/git';
+import { parseScope } from '../src/capture/capture-cmd';
+import { collectDiff, isSafeRef, scopeError } from '../src/capture/git';
 import { claudeProjectDirName, listSessions, readSessionExcerpt, EXCERPT_MAX_BYTES } from '../src/capture/sessions';
 import { main } from '../src/cli';
 import { serverWithAgent, tempHome } from './local-helpers';
@@ -70,6 +71,32 @@ test('三种 diff 范围收集正确', () => {
   expect(range.diff).toContain('+export const b = 1;');
   expect(range.commits.map((c) => c.message)).toEqual(['add b', 'bump a']);
   expect(collectDiff(t.repo, { kind: 'range', from: '$(rm -rf /)', to: c2 }).diff).toBe('');
+});
+
+test('以 - 开头的 git ref 被拒绝（不会被 git 当成选项）', async () => {
+  initRepo();
+  expect(isSafeRef('HEAD~1')).toBe(true);
+  expect(isSafeRef('-x')).toBe(false);
+  expect(isSafeRef('--all')).toBe(false);
+  expect(scopeError({ kind: 'commit', sha: '--all' })).toContain('--all');
+  expect(scopeError({ kind: 'range', from: 'HEAD', to: '-x' })).toContain('-x');
+  expect(scopeError({ kind: 'range', from: 'HEAD~1', to: 'HEAD' })).toBeNull();
+  expect(collectDiff(t.repo, { kind: 'commit', sha: '--all' })).toEqual({ diff: '', commits: [] });
+  expect(collectDiff(t.repo, { kind: 'range', from: '-x', to: 'HEAD' })).toEqual({ diff: '', commits: [] });
+  expect(typeof parseScope(['--commit', '-x'])).toBe('string');
+  expect(typeof parseScope(['--range', '--all..HEAD'])).toBe('string');
+
+  const env = { MATRIARCH_TOKEN: 'x', MATRIARCH_SERVER: 'http://127.0.0.1:9', MATRIARCH_PROJECT: 'game' };
+  const prev = { ...process.env };
+  Object.assign(process.env, env);
+  try {
+    const out: string[] = [];
+    const code = await main(['submit-diff', '--base=-x', '--head', 'HEAD'], { cwd: t.repo, out: (x) => out.push(x), err: (x) => out.push(x) });
+    expect(code).toBe(2);
+    expect(out.join('\n')).toContain('-x');
+  } finally {
+    for (const k of Object.keys(env)) process.env[k] = prev[k];
+  }
 });
 
 function writeClaudeSession(id: string, lines: unknown[]) {
