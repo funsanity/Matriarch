@@ -66,6 +66,14 @@ test('loadServerConfig 默认值与环境变量', () => {
   expect(loadServerConfig({ MATRIARCH_DATA: '/x', MATRIARCH_PORT: '9000' })).toMatchObject({ dataDir: '/x', port: 9000 });
 });
 
+test('loadServerConfig：维护任务间隔 MATRIARCH_MAINTENANCE_INTERVAL_MS 默认 1 小时，最小 1000 ms，无效值用默认', () => {
+  expect(loadServerConfig({}).maintenanceIntervalMs).toBe(3_600_000);
+  expect(loadServerConfig({ MATRIARCH_MAINTENANCE_INTERVAL_MS: '5000' }).maintenanceIntervalMs).toBe(5000);
+  expect(loadServerConfig({ MATRIARCH_MAINTENANCE_INTERVAL_MS: '10' }).maintenanceIntervalMs).toBe(1000);
+  expect(loadServerConfig({ MATRIARCH_MAINTENANCE_INTERVAL_MS: 'abc' }).maintenanceIntervalMs).toBe(3_600_000);
+  expect(loadServerConfig({ MATRIARCH_MAINTENANCE_INTERVAL_MS: '' }).maintenanceIntervalMs).toBe(3_600_000);
+});
+
 test('一期库升级到 v2：保留数据，新列为空，新表存在', async () => {
   const { Database } = await import('bun:sqlite');
   const { mkdtempSync } = await import('node:fs');

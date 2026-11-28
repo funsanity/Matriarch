@@ -1,0 +1,99 @@
+[
+  { "match": "P2-SCHED-1", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["offline"],
+    "title": "离线包更新后图标不刷新", "summary": "离线包更新后要清掉图标缓存",
+    "body": { "problem": "离线包更新后图标还是旧的", "cause": "图标缓存键没带版本号", "attempts": "① 重启应用 → 仍是旧图标", "solution": "缓存键加离线包版本号", "verification": "连续发布 3 个离线包版本，图标都随之更新", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["离线包"] }, "appliesTo": [], "evidence": [{ "path": "src/offline.ts" }]
+  } },
+  { "match": "P2-SCHED-2", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["offline"],
+    "title": "离线包图标缓存未刷新", "summary": "离线包图标缓存要随版本失效",
+    "body": { "problem": "离线包图标旧", "cause": "缓存键无版本", "attempts": "", "solution": "缓存键加版本", "verification": "发布新版本后图标更新", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["离线包图标"] }, "appliesTo": [], "evidence": [{ "path": "src/offline-icon.ts" }]
+  } },
+  { "match": "P2-MERGE-DIRECT-1", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["hotfix"],
+    "title": "热更新后脚本仍是旧版本", "summary": "热更新清单要带文件哈希",
+    "body": { "problem": "热更新下发后脚本没变", "cause": "清单只比较版本号", "attempts": "① 强制重启 → 仍旧", "solution": "清单按文件哈希比较", "verification": "灰度 200 台设备全部拿到新脚本", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["热更新"] }, "appliesTo": [], "evidence": [{ "path": "src/hotupdate.ts" }]
+  } },
+  { "match": "P2-MERGE-DIRECT-2", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["hotfix"],
+    "title": "热更新脚本版本没变", "summary": "热更新要按哈希比较文件",
+    "body": { "problem": "热更新后脚本旧", "cause": "只比版本号", "attempts": "", "solution": "按哈希比较", "verification": "测试机拿到新脚本", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["热更新脚本"] }, "appliesTo": [], "evidence": [{ "path": "src/hotupdate-manifest.ts" }]
+  } },
+  { "match": "P2-MERGE-CONFIRM-1", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["network"],
+    "title": "WebSocket 断线后不自动重连", "summary": "断线重连要在 close 事件里做指数退避",
+    "body": { "problem": "网络切换后再也收不到推送", "cause": "只监听了 error 没监听 close", "attempts": "① 心跳 → 无效", "solution": "close 事件里指数退避重连", "verification": "切换 Wi-Fi 与 4G 各 10 次都能恢复推送", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["WebSocket"] }, "appliesTo": [], "evidence": [{ "path": "src/ws.ts" }]
+  } },
+  { "match": "P2-MERGE-CONFIRM-2", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["network"],
+    "title": "长连接掉线不重连", "summary": "长连接 close 后要重连",
+    "body": { "problem": "掉线后收不到推送", "cause": "没处理 close", "attempts": "", "solution": "close 时重连", "verification": "断网恢复后推送恢复", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["长连接"] }, "appliesTo": [], "evidence": [{ "path": "src/ws-reconnect.ts" }]
+  } },
+  { "match": "P2-PROMOTE-1", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["money"],
+    "title": "订单金额用整数分计算", "summary": "订单金额用分做整数运算",
+    "body": { "problem": "订单金额差一分", "cause": "浮点运算", "attempts": "① toFixed → 仍差", "solution": "金额以分为单位的整数运算", "verification": "对账 1000 单无差异", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["订单金额"] }, "appliesTo": [], "evidence": [{ "path": "src/order-money.ts" }]
+  } },
+  { "match": "P2-PROMOTE-2", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["money"],
+    "title": "退款金额用整数分计算", "summary": "退款金额同样要用分",
+    "body": { "problem": "退款金额差一分", "cause": "浮点运算", "attempts": "", "solution": "以分为单位", "verification": "退款对账 500 单无差异", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["退款金额"] }, "appliesTo": [], "evidence": [{ "path": "src/refund-money.ts" }]
+  } },
+  { "match": "P2-WRONG", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["upload"],
+    "title": "图片上传大小上限 2MB", "summary": "上传前把图片压到 2MB 以内",
+    "body": { "problem": "大图上传失败", "cause": "网关限制 2MB", "attempts": "", "solution": "上传前压缩到 2MB 以内", "verification": "上传 10 张 8MB 原图全部成功", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["图片上传"] }, "appliesTo": [], "evidence": [{ "path": "src/upload.ts" }]
+  } },
+  { "match": "P2-MISSED", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["i18n"],
+    "title": "多语言包缺键导致启动崩溃", "summary": "新增文案要同时补齐所有语言包",
+    "body": { "problem": "启动时报 E_I18N_KEY_MISSING 崩溃", "cause": "只在 zh.json 加了键", "attempts": "① 加兜底文案 → 仍崩", "solution": "所有语言包同时补齐键，并加缺键检查", "verification": "四种语言下启动并切换页面均不再崩溃", "limits": "" },
+    "triggers": { "errorSignatures": ["E_I18N_KEY_MISSING"], "keywords": ["多语言包"] }, "appliesTo": [], "evidence": [{ "path": "locales/zh.json" }]
+  } },
+  { "match": "P2-UPGRADE", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["deps"],
+    "title": "left-pad 1.x 补零要传字符串", "summary": "left-pad 1.x 传数字会补错位",
+    "body": { "problem": "订单号补零位数不对", "cause": "left-pad 1.x 对数字参数处理有误", "attempts": "", "solution": "先转字符串再补零", "verification": "生成 1000 个订单号位数全部正确", "limits": "只适用于 left-pad 1.x" },
+    "triggers": { "errorSignatures": [], "keywords": ["补零"] }, "appliesTo": [{ "pkg": "left-pad", "range": "1.x" }], "evidence": [{ "path": "src/pad.ts" }]
+  } },
+  { "match": "P2-COMMAND-1", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["payment"],
+    "title": "支付回调验签失败", "summary": "验签要用原始请求体",
+    "body": { "problem": "支付回调验签总是失败", "cause": "用了解析后再序列化的请求体", "attempts": "① 换密钥 → 仍失败", "solution": "用原始请求体验签", "verification": "沙箱回调 50 次全部验签通过", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["验签"] }, "appliesTo": [], "evidence": [{ "path": "src/pay-callback.ts" }]
+  } },
+  { "match": "P2-COMMAND-2", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["payment"],
+    "title": "支付回调验签不通过", "summary": "回调验签必须用 raw body",
+    "body": { "problem": "回调验签不通过", "cause": "请求体被改写", "attempts": "", "solution": "用 raw body", "verification": "沙箱回调验签通过", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["回调验签"] }, "appliesTo": [], "evidence": [{ "path": "src/pay-verify.ts" }]
+  } },
+  { "match": "P2-HYBRID", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["api"],
+    "title": "接口限流导致请求被拒绝", "summary": "第三方接口限流，被拒绝时按 Retry-After 退避",
+    "body": { "problem": "批量同步时第三方接口返回 429", "cause": "并发过高触发限流", "attempts": "① 立即重试 → 更多 429", "solution": "按 Retry-After 退避并限制并发为 4", "verification": "全量同步 2 万条无 429", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["限流"] }, "appliesTo": [], "evidence": [{ "path": "src/sync-api.ts" }]
+  } },
+  { "match": "IMPORT-MARK", "response": {
+    "worth": true, "type": "项目知识", "languages": ["TypeScript"], "tags": ["report"],
+    "title": "导出报表时间差 8 小时", "summary": "导出时要按用户时区格式化时间",
+    "body": { "problem": "导出的报表时间比页面少 8 小时", "cause": "导出用了 UTC 格式化", "attempts": "", "solution": "导出时按用户时区格式化", "verification": "本地导出 3 份报表与数据库时间一致", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["导出报表"] }, "appliesTo": [], "evidence": [{ "path": "src/report.ts" }]
+  } },
+  { "match": "NOVERIFY-MARK", "response": {
+    "worth": true, "type": "项目知识", "languages": ["TypeScript"], "tags": ["log"],
+    "title": "日志级别调整", "summary": "调低了日志级别",
+    "body": { "problem": "日志太多", "cause": "级别太低", "attempts": "", "solution": "改为 warn", "verification": "", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["日志级别"] }, "appliesTo": [], "evidence": [{ "path": "src/log-level.ts" }]
+  } },
+  { "response": { "worth": false, "reasonIfNot": "没有可复用的经验" } }
+]
