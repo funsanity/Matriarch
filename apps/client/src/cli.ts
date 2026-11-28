@@ -44,12 +44,15 @@ const HELP = `用法：matriarch <命令>
                                                               处理事件
   sync                                                        立即同步（上传读取记录与会话报告，更新本地召回索引与消息）
   submit-diff --base <sha> --head <sha>                       CI 兜底提交（环境变量档案）
-  install claude|codex [--as <档案名>] [--project <代码>]     在项目级配置中接入 Agent 工具（MCP、hook、入口规则）
-  uninstall claude|codex                                      移除接入
+  install claude|codex|gemini|cursor|vscode [--as <档案名>] [--project <代码>]
+                                                              在项目级配置中接入 Agent 工具（MCP、hook、入口规则）
+  install --list                                              列出支持的工具与召回级别（hook / rules）
+  uninstall claude|codex|gemini|cursor|vscode                 移除接入
   ui [--port <端口>] [--no-open] [--profile <人类档案>]        打开本地网页（仅本机 127.0.0.1，以人类身份）
   mcp                                                         启动 MCP 服务（stdio，供 Agent 工具调用）
   check [--ci] [--rules <文件>] [文件…]                       用检查规则检出已知的坑（--ci 有命中退出码 1；--rules 离线使用导出文件）
-  rules export [--out .matriarch/rules.json]                  导出本项目的检查规则，供 CI 使用`;
+  rules export [--out .matriarch/rules.json]                  导出本项目的检查规则，供 CI 使用
+  mirror status                                               查看本项目记忆 Git 镜像状态（只读；设置在管理后台）`;
 
 function opts(args: string[], spec: Record<string, { type: 'string' | 'boolean' }>) {
   return parseArgs({ args, options: spec, allowPositionals: true, strict: false }).values as Record<string, string | boolean | undefined>;
@@ -224,9 +227,15 @@ const commands: Record<string, Command> = {
   },
 
   async install(args, io) {
+    const { AGENT_TOOLS, agentTool } = await import('./install/tools');
+    if (args[0] === '--list') {
+      for (const x of AGENT_TOOLS) io.out(`${x.name}\t${x.level}\t${x.label}：${x.detail}`);
+      return 0;
+    }
     const tool = args[0];
-    if (tool !== 'claude' && tool !== 'codex') {
-      io.err('用法：matriarch install claude|codex [--as <档案名>] [--project <代码>]');
+    const spec = agentTool(tool);
+    if (!spec) {
+      io.err(`用法：matriarch install ${AGENT_TOOLS.map((x) => x.name).join('|')} [--as <档案名>] [--project <代码>]；matriarch install --list`);
       return 2;
     }
     const o = opts(args.slice(1), { as: { type: 'string' }, project: { type: 'string' } });
@@ -240,10 +249,10 @@ const commands: Record<string, Command> = {
     }
     try {
       writeBinding(repoRoot, { project, profile });
-      const files = tool === 'claude' ? (await import('./install/claude')).installClaude(repoRoot) : (await import('./install/codex')).installCodex(repoRoot);
-      io.out(`已接入 ${tool}（项目 ${project}，身份 ${profile}）：.matriarch.json、${files.join('、')}`);
+      const files = spec.install(repoRoot);
+      io.out(`已接入 ${tool}（项目 ${project}，身份 ${profile}，召回级别 ${spec.level}）：.matriarch.json、${files.join('、')}`);
       if (!getProfile(profile)) io.out(`注意：档案「${profile}」尚未保存，用 matriarch profile add 保存后生效。`);
-      if (tool === 'codex') io.out('Codex 只对受信任的项目加载 .codex/config.toml：首次在本项目打开 Codex 时选择信任；或单次运行时附加 .matriarch/codex-flags.txt 中的参数。');
+      if (spec.notice) io.out(spec.notice);
       return 0;
     } catch (err) {
       io.err(`接入失败：${describeError(err)}`);
@@ -252,15 +261,16 @@ const commands: Record<string, Command> = {
   },
 
   async uninstall(args, io) {
+    const { AGENT_TOOLS, agentTool } = await import('./install/tools');
     const tool = args[0];
-    if (tool !== 'claude' && tool !== 'codex') {
-      io.err('用法：matriarch uninstall claude|codex');
+    const spec = agentTool(tool);
+    if (!spec) {
+      io.err(`用法：matriarch uninstall ${AGENT_TOOLS.map((x) => x.name).join('|')}`);
       return 2;
     }
     const repoRoot = bindingDirFor(io.cwd);
     try {
-      if (tool === 'claude') (await import('./install/claude')).uninstallClaude(repoRoot);
-      else (await import('./install/codex')).uninstallCodex(repoRoot);
+      spec.uninstall(repoRoot);
       io.out(`已移除 ${tool} 接入（.matriarch.json 保留）`);
       return 0;
     } catch (err) {
@@ -428,6 +438,10 @@ const commands: Record<string, Command> = {
       io.out(err instanceof ApiUnavailable ? '连接：服务端不可达（离线模式）' : `连接：${describeError(err)}`);
     }
     return 0;
+  },
+
+  async mirror(args, io) {
+    return (await import('./mirror-cmd')).mirrorCommand(args, io);
   },
 };
 

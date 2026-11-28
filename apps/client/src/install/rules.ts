@@ -24,8 +24,23 @@ export function shellQuote(s: string): string {
   return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-export function hookCommand(tool: 'claude' | 'codex', event: string): string {
-  return [...matriarchCommand(), 'hook', tool, event].map(shellQuote).join(' ');
+/** Windows（cmd / Git Bash 都能解析）：参数按 CommandLineToArgvW 规则加双引号；可执行文件补 .exe、用 / 分隔并总是加引号。 */
+export function winQuote(s: string, always = false): string {
+  if (!always && /^[\w@+=:,./\\-]+$/.test(s)) return s;
+  // 引号前的反斜杠加倍再转义引号；结尾的反斜杠加倍（避免吃掉收尾引号）
+  return `"${s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
+}
+
+/** 把 argv 拼成 hook 配置里的一条命令（platform 可注入以模拟 Windows）。 */
+export function hookCommandLine(argv: string[], platform: NodeJS.Platform = process.platform): string {
+  if (platform !== 'win32') return argv.map(shellQuote).join(' ');
+  const [exe = '', ...rest] = argv;
+  const bin = (/\.[A-Za-z0-9]+$/.test(exe.split(/[\\/]/).pop() ?? '') ? exe : `${exe}.exe`).replace(/\\/g, '/');
+  return [winQuote(bin, true), ...rest.map((a) => winQuote(/^[A-Za-z]:[\\/]/.test(a) ? a.replace(/\\/g, '/') : a))].join(' ');
+}
+
+export function hookCommand(tool: string, event: string): string {
+  return hookCommandLine([...matriarchCommand(), 'hook', tool, event]);
 }
 
 /** 插入或替换标记块；块外内容不动。 */

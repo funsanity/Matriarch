@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { createApp, type AppDeps } from './app';
+import { createApp, mirrorDepsOf, type AppDeps } from './app';
 import { loadServerConfig } from './config';
 import { openDb } from './db/index';
 import { seed } from './db/seed';
@@ -11,12 +11,14 @@ import { tickBrief } from './curator/brief';
 import { recomputeHealth } from './curator/health';
 import { tickScheduler } from './curator/scheduler';
 import { drainTriggers, onTriggerQueued } from './curator/triggers';
+import { drainMirror } from './mirror/service';
 import { drainQueue, resumeQueue } from './pipeline/queue';
 import { purgeOldReads } from './reads/retention';
 import { localEmbedder } from './search/embed';
 import { backfill } from './search/vectors';
 import { getSettings } from './settings/store';
 import { serveOptions } from './web';
+import { createRealtime } from './ws';
 
 const config = loadServerConfig(process.env);
 mkdirSync(config.dataDir, { recursive: true });
@@ -24,6 +26,8 @@ const db = openDb(join(config.dataDir, 'matriarch.sqlite'));
 seed(db);
 const models = dbModelRegistry(db, { tmpBase: join(config.dataDir, 'tmp'), fakeDir: process.env.MATRIARCH_FAKE_MODELS });
 const deps: AppDeps = { db, now: () => new Date(), publicUrl: config.publicUrl, models, embedder: null };
+deps.mirrorDir = join(config.dataDir, 'mirrors');
+deps.mirrorUseHostGit = process.env.MATRIARCH_MIRROR_HOST_GIT === '1';
 const app = createApp(deps);
 drainQueue(deps).catch((err) => console.error('drain capture queue failed', err));
 // 混合检索：向量模型在后台加载（首次约十几秒），加载前与失败时检索为纯关键词
@@ -61,9 +65,11 @@ const hourly = () => {
   resumeQueue(deps).catch((err) => console.error('resume capture queue failed', err));
   tickBrief(deps).catch((err) => console.error('weekly brief failed', err));
   backfillAll().catch((err) => console.error('[embed] backfill failed', err));
+  // 镜像：启动时与每小时处理未完成项、重试失败的推送
+  drainMirror(mirrorDepsOf(deps)).catch((err) => console.error('drain mirror failed', err));
 };
 onTriggerQueued(db, () => setTimeout(() => drainTriggers(deps).catch((err) => console.error('drain review triggers failed', err)), 0));
 hourly();
 setInterval(hourly, 3600_000);
-const server = Bun.serve({ port: config.port, ...serveOptions(app) });
+const server = Bun.serve({ port: config.port, ...serveOptions(app, undefined, createRealtime(deps)) });
 console.log(`Matriarch server listening on http://localhost:${server.port}`);

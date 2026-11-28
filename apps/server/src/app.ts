@@ -12,6 +12,8 @@ import { wireSpotChecks } from './spotcheck/sample';
 import { HttpError } from './http/errors';
 import { registerMemberRoutes } from './members/routes';
 import { registerMemoryRoutes } from './memories/routes';
+import { onMirrorQueued } from './mirror/queue';
+import { drainMirror, wireMirror } from './mirror/service';
 import { ModelNotConfiguredError, ModelOutputError, type ModelRegistry } from './models/types';
 import { registerApproveRoutes } from './pipeline/approve-routes';
 import { registerCaptureRoutes } from './pipeline/capture-routes';
@@ -40,6 +42,10 @@ export interface AppDeps {
   random?: () => number;
   /** 本地向量模型（混合检索）；未提供或加载失败时检索为纯关键词。可在启动后异步赋值。 */
   embedder?: Embedder | null;
+  /** 三期：记忆 Git 镜像根目录（`<数据目录>/mirrors`）；未提供时只入队不执行。 */
+  mirrorDir?: string;
+  /** 镜像推送使用主机 HOME 与全局 git 配置（凭据助手）；默认隔离。 */
+  mirrorUseHostGit?: boolean;
 }
 
 export type AppEnv = {
@@ -101,6 +107,16 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   wireMemoryNotifications(deps.db, deps.now);
   wireSpotChecks(deps.db, () => (deps.random ?? Math.random)());
   wireVectorIndex(deps.db, () => deps.embedder);
+  wireMirror(deps.db);
+  let mirrorScheduled = false;
+  onMirrorQueued(deps.db, () => {
+    if (!deps.mirrorDir || mirrorScheduled) return;
+    mirrorScheduled = true;
+    setTimeout(() => {
+      mirrorScheduled = false;
+      drainMirror(mirrorDepsOf(deps)).catch((err) => console.error('drain mirror failed', err));
+    }, 0);
+  });
 
   // AI 恢复后处理暂停期间排队的提交
   onAiResumed(deps.db, () => {
@@ -109,4 +125,9 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 
   app.notFound((c) => c.json({ code: 'NOT_FOUND', message: 'not found' }, 404));
   return app;
+}
+
+/** 由应用依赖得到镜像依赖（main.ts 定时重试也用）。 */
+export function mirrorDepsOf(deps: AppDeps) {
+  return { db: deps.db, now: deps.now, dir: deps.mirrorDir ?? '', useHostGitConfig: deps.mirrorUseHostGit };
 }

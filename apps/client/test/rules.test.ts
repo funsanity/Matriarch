@@ -133,6 +133,25 @@ test('Codex apply_patch 的 PostToolUse 同样检出', async () => {
   expect(ctxOf(out)).toContain('金额用整数分');
 });
 
+test('CRLF / CR 换行的文件行号正确', async () => {
+  write('src/crlf.ts', 'a\r\nb\r\nreturn x.toFixed(2);\r\n');
+  write('src/cr.ts', 'a\rreturn y.toFixed(2);\r');
+  const r = await scanRules(t.repo, [{ memoryId: 'm1', title: '金额', rule: RULE }], { budgetMs: 2000 });
+  expect(r.hits.map((h) => `${h.file}:${h.line}:${h.excerpt}`)).toEqual(['src/cr.ts:2:return y.toFixed(2);', 'src/crlf.ts:3:return x.toFixed(2);']);
+});
+
+test('Gemini AfterTool 写文件后注入护栏；Cursor afterFileEdit 不能注入，只上报', async () => {
+  offlineBinding();
+  seedIndex([entry('m1', RULE, { title: '金额用整数分' })]);
+  write('src/pay.ts', PAY);
+  write('src/pay2.ts', PAY);
+  const g = await handleHook('gemini', 'AfterTool', { session_id: 'G1', cwd: t.repo, hook_event_name: 'AfterTool', tool_name: 'write_file', tool_input: { file_path: join(t.repo, 'src/pay.ts') } });
+  expect(ctxOf(g)).toContain('这段写法正是《金额用整数分》里的坑');
+  const c = await handleHook('cursor', 'afterFileEdit', { conversation_id: 'C1', workspace_roots: [t.repo], hook_event_name: 'afterFileEdit', file_path: join(t.repo, 'src/pay2.ts'), edits: [] });
+  expect(c).toBe('');
+  expect(queued('event').map((q) => q.body.payload.file).sort()).toEqual(['src/pay.ts', 'src/pay2.ts']);
+});
+
 test('hook 里的规则检查有 300 毫秒预算：失控规则超时跳过、记本地日志，hook 照常返回', async () => {
   offlineBinding();
   seedIndex([entry('s1', SLOW)]);

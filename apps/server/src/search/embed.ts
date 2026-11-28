@@ -72,6 +72,14 @@ export async function preloadOnnxRuntime(dir = join(dirname(process.execPath), '
   const lib = readdirSync(dir).find(isOrtLibrary);
   if (!lib) return null;
   const { dlopen, FFIType } = await import('bun:ffi');
+  // Windows：onnxruntime.dll 依赖同目录的 DirectML.dll，而按绝对路径加载时 Windows 不在该目录里找依赖；先把它载入进程（尽力而为）
+  if (process.platform === 'win32' && existsSync(join(dir, 'DirectML.dll'))) {
+    try {
+      dlopen(join(dir, 'DirectML.dll'), { DMLCreateDevice: { args: [], returns: FFIType.i32 } });
+    } catch {
+      // 失败则交给系统搜索路径；仍失败时向量模型加载失败、退回纯关键词检索
+    }
+  }
   // 只为让库常驻进程；声明一个 C API 入口符号（Bun 要求至少一个），不调用
   dlopen(join(dir, lib), { OrtGetApiBase: { args: [], returns: FFIType.ptr } });
   return join(dir, lib);

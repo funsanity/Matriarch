@@ -1,5 +1,6 @@
 import type { CheckRule } from '@matriarch/shared/types';
 import { ruleCovers, runRegexIsolated } from '@matriarch/shared/check-rule';
+import { splitLines } from '@matriarch/shared/portable';
 import { validateRule } from './validate';
 
 export const SELFTEST_BUDGET_MS = 1000;
@@ -12,7 +13,7 @@ export function diffLines(rule: Pick<CheckRule, 'files'>, diff: string): { remov
   const added: string[] = [];
   let paths: string[] = [];
   let inHunk = false;
-  for (const line of diff.split('\n')) {
+  for (const line of splitLines(diff)) {
     const head = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
     if (head) {
       paths = [head[1]!, head[2]!];

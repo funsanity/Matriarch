@@ -1,3 +1,4 @@
+import { splitLines } from './portable';
 import type { CheckRule } from './types';
 
 /** 规则约束（设计 §7.6、三期 Global Constraints）。 */
@@ -158,14 +159,13 @@ self.onmessage = (e) => {
   const res = {};
   for (const r of rules) { try { res[r.id] = new RegExp(r.pattern, r.flags || ''); } catch {} }
   for (const f of files) {
-    const lines = f.text.split('\\n');
+    const lines = f.lines;
     for (const id of f.ruleIds) {
       const re = res[id];
       if (!re) continue;
       for (let i = 0; i < lines.length; i++) {
         if (Date.now() > deadline) { postMessage({ type: 'timeout' }); return; }
         let line = lines[i];
-        if (line.endsWith('\\r')) line = line.slice(0, -1);
         if (line.length > maxLine) line = line.slice(0, maxLine);
         if (re.test(line)) postMessage({ type: 'hit', id, file: f.file, line: i + 1, excerpt: line.trim().slice(0, excerptMax) });
       }
@@ -216,6 +216,8 @@ export function runRegexIsolated(input: { rules: RegexRule[]; files: RegexFile[]
       else finish(d.type === 'done');
     };
     worker.onerror = () => finish(false);
-    worker.postMessage({ rules: input.rules, files, deadline: Date.now() + budgetMs, maxLine: RULE_LINE_MAX, excerptMax: EXCERPT_MAX });
+    // 按行切分在主线程用 splitLines（CRLF / CR / LF 都算一个换行），行号与员工端其他地方一致
+    const payload = files.map((f) => ({ file: f.file, ruleIds: f.ruleIds, lines: splitLines(f.text) }));
+    worker.postMessage({ rules: input.rules, files: payload, deadline: Date.now() + budgetMs, maxLine: RULE_LINE_MAX, excerptMax: EXCERPT_MAX });
   });
 }

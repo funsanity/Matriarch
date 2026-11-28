@@ -6,6 +6,7 @@ import type { Api } from '../api/client';
 import { capDiff, collectDiff } from '../capture/git';
 import { homePath } from '../config/home';
 import { safeName } from '../local/fs';
+import { normalizeEvidence, splitLines } from '@matriarch/shared/portable';
 
 export interface PersonalInput {
   title: string;
@@ -101,8 +102,9 @@ export const PersonalStore = {
    */
   async share(project: string, file: string, ctx: { repoRoot: string; api: Api; projectId: Id }): Promise<ShareResult> {
     if (!resolve(file).startsWith(dirFor(project))) throw codeError('NOT_FOUND', '不是本项目的个人记忆');
-    const m = PersonalStore.read(file);
-    if (!m) throw codeError('NOT_FOUND', '个人记忆不存在或已损坏');
+    const read = PersonalStore.read(file);
+    if (!read) throw codeError('NOT_FOUND', '个人记忆不存在或已损坏');
+    const m = { ...read, evidence: normalizeEvidence(read.evidence) }; // Windows 上写的 src\a.ts 统一为 src/a.ts
     const missing = m.evidence.filter((e) => {
       const abs = resolve(ctx.repoRoot, e.path);
       const rel = relative(ctx.repoRoot, abs);
@@ -113,7 +115,7 @@ export const PersonalStore = {
     for (const e of m.evidence) {
       const abs = resolve(ctx.repoRoot, e.path);
       if (statSync(abs).size <= EVIDENCE_FILE_MAX) {
-        const lines = readFileSync(abs, 'utf8').split('\n');
+        const lines = splitLines(readFileSync(abs, 'utf8'));
         diffs.push(`diff --git a/${e.path} b/${e.path}\n--- a/${e.path}\n+++ b/${e.path}\n@@ -0,0 +1,${lines.length} @@ 当前内容\n${lines.map((l) => `+${l}`).join('\n')}\n`);
       }
       if (e.commit) diffs.push(collectDiff(ctx.repoRoot, { kind: 'commit', sha: e.commit }).diff);
