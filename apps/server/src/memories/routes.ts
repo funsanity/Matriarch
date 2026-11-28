@@ -7,7 +7,9 @@ import { actorOf } from '../audit/log';
 import { mergeMemories, rollbackMemory } from './ops';
 import { undo } from '../audit/undo';
 import { assertCan, requireAuth } from '../auth/middleware';
+import { can } from '@matriarch/shared/permissions';
 import { getProject, publicProjectId } from '../catalog/projects';
+import { projectRoleOf } from '../members/repo';
 import { getType } from '../catalog/types';
 import { httpError } from '../http/errors';
 import { guardAgentWrite } from '../settings/ai-guard';
@@ -42,6 +44,20 @@ function loadOr404(c: any, id: string): Memory {
   return m;
 }
 
+/** 只有读取权限（访客）的成员只能看已生效的记忆。 */
+function activeOnly(c: any, projectId: string): boolean {
+  const me = c.get('member');
+  return !can(me, 'memory.create', projectRoleOf(c.get('deps').db, me.id, projectId));
+}
+
+/** 读取：无权 403；访客读取非生效记忆按不存在处理（404）。 */
+function loadReadable(c: any, id: string): Memory {
+  const m = loadOr404(c, id);
+  assertCan(c, c.get('member'), 'memory.read', m.projectId);
+  if (m.status !== 'active' && activeOnly(c, m.projectId)) httpError(404, 'NOT_FOUND');
+  return m;
+}
+
 function isTeamStandard(c: any, m: Memory): boolean {
   return getType(c.get('deps').db, m.typeId)?.name === '团队标准';
 }
@@ -56,7 +72,8 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
     assertCan(c, me, 'memory.read', project);
     const projectIds = [project];
     if (c.req.query('includePublic') === '1') projectIds.push(publicProjectId(db));
-    const statuses = (c.req.query('status')?.split(',') ?? ['active']).filter((x): x is MemoryStatus => STATUSES.includes(x as MemoryStatus));
+    const visitor = projectIds.some((pid) => activeOnly(c, pid));
+    const statuses = (c.req.query('status')?.split(',') ?? ['active']).filter((x): x is MemoryStatus => STATUSES.includes(x as MemoryStatus) && (!visitor || x === 'active'));
     const author = c.req.query('author');
     return c.json(listMemories(db, {
       projectIds,
@@ -72,8 +89,7 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
   });
 
   app.get('/api/v1/memories/:id', requireAuth, (c) => {
-    const m = loadOr404(c, c.req.param('id'));
-    assertCan(c, c.get('member'), 'memory.read', m.projectId);
+    const m = loadReadable(c, c.req.param('id'));
     const { db } = c.get('deps');
     return c.json({
       memory: m,
@@ -85,8 +101,7 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
   });
 
   app.get('/api/v1/memories/:id/versions', requireAuth, (c) => {
-    const m = loadOr404(c, c.req.param('id'));
-    assertCan(c, c.get('member'), 'memory.read', m.projectId);
+    const m = loadReadable(c, c.req.param('id'));
     const rows = c.get('deps').db.query('select version, actor, created_at from memory_versions where memory_id = ? order by version desc').all(m.id) as any[];
     return c.json({ versions: rows.map((r) => ({ version: r.version, actor: JSON.parse(r.actor), createdAt: r.created_at })) });
   });
