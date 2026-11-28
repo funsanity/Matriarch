@@ -21,8 +21,9 @@ const MIN = 60_000;
 
 /** 只读查看镜像工作区 / bare 仓库（固定空 HOME 与无全局配置，不读用户的 git 配置）。 */
 function gitRead(args: string[]): string {
-  const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: join(R.root, 'git-home'), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', LC_ALL: 'C' };
-  const p = Bun.spawnSync(['git', ...args], { env });
+  const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: join(R.root, 'git-home'), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', LC_ALL: 'C', GIT_CEILING_DIRECTORIES: R.root };
+  // 工作区还没初始化时不能向上找到外层仓库；中文路径不转义
+  const p = Bun.spawnSync(['git', '-c', 'core.quotePath=false', ...args], { env });
   return p.stdout.toString().trim();
 }
 
@@ -78,11 +79,11 @@ try {
   await R.startServer(SERVER_ENV);
   const mem = async (id: string) => (await admin.get(`/memories/${id}`)).body.memory;
   const ws = join(dirs.data!, 'mirrors', `${game}.git`); // 工作区按项目 id 命名
-  const wsLog = () => gitRead(['-C', ws, 'log', '--format=%H|%an|%ae|%s']).split('\n').filter(Boolean);
+  const wsLog = () => (existsSync(join(ws, '.git')) ? gitRead(['-C', ws, 'log', '--format=%H|%an|%ae|%s']).split('\n').filter(Boolean) : []);
 
   // ---- Q1：本地镜像 ----
   const loc = await admin.put(`/projects/${game}/mirror`, { mode: 'local', url: null, branch: 'main' });
-  const afterEnable = await R.waitFor(async () => wsLog(), (l) => l.length >= 1, MIN, 1000);
+  const afterEnable = await R.waitFor(async () => wsLog(), (l) => l.some((x) => x.includes('full export')), MIN, 1000);
 
   // ---- 真实 Agent 修复并采集（生成起草检查规则，审查把关）→ 管理员批准 ----
   const aRun = await R.runClaudeAgent(dirs.repoA!, dirs.homeA!, TASK_FIX, 'agent-fix.log');
