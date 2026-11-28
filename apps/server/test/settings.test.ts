@@ -80,3 +80,25 @@ test('修改 pollSeconds 立即反映在 GET /settings；非法值 422；普通�
   await admin.post('/members', { name: 'A', kind: 'human', password: 'pass-a' });
   expect((await api(s, await s.login('A', 'pass-a')).patch('/settings', { pollSeconds: 5 })).status).toBe(403);
 });
+
+test('二期设置默认值与深合并的部分修改', async () => {
+  const { admin, botApi } = await setup();
+  const st = getSettings(s.db);
+  expect(st.health.deleteBelow).toBe(30);
+  expect(st.health.weights).toEqual({ review: 0.4, usage: 0.3, evidence: 0.15, freshness: 0.15 });
+  expect(st.spotCheck.rates.delete).toBe(0.5);
+  expect(st.spotCheck.pauseRate).toBe(0.3);
+  expect(st.reviewSchedule).toEqual({ enabled: false, hour: 3, dailyQuota: 30, projectIds: [] });
+  expect(st.brief).toEqual({ enabled: true, weekday: 1, hour: 9 });
+  expect(st.aiRolePaused).toEqual({ reviewer: false, 'type-policy': false, curator: false });
+  const r = await admin.patch('/settings', { health: { deleteBelow: 20 } });
+  expect(r.status).toBe(200);
+  expect(r.body.settings.health.deleteBelow).toBe(20);
+  expect(r.body.settings.health.reviewBelow).toBe(60);
+  expect(r.body.settings.health.weights.review).toBe(0.4);
+  const r2 = await admin.patch('/settings', { recall: { perInjectMax: 5 } });
+  expect(r2.body.settings.recall).toEqual({ perInjectMax: 5, perSessionMax: 12, getMemoryPerSession: 8, bodyMaxChars: 4000 });
+  expect((await admin.patch('/settings', { aiRolePaused: { curator: true } })).status).toBe(422);
+  expect((await admin.patch('/settings', { spotCheck: { rates: { delete: 1.5 } } })).status).toBe(422);
+  void botApi;
+});

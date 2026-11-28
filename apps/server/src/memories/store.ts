@@ -51,6 +51,9 @@ export function memoryFromRow(r: any): Memory {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     expiresAt: r.expires_at ?? null,
+    health: r.health ?? null,
+    healthParts: json.parse(r.health_parts, null),
+    reviewedAt: r.reviewed_at ?? null,
   };
 }
 

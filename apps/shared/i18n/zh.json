@@ -452,5 +452,12 @@
   "admin.open": "打开管理后台",
   "local.evidence.pending-merge": "证据文件在本机不存在，可能还没合入：{files}",
   "local.evidence.invalid": "证据文件已被删除，这条记忆可能过时：{files}",
-  "cap.rangePick": "选择起止提交"
+  "cap.rangePick": "选择起止提交",
+  "ev.type.review-suggestion": "整理建议",
+  "notif.kind.promoted": "升级为团队标准",
+  "notif.kind.overturned": "AI 决定被推翻",
+  "notif.kind.weekly-brief": "每周简报",
+  "inbox.kind.promoted": "升级为团队标准",
+  "inbox.kind.overturned": "AI 决定被推翻",
+  "inbox.kind.weekly-brief": "每周简报"
 }

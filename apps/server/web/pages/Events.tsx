@@ -8,9 +8,9 @@ import { Link } from '../router';
 type Action = 'approve' | 'reject' | 'dismiss' | 'recycle';
 interface Ev { id: string; type: EventType; memoryId: string | null; memoryTitle: string | null; payload: any; status: 'open' | 'resolved'; resolution: string | null; createdAt: string }
 
-const TYPES: EventType[] = ['pending-approval', 'possible-duplicate', 'evidence-invalid', 'version-mismatch', 'missed-recall', 'pipeline-failed'];
+const TYPES: EventType[] = ['pending-approval', 'possible-duplicate', 'evidence-invalid', 'version-mismatch', 'missed-recall', 'pipeline-failed', 'review-suggestion'];
 const TONE: Record<EventType, 'warning' | 'primary' | 'danger' | 'neutral'> = {
-  'pending-approval': 'warning', 'possible-duplicate': 'primary', 'evidence-invalid': 'danger', 'version-mismatch': 'danger', 'missed-recall': 'warning', 'pipeline-failed': 'neutral',
+  'pending-approval': 'warning', 'possible-duplicate': 'primary', 'evidence-invalid': 'danger', 'version-mismatch': 'danger', 'missed-recall': 'warning', 'pipeline-failed': 'neutral', 'review-suggestion': 'primary',
 };
 const actionsFor = (e: Ev): Action[] => (e.type === 'pending-approval' ? ['approve', 'reject', 'dismiss'] : e.memoryId ? ['dismiss', 'recycle'] : ['dismiss']);
 const fmt = (iso: string) => iso.replace('T', ' ').slice(0, 16);

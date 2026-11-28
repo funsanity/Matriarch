@@ -34,7 +34,7 @@ export interface MemoryBody {
 export interface Evidence { path: string; lines?: string; commit?: string; blobSha?: string }
 export interface Triggers { files: string[]; errorSignatures: string[]; keywords: string[] }
 export interface AppliesTo { pkg: string; range: string } // range 为 semver 范围，如 "3.7.x"
-export type SourceKind = 'web' | 'agent' | 'cli' | 'ci';
+export type SourceKind = 'web' | 'agent' | 'cli' | 'ci' | 'import';
 
 export interface Memory {
   id: Id;
@@ -60,6 +60,10 @@ export interface Memory {
   createdAt: string;
   updatedAt: string;
   expiresAt: string | null;
+  /** 二期：健康分 0–100（未计算时为 null） */
+  health?: number | null;
+  healthParts?: HealthParts | null;
+  reviewedAt?: string | null;
 }
 
 export interface RecallEntry {
@@ -80,10 +84,11 @@ export interface RecallRecord { memoryId: Id; kind: RecallKind; reason: string; 
 export type FeedbackValue = 'useful' | 'useless' | 'wrong';
 
 export type EventType = 'pending-approval' | 'possible-duplicate' | 'evidence-invalid'
-  | 'version-mismatch' | 'missed-recall' | 'pipeline-failed';
+  | 'version-mismatch' | 'missed-recall' | 'pipeline-failed' | 'review-suggestion';
 
 export type NotificationKind = 'memory-active' | 'returned-to-author' | 'deleted' | 'merged'
-  | 'updated' | 'expired' | 'ai-paused' | 'favorite-changed' | 'capture-reminder';
+  | 'updated' | 'expired' | 'ai-paused' | 'favorite-changed' | 'capture-reminder'
+  | 'promoted' | 'overturned' | 'weekly-brief';
 
 export interface Notification {
   id: Id;
@@ -108,3 +113,67 @@ export interface MemoryType {
 }
 
 export interface ApiError { code: string; message: string }
+
+// ---- 二期 ----
+export interface HealthParts { review: number; usage: number; evidence: number; freshness: number }
+export interface MemoryContent { title: string; summary: string; body: MemoryBody; triggers: Triggers; appliesTo?: AppliesTo[] }
+export type ProposalKind = 'merge' | 'delete' | 'update' | 'expire' | 'promote' | 'relearn';
+export type ProposalStatus = 'proposed' | 'applied' | 'rejected' | 'undone' | 'stale';
+export interface Proposal {
+  id: Id;
+  runId: Id | null;
+  projectId: Id;
+  kind: ProposalKind;
+  /** merge：[目标, ...来源]；promote：来源；其余：单条 */
+  memoryIds: Id[];
+  content: Partial<MemoryContent> | null;
+  reason: string;
+  mustConfirm: boolean;
+  mustReason: string | null;
+  status: ProposalStatus;
+  auditId: Id | null;
+  baseVersions: Record<Id, number>;
+  createdAt: string;
+  decidedBy: Id | null;
+  decidedAt: string | null;
+}
+export type ReviewRunKind = 'scheduled' | 'manual' | 'trigger' | 'command';
+export interface ReviewRunSummary {
+  reviewed: number;
+  suggestions: Partial<Record<ProposalKind, number>>;
+  applied: number;
+  dropped: number;
+  netReduction: number;
+  potentialReduction: number;
+  modelCalls: number;
+}
+export interface ReviewScope { projectId?: Id; typeId?: Id; healthBelow?: number; ids?: Id[]; reason?: string }
+export interface ReviewRun {
+  id: Id;
+  kind: ReviewRunKind;
+  scope: ReviewScope;
+  status: 'queued' | 'running' | 'done' | 'failed';
+  estimate: number;
+  summary: ReviewRunSummary;
+  startedBy: Id | null;
+  startedAt: string;
+  finishedAt: string | null;
+  error: string | null;
+}
+export type AiRole = 'reviewer' | 'type-policy' | 'curator';
+export interface SpotCheck {
+  id: Id;
+  auditId: Id;
+  role: AiRole;
+  action: string;
+  memoryIds: Id[];
+  reason: string;
+  must: string | null;
+  before: unknown;
+  after: unknown;
+  status: 'pending' | 'confirmed' | 'overturned';
+  createdAt: string;
+  decidedBy: Id | null;
+  decidedAt: string | null;
+}
+export interface WeeklyBrief { id: Id; week: string; stats: any; text: string; createdAt: string }

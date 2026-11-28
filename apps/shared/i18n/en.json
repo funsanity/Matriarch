@@ -452,5 +452,12 @@
   "admin.open": "Open admin console",
   "local.evidence.pending-merge": "Evidence not in this checkout yet (maybe unmerged): {files}",
   "local.evidence.invalid": "Evidence files were removed; this memory may be stale: {files}",
-  "cap.rangePick": "Pick a commit range"
+  "cap.rangePick": "Pick a commit range",
+  "ev.type.review-suggestion": "Curator suggestion",
+  "notif.kind.promoted": "Promoted to standard",
+  "notif.kind.overturned": "AI decision overturned",
+  "notif.kind.weekly-brief": "Weekly brief",
+  "inbox.kind.promoted": "Promoted to standard",
+  "inbox.kind.overturned": "AI decision overturned",
+  "inbox.kind.weekly-brief": "Weekly brief"
 }

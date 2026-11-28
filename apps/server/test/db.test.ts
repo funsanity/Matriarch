@@ -54,7 +54,7 @@ test('迁移幂等：重复 openDb 同一文件不报错', () => {
   const path = `${process.cwd()}/temp/db-test-${Date.now()}.sqlite`;
   openDb(path).close();
   const db = openDb(path);
-  expect((db.query('select max(version) v from schema_version').get() as any).v).toBe(1);
+  expect((db.query('select max(version) v from schema_version').get() as any).v).toBe(2);
   db.close();
   require('node:fs').rmSync(path, { force: true });
   for (const s of ['-wal', '-shm']) require('node:fs').rmSync(path + s, { force: true });
@@ -64,4 +64,41 @@ test('loadServerConfig 默认值与环境变量', () => {
   expect(loadServerConfig({}).port).toBe(8741);
   expect(loadServerConfig({}).dataDir).toBe('./data');
   expect(loadServerConfig({ MATRIARCH_DATA: '/x', MATRIARCH_PORT: '9000' })).toMatchObject({ dataDir: '/x', port: 9000 });
+});
+
+test('一期库升级到 v2：保留数据，新列为空，新表存在', async () => {
+  const { Database } = await import('bun:sqlite');
+  const { mkdtempSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const v1 = (await import('../src/db/schema.sql', { with: { type: 'text' } })).default as unknown as string;
+  const file = join(mkdtempSync(join(tmpdir(), 'mtr-db-')), 'v1.sqlite');
+  const old = new Database(file, { create: true });
+  old.run('create table schema_version (version integer not null)');
+  old.exec(v1);
+  old.run('insert into schema_version(version) values (1)');
+  old.run(
+    `insert into memories(id, project_id, type_id, title, summary, body, triggers, status, author_id, source, review, created_at, updated_at)
+     values ('M1', 'P', 'T', 't', 's', '{}', '{}', 'active', 'A', '{}', '{}', 'x', 'x')`,
+  );
+  old.close();
+  const db = openDb(file);
+  expect((db.query('select max(version) as v from schema_version').get() as any).v).toBe(2);
+  const m = db.query("select health, health_parts, reviewed_at, review_flips from memories where id = 'M1'").get() as any;
+  expect(m.health).toBeNull();
+  expect(m.review_flips).toBe(0);
+  for (const t of ['proposals', 'review_runs', 'spot_checks', 'briefs', 'memory_vectors', 'curator_commands']) {
+    expect((db.query(`select count(*) as n from ${t}`).get() as any).n).toBe(0);
+  }
+});
+
+test('二期通知类型已写入默认配置', () => {
+  const db = openDb(':memory:');
+  seed(db);
+  const rows = db.query("select kind, recipients from notification_config where kind in ('promoted','overturned','weekly-brief') order by kind").all() as any[];
+  expect(rows.map((r) => [r.kind, JSON.parse(r.recipients)])).toEqual([
+    ['overturned', ['author', 'admins']],
+    ['promoted', ['author', 'favoriters']],
+    ['weekly-brief', ['admins', 'maintainers']],
+  ]);
 });
