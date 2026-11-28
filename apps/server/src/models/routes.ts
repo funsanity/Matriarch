@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { AppEnv } from '../app';
 import { audit, actorOf } from '../audit/log';
 import { requireAuth, requirePerm } from '../auth/middleware';
+import { humanOnly } from '../settings/ai-guard';
 import { getModelConfig, setModelConfig } from './registry';
 import { MODEL_ROLES, type ModelConfig, type ModelRole } from './types';
 
@@ -36,7 +37,7 @@ export function registerModelRoutes(app: Hono<AppEnv>): void {
   });
 
   // 测试连接：发一次很小的请求（不重试）
-  app.post('/api/v1/models/test', requireAuth, requirePerm('admin.models'), async (c) => {
+  app.post('/api/v1/models/test', requireAuth, requirePerm('admin.models'), humanOnly, async (c) => {
     const { models } = c.get('deps');
     const { role } = z.object({ role: z.enum(MODEL_ROLES as [ModelRole, ...ModelRole[]]) }).parse(await c.req.json());
     if (!models?.has(role)) return c.json({ ok: false, message: '该角色还没有配置模型' });
@@ -50,7 +51,7 @@ export function registerModelRoutes(app: Hono<AppEnv>): void {
     }
   });
 
-  app.put('/api/v1/models', requireAuth, requirePerm('admin.models'), async (c) => {
+  app.put('/api/v1/models', requireAuth, requirePerm('admin.models'), humanOnly, async (c) => {
     const { db, now } = c.get('deps');
     const body = PutBody.parse(await c.req.json());
     db.transaction(() => {
@@ -58,8 +59,9 @@ export function registerModelRoutes(app: Hono<AppEnv>): void {
         const before = getModelConfig(db, role);
         let value = next;
         if (value && 'apiKey' in value && value.apiKey === MASK) {
-          // 未提供新密钥：沿用同类配置的原密钥
-          if (!before || !('apiKey' in before) || before.kind !== value.kind) throw new z.ZodError([{ code: 'custom', path: [role, 'apiKey'], message: '需要填写 API 密钥' }]);
+          // 未提供新密钥：沿用同类、同地址配置的原密钥（改了 baseUrl 必须重新填写，防止密钥被发往新地址）
+          const sameUrl = (x: unknown) => ((x as { baseUrl?: string }).baseUrl ?? '') === ((value as { baseUrl?: string }).baseUrl ?? '');
+          if (!before || !('apiKey' in before) || before.kind !== value.kind || !sameUrl(before)) throw new z.ZodError([{ code: 'custom', path: [role, 'apiKey'], message: '需要填写 API 密钥' }]);
           value = { ...value, apiKey: before.apiKey } as ModelConfig;
         }
         setModelConfig(db, role, value);

@@ -108,7 +108,7 @@ test('GET /models 不回显密钥；PUT 需要 admin.models', async () => {
   expect(got.body.models.generator.apiKey).toBe('••••');
   expect(JSON.stringify(got.body)).not.toContain('sk-secret-123');
   // 不带新密钥再保存时保留原密钥
-  await admin.put('/models', { generator: { kind: 'anthropic-api', model: 'claude-opus-5-5', apiKey: '••••' } });
+  await admin.put('/models', { generator: { kind: 'anthropic-api', model: 'claude-opus-5-5', apiKey: '••••', baseUrl: 'https://relay.example' } });
   const row = s.db.query("select config from model_configs where role = 'generator'").get() as any;
   expect(JSON.parse(row.config).apiKey).toBe('sk-secret-123');
   await admin.post('/members', { name: 'A', kind: 'human', password: 'pass-a' });
@@ -127,4 +127,14 @@ test('POST /models/test：调用一次小请求，返回是否成功、耗时与
   const missing = await admin.post('/models/test', { role: 'generator' });
   expect(missing.body.ok).toBe(false);
   expect(missing.body.message).toBeTruthy();
+});
+
+test('改了 baseUrl 必须重新填写密钥（防止把原密钥发到新地址）', async () => {
+  s = await startTestServer();
+  const admin = api(s, await s.login('admin', '7410'));
+  await admin.put('/models', { generator: { kind: 'anthropic-api', apiKey: 'sk-secret-123', baseUrl: '' } });
+  const r = await admin.put('/models', { generator: { kind: 'anthropic-api', apiKey: '••••', baseUrl: 'https://evil.example' } });
+  expect(r.status).toBe(422);
+  const row = s.db.query("select config from model_configs where role = 'generator'").get() as any;
+  expect(JSON.parse(row.config).baseUrl ?? '').toBe('');
 });

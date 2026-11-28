@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { AppEnv } from '../app';
 import { requireAuth, requirePerm } from '../auth/middleware';
 import { httpError } from '../http/errors';
+import { guardAgentWrite } from '../settings/ai-guard';
 import { createMember, getMember, issueAgentToken, listMembers, ownedAgents, rolesOf, updateMember } from './service';
 
 const CreateBody = z.object({
@@ -31,18 +32,26 @@ export function registerMemberRoutes(app: Hono<AppEnv>): void {
 
   app.get('/api/v1/members', requireAuth, requirePerm('admin.members'), (c) => c.json({ members: listMembers(c.get('deps').db) }));
 
-  app.post('/api/v1/members', requireAuth, requirePerm('admin.members'), async (c) => {
+  app.post('/api/v1/members', requireAuth, requirePerm('admin.members'), guardAgentWrite, async (c) => {
     const { db, now } = c.get('deps');
-    return c.json(createMember(db, CreateBody.parse(await c.req.json()), now()));
+    const body = CreateBody.parse(await c.req.json());
+    // Agent 管理员不能创建人类或管理员，也不能设置密码（否则可借人类身份登录）
+    if (c.get('member').kind === 'agent' && (body.kind === 'human' || body.isAdmin || body.password !== undefined)) httpError(403, 'FORBIDDEN', '只有人类管理员可以创建人类或管理员成员');
+    return c.json(createMember(db, body, now()));
   });
 
-  app.patch('/api/v1/members/:id', requireAuth, requirePerm('admin.members'), async (c) => {
+  app.patch('/api/v1/members/:id', requireAuth, requirePerm('admin.members'), guardAgentWrite, async (c) => {
     const { db } = c.get('deps');
-    return c.json({ member: updateMember(db, c.req.param('id'), PatchBody.parse(await c.req.json())) });
+    const patch = PatchBody.parse(await c.req.json());
+    if (c.get('member').kind === 'agent') {
+      const target = getMember(db, c.req.param('id'));
+      if (patch.password !== undefined || patch.isAdmin !== undefined || target?.kind === 'human') httpError(403, 'FORBIDDEN', '只有人类管理员可以修改人类成员、密码或管理员权限');
+    }
+    return c.json({ member: updateMember(db, c.req.param('id'), patch) });
   });
 
   // 管理员或该 Agent 的负责人可生成令牌（只显示一次）
-  app.post('/api/v1/members/:id/tokens', requireAuth, async (c) => {
+  app.post('/api/v1/members/:id/tokens', requireAuth, guardAgentWrite, async (c) => {
     const { db, now } = c.get('deps');
     const me = c.get('member');
     const target = getMember(db, c.req.param('id'));

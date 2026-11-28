@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import type { Hono } from 'hono';
+import { guardAgentWrite } from '../settings/ai-guard';
 import { z } from 'zod';
 import type { Id, Notification, NotificationKind } from '@matriarch/shared/types';
 import type { AppEnv } from '../app';
@@ -76,7 +77,7 @@ export function registerSyncRoutes(app: Hono<AppEnv>): void {
   });
 
   app.get('/api/v1/notification-config', requireAuth, requirePerm('admin.settings'), (c) => c.json({ config: getNotificationConfig(c.get('deps').db) }));
-  app.put('/api/v1/notification-config', requireAuth, requirePerm('admin.settings'), async (c) =>
+  app.put('/api/v1/notification-config', requireAuth, requirePerm('admin.settings'), guardAgentWrite, async (c) =>
     c.json({ config: patchNotificationConfig(c.get('deps').db, ConfigPatch.parse(await c.req.json())) }),
   );
 

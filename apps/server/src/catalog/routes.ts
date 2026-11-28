@@ -4,6 +4,7 @@ import type { AppEnv } from '../app';
 import { requireAuth, requirePerm } from '../auth/middleware';
 import { httpError } from '../http/errors';
 import { projectRoleOf } from '../members/repo';
+import { guardAgentWrite } from '../settings/ai-guard';
 import { createLanguage, deleteLanguage, listLanguages, renameLanguage } from './languages';
 import {
   createProject, deleteProject, getProject, getProjectRoles, listProjects, restoreProject, setProjectRoles, updateProject,
@@ -33,8 +34,8 @@ const TypeBody = z.object({
 const LangBody = z.object({ name: z.string().trim().min(1).max(40) });
 
 export function registerCatalogRoutes(app: Hono<AppEnv>): void {
-  const adminProjects = [requireAuth, requirePerm('admin.projects')] as const;
-  const adminCatalog = [requireAuth, requirePerm('admin.catalog')] as const;
+  const adminProjects = [requireAuth, requirePerm('admin.projects'), guardAgentWrite] as const;
+  const adminCatalog = [requireAuth, requirePerm('admin.catalog'), guardAgentWrite] as const;
 
   app.get('/api/v1/projects', requireAuth, (c) => {
     const { db } = c.get('deps');

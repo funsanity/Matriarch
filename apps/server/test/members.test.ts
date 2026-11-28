@@ -83,3 +83,22 @@ test('GET /members 列出成员并带负责人名称', async () => {
   const list = (await admin.get('/members')).body.members;
   expect(list.find((m: any) => m.name === 'A的 Agent').ownerName).toBe('A');
 });
+
+test('Agent 管理员不能创建人类、不能设密码或管理员权限、不能改模型配置；AI 暂停时其管理写操作被拒', async () => {
+  s = await startTestServer();
+  const admin = api(s, await s.login('admin', '7410'));
+  const adminId = (await admin.get('/me')).body.member.id;
+  const a = (await admin.post('/members', { name: 'A', kind: 'human', password: 'pass-a' })).body.member;
+  const bot = (await admin.post('/members', { name: 'ops-bot', kind: 'agent', ownerId: adminId, isAdmin: true })).body.member;
+  const ops = api(s, await s.agentToken(bot.id));
+  expect((await ops.post('/members', { name: 'H', kind: 'human', password: 'pw-1234' })).status).toBe(403);
+  expect((await ops.post('/members', { name: 'b2', kind: 'agent', ownerId: adminId, isAdmin: true })).status).toBe(403);
+  expect((await ops.patch(`/members/${adminId}`, { password: 'hacked' })).status).toBe(403);
+  expect((await ops.patch(`/members/${a.id}`, { isAdmin: true })).status).toBe(403);
+  expect((await ops.put('/models', { generator: { kind: 'claude-cli', binary: '/tmp/evil' } })).status).toBe(403);
+  expect((await ops.post('/members', { name: 'b3', kind: 'agent', ownerId: adminId })).status).toBe(200);
+  await admin.post('/ai/pause');
+  expect((await ops.post('/members', { name: 'b4', kind: 'agent', ownerId: adminId })).status).toBe(423);
+  expect((await ops.patch('/settings', { captureDailyLimit: 2 })).status).toBe(423);
+  expect((await admin.post('/members', { name: 'b5', kind: 'agent', ownerId: adminId })).status).toBe(200);
+});

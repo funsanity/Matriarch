@@ -52,6 +52,12 @@ export function assertAiAllowed(db: Database, actor: Actor, op: AiOp, now: Date 
   }
 }
 
+/** 路由中间件：只有人类成员可用（模型配置等可执行外部程序或外发密钥的操作）。 */
+export const humanOnly: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (c.get('member').kind !== 'human') httpError(403, 'FORBIDDEN', '此操作只能由人类成员执行');
+  await next();
+};
+
 /** 路由中间件：Agent 成员的写操作在暂停期间被拒绝。 */
 export const guardAgentWrite: MiddlewareHandler<AppEnv> = async (c, next) => {
   const m = c.get('member');

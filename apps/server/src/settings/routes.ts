@@ -3,13 +3,13 @@ import type { AppEnv } from '../app';
 import { actorOf } from '../audit/log';
 import { requireAuth, requirePerm } from '../auth/middleware';
 import { notify } from '../notify/deliver';
-import { emitAiResumed } from './ai-guard';
+import { emitAiResumed, guardAgentWrite } from './ai-guard';
 import { getSettings, patchSettings, setAiPaused, SettingsPatch } from './store';
 
 export function registerSettingsRoutes(app: Hono<AppEnv>): void {
   app.get('/api/v1/settings', requireAuth, (c) => c.json({ settings: getSettings(c.get('deps').db) }));
 
-  app.patch('/api/v1/settings', requireAuth, requirePerm('admin.settings'), async (c) => {
+  app.patch('/api/v1/settings', requireAuth, requirePerm('admin.settings'), guardAgentWrite, async (c) => {
     const { db, now } = c.get('deps');
     const patch = SettingsPatch.parse(await c.req.json());
     return c.json({ settings: patchSettings(db, patch, actorOf(c.get('member')), now()) });
