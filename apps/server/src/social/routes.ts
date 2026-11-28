@@ -9,7 +9,7 @@ import { httpError } from '../http/errors';
 import { projectRoleOf } from '../members/repo';
 import { getMemory } from '../memories/store';
 import { recomputeHealth } from '../curator/health';
-import { listProjectRuleHits, listRuleHits, markFalsePositive, ruleStats } from '../rules/hits';
+import { listConfirmedFalsePositives, listProjectRuleHits, listRuleHits, markFalsePositive, ruleStats } from '../rules/hits';
 import { guardAgentWrite } from '../settings/ai-guard';
 import { favorite, favoritesFor, unfavorite } from './favorites';
 import { recordFeedback } from './feedback';
@@ -92,11 +92,21 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
   app.post('/api/v1/memories/:id/rule-hits/:hitId/false-positive', requireAuth, guardAgentWrite, (c) => {
     const { db, now } = c.get('deps');
     const m = memoryFor(c, 'memory.feedback');
-    const hit = markFalsePositive(db, m.id, c.req.param('hitId'));
+    const me = c.get('member');
+    // 人类标记即确认；Agent 标记只是"待人确认"的建议（不计入统计、不抑制上报、不导出给 CI）
+    const hit = markFalsePositive(db, m.id, c.req.param('hitId'), me);
     if (!hit) httpError(404, 'NOT_FOUND', '命中记录不存在');
-    // 误报影响健康分证据项：立即重算
-    recomputeHealth(db, { ids: [m.id], now: now() });
-    return c.json({ hit, stats: ruleStats(db, getMemory(db, m.id)!) });
+    // 确认的误报影响健康分证据项：立即重算
+    if (hit.falsePositive) recomputeHealth(db, { ids: [m.id], now: now() });
+    return c.json({ hit, confirmed: me.kind === 'human', stats: ruleStats(db, getMemory(db, m.id)!) });
+  });
+  // 人类确认过的误报位置（rules export 写进规则文件，CI 据此跳过）
+  app.get('/api/v1/rule-false-positives', requireAuth, (c) => {
+    const { db } = c.get('deps');
+    const project = c.req.query('project');
+    if (!project || !getProject(db, project)) httpError(422, 'VALIDATION', 'project 无效');
+    assertCan(c, c.get('member'), 'memory.read', project);
+    return c.json({ items: listConfirmedFalsePositives(db, project) });
   });
 
   app.get('/api/v1/ranking', requireAuth, (c) => {

@@ -72,6 +72,30 @@ test('selfTestRule：命中删除行且不命中新增行 → 通过；只命中
   expect(outside.ok).toBe(false);
 });
 
+test('selfTestRule：修复只删行时，过宽的规则（命中未改动的上下文行）不通过；没有任何正常代码行可检验 → 不通过', async () => {
+  const onlyRemoved = [
+    'diff --git a/src/pay.ts b/src/pay.ts',
+    '--- a/src/pay.ts',
+    '+++ b/src/pay.ts',
+    '@@ -1,4 +1,3 @@',
+    ' export function total(amount: number) {',
+    '-  console.log(amount.toFixed(2));',
+    '   return toCents(amount);',
+    ' }',
+  ].join('\n');
+  for (const pattern of [';', '\\w', 'amount']) {
+    const r = await selfTestRule(validated(rule({ pattern })), onlyRemoved);
+    expect(r.ok).toBe(false);
+    expect(r.reason).toMatch(/未改动|上下文/);
+  }
+  expect(await selfTestRule(validated(rule()), onlyRemoved)).toEqual({ ok: true, reason: '' });
+  // 新增行与上下文行都没有：无法检验是否过宽
+  const bare = 'diff --git a/src/pay.ts b/src/pay.ts\n--- a/src/pay.ts\n+++ b/src/pay.ts\n@@ -1,1 +0,0 @@\n-  console.log(amount.toFixed(2));';
+  const r = await selfTestRule(validated(rule()), bare);
+  expect(r.ok).toBe(false);
+  expect(r.reason).toMatch(/正常代码|无法/);
+});
+
 test('selfTestRule：失控的写法（多项式回溯）在预算内返回不通过，服务端不被卡住', async () => {
   const long = `-${'a'.repeat(5000)}`;
   const diff = `diff --git a/src/x.ts b/src/x.ts\n--- a/src/x.ts\n+++ b/src/x.ts\n@@ -1,1 +1,1 @@\n${long}\n+ok`;

@@ -3,7 +3,7 @@ import { applyProposal, rejectProposal } from '../curator/apply';
 import { getProposal } from '../curator/proposals';
 import { enqueueTrigger, relearnReason, triggerReason } from '../curator/triggers';
 import { can } from '@matriarch/shared/permissions';
-import type { EventType, Id, Member } from '@matriarch/shared/types';
+import type { EventType, Id, Member, Memory } from '@matriarch/shared/types';
 import { actorOf } from '../audit/log';
 import { assertCanIn } from '../auth/middleware';
 import { getType } from '../catalog/types';
@@ -41,9 +41,19 @@ export function raiseEvent(db: Database, e: RaiseEventInput, now: Date = new Dat
   if (e.type === 'pit-recurred' && e.memoryId) {
     const m = getMemory(db, e.memoryId);
     const p = (e.payload ?? {}) as { file?: string; line?: number };
-    if (m) notify(db, 'pit-recurred', { memory: m, payload: { memoryId: m.id, title: m.title, projectId: m.projectId, file: p.file ?? null, line: p.line ?? null } }, now);
+    if (m) notifyPitRecurred(db, m, { file: p.file ?? null, line: p.line ?? null }, now);
   }
   return id;
+}
+
+/** 坑复发通知的去重窗口：同一记忆每人这段时间内最多一条。 */
+export const PIT_NOTIFY_WINDOW_MS = 24 * 3600_000;
+
+/** 通知作者与维护者"坑复发"；同一记忆 24 小时内已收到过的人跳过。 */
+export function notifyPitRecurred(db: Database, m: Memory, loc: { file: string | null; line: number | null }, now: Date = new Date()): Id[] {
+  const since = new Date(now.getTime() - PIT_NOTIFY_WINDOW_MS).toISOString();
+  const recent = (db.query("select member_id from notifications where kind = 'pit-recurred' and json_extract(payload, '$.memoryId') = ? and created_at > ?").all(m.id, since) as { member_id: Id }[]).map((r) => r.member_id);
+  return notify(db, 'pit-recurred', { memory: m, payload: { memoryId: m.id, title: m.title, projectId: m.projectId, file: loc.file, line: loc.line }, exclude: recent }, now);
 }
 
 /** 关闭某记忆某类型的全部未处理事件（例如记忆被批准后关闭 pending-approval）。 */

@@ -153,12 +153,18 @@ export interface RegexRule { id: string; pattern: string; flags?: string }
 export interface RegexFile { file: string; text: string; ruleIds: string[] }
 export interface RegexHit { id: string; file: string; line: number; excerpt: string }
 
+
+// Worker 先收 init（规则、截止时间），之后每收一批文件就逐行匹配，发回命中、每个查完的文件与 batch-done。
 const WORKER_SOURCE = `
+let res = {}, deadline = 0, maxLine = 0, excerptMax = 0;
 self.onmessage = (e) => {
-  const { rules, files, deadline, maxLine, excerptMax } = e.data;
-  const res = {};
-  for (const r of rules) { try { res[r.id] = new RegExp(r.pattern, r.flags || ''); } catch {} }
-  for (const f of files) {
+  const d = e.data;
+  if (d.type === 'init') {
+    deadline = d.deadline; maxLine = d.maxLine; excerptMax = d.excerptMax; res = {};
+    for (const r of d.rules) { try { res[r.id] = new RegExp(r.pattern, r.flags || ''); } catch {} }
+    return;
+  }
+  for (const f of d.files) {
     const lines = f.lines;
     for (const id of f.ruleIds) {
       const re = res[id];
@@ -172,52 +178,118 @@ self.onmessage = (e) => {
     }
     postMessage({ type: 'file', file: f.file });
   }
-  postMessage({ type: 'done' });
+  postMessage({ type: 'batch-done', batch: d.batch });
 };`;
 
 let workerUrl: string | null = null;
+
+export interface RegexBatchResult { hits: RegexHit[]; done: string[]; complete: boolean }
+
+/** 一个隔离的正则执行会话：同一个 Worker 依次处理多批文件，整个会话共用一个截止时间。 */
+export interface RegexSession {
+  /** 匹配一批文件。超过截止时间或 Worker 出错 → complete=false，会话随即关闭，之后的批次都返回 complete=false。 */
+  run(files: RegexFile[]): Promise<RegexBatchResult>;
+  close(): void;
+}
+
+/**
+ * 打开正则执行会话（Worker 惰性创建）：调用方可以"读一批、匹配一批"，在 Worker 匹配上一批时读下一批，
+ * 不必把所有文件先读进内存。任何异常都按未完成处理，不抛出。
+ */
+export function openRegexSession(rules: RegexRule[], deadline: number): RegexSession {
+  let worker: Worker | null = null;
+  let dead = false;
+  let seq = 0;
+  const close = () => {
+    dead = true;
+    try {
+      worker?.terminate();
+    } catch {
+      // 已退出
+    }
+    worker = null;
+  };
+  const start = (): Worker | null => {
+    if (worker || dead) return worker;
+    try {
+      workerUrl ??= URL.createObjectURL(new Blob([WORKER_SOURCE], { type: 'application/javascript' }));
+      worker = new Worker(workerUrl);
+      worker.postMessage({ type: 'init', rules, deadline, maxLine: RULE_LINE_MAX, excerptMax: EXCERPT_MAX });
+    } catch {
+      close();
+    }
+    return worker;
+  };
+  const run = (input: RegexFile[]): Promise<RegexBatchResult> => {
+    const hits: RegexHit[] = [];
+    const done: string[] = [];
+    const files = input.filter((f) => f.ruleIds.length > 0);
+    if (rules.length === 0 || files.length === 0) return Promise.resolve({ hits, done, complete: true });
+    if (dead || Date.now() >= deadline) return Promise.resolve({ hits, done, complete: false });
+    const w = start();
+    if (!w) return Promise.resolve({ hits, done, complete: false });
+    const batch = ++seq;
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (complete: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (!complete) close();
+        resolve({ hits, done, complete });
+      };
+      const timer = setTimeout(() => finish(false), Math.max(0, deadline - Date.now()));
+      w.onmessage = (e: MessageEvent) => {
+        const d = e.data as { type: string; batch?: number } & RegexHit;
+        if (d.type === 'hit') hits.push({ id: d.id, file: d.file, line: d.line, excerpt: d.excerpt });
+        else if (d.type === 'file') done.push(d.file);
+        else if (d.type === 'batch-done') finish(d.batch === batch);
+        else finish(false);
+      };
+      w.onerror = () => finish(false);
+      // 按行切分在主线程用 splitLines（CRLF / CR / LF 都算一个换行），行号与员工端其他地方一致
+      const payload = files.map((f) => ({ file: f.file, ruleIds: f.ruleIds, lines: splitLines(f.text) }));
+      try {
+        w.postMessage({ type: 'batch', batch, files: payload });
+      } catch {
+        finish(false);
+      }
+    });
+  };
+  return { run, close };
+}
 
 /**
  * 在 Worker 里逐行执行正则（只看每行前 RULE_LINE_MAX 个字符）。超过 budgetMs 时终止 Worker，
  * 返回已收到的命中、已查完的文件与 complete=false。任何异常都按未完成处理，不抛出。
  */
-export function runRegexIsolated(input: { rules: RegexRule[]; files: RegexFile[] }, budgetMs: number): Promise<{ hits: RegexHit[]; done: string[]; complete: boolean }> {
-  const hits: RegexHit[] = [];
-  const done: string[] = [];
+export async function runRegexIsolated(input: { rules: RegexRule[]; files: RegexFile[] }, budgetMs: number): Promise<RegexBatchResult> {
   const files = input.files.filter((f) => f.ruleIds.length > 0);
-  if (input.rules.length === 0 || files.length === 0) return Promise.resolve({ hits, done, complete: true });
-  if (budgetMs <= 0) return Promise.resolve({ hits, done, complete: false });
-  return new Promise((resolve) => {
-    let worker: Worker;
-    try {
-      workerUrl ??= URL.createObjectURL(new Blob([WORKER_SOURCE], { type: 'application/javascript' }));
-      worker = new Worker(workerUrl);
-    } catch {
-      resolve({ hits, done, complete: false });
-      return;
-    }
-    let settled = false;
-    const finish = (complete: boolean) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try {
-        worker.terminate();
-      } catch {
-        // 已退出
-      }
-      resolve({ hits, done, complete });
-    };
-    const timer = setTimeout(() => finish(false), budgetMs);
-    worker.onmessage = (e: MessageEvent) => {
-      const d = e.data as { type: string } & RegexHit;
-      if (d.type === 'hit') hits.push({ id: d.id, file: d.file, line: d.line, excerpt: d.excerpt });
-      else if (d.type === 'file') done.push(d.file);
-      else finish(d.type === 'done');
-    };
-    worker.onerror = () => finish(false);
-    // 按行切分在主线程用 splitLines（CRLF / CR / LF 都算一个换行），行号与员工端其他地方一致
-    const payload = files.map((f) => ({ file: f.file, ruleIds: f.ruleIds, lines: splitLines(f.text) }));
-    worker.postMessage({ rules: input.rules, files: payload, deadline: Date.now() + budgetMs, maxLine: RULE_LINE_MAX, excerptMax: EXCERPT_MAX });
-  });
+  if (input.rules.length === 0 || files.length === 0) return { hits: [], done: [], complete: true };
+  if (budgetMs <= 0) return { hits: [], done: [], complete: false };
+  const session = openRegexSession(input.rules, Date.now() + budgetMs);
+  try {
+    return await session.run(files);
+  } finally {
+    session.close();
+  }
+}
+
+// ---- 命中位置的同一性（误报匹配） ----
+
+/** 摘录规范化：去首尾空白、连续空白合为一个空格、截到 EXCERPT_MAX。 */
+export function normalizeExcerpt(s: string): string {
+  return s.replace(/\s+/g, ' ').trim().slice(0, EXCERPT_MAX);
+}
+
+/**
+ * 两处命中是否是"同一处"（同记忆前提下）：同文件，且规范化后的摘录相同；
+ * 只有一方没有摘录（旧数据）时才退回按行号比较。行号只作辅助：代码挪了行仍是同一处，同一行号写出不同代码不是。
+ */
+export function sameSpot(a: { file: string; line: number; excerpt?: string | null }, b: { file: string; line: number; excerpt?: string | null }): boolean {
+  if (a.file !== b.file) return false;
+  const ea = normalizeExcerpt(a.excerpt ?? '');
+  const eb = normalizeExcerpt(b.excerpt ?? '');
+  if (ea && eb) return ea === eb;
+  return a.line === b.line;
 }
