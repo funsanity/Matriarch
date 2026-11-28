@@ -18,6 +18,7 @@ import { localEmbedder } from './search/embed';
 import { backfill } from './search/vectors';
 import { getSettings } from './settings/store';
 import { serveOptions } from './web';
+import { createRealtime } from './ws';
 
 const config = loadServerConfig(process.env);
 mkdirSync(config.dataDir, { recursive: true });
@@ -70,5 +71,5 @@ const hourly = () => {
 onTriggerQueued(db, () => setTimeout(() => drainTriggers(deps).catch((err) => console.error('drain review triggers failed', err)), 0));
 hourly();
 setInterval(hourly, 3600_000);
-const server = Bun.serve({ port: config.port, ...serveOptions(app) });
+const server = Bun.serve({ port: config.port, ...serveOptions(app, undefined, createRealtime(deps)) });
 console.log(`Matriarch server listening on http://localhost:${server.port}`);

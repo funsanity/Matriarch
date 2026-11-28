@@ -3,12 +3,14 @@ import type { Id, Memory, NotificationKind, Recipient } from '@matriarch/shared/
 import { newId } from '../db';
 import { getMember } from '../members/repo';
 import { getNotificationConfig, isConfigurable } from './config';
+import { memberTopic, publishHint } from '../ws';
 
 /** 直接写一条通知给指定成员（静音者跳过）。 */
 export function deliver(db: Database, memberId: Id, kind: NotificationKind, payload: unknown, now: Date = new Date()): Id | null {
   if (db.query('select 1 from mutes where member_id = ? and kind = ?').get(memberId, kind)) return null;
   const id = newId();
   db.run('insert into notifications(id, member_id, kind, payload, created_at) values (?, ?, ?, ?, ?)', [id, memberId, kind, JSON.stringify(payload ?? {}), now.toISOString()]);
+  publishHint(db, memberTopic(memberId), 'notification'); // 可选 WebSocket：只提示"有新通知"
   return id;
 }
 

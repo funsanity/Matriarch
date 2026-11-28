@@ -16,7 +16,7 @@ Bun 只装在项目内：`bash scripts/setup-bun.sh`，之后 `export PATH="$PWD
 - 安装依赖：`bun install`
 - 测试：`bun test`（单个包：`bun test apps/server`）
 - 类型检查：`bun run typecheck`
-- 构建：`bun run build`（产物到 `output/`）
+- 构建：`bun run build`（产物到 `output/`）；Windows 交叉编译：`bun scripts/build.ts --target windows`（产物到 `output/windows/`，本轮未在 Windows 上实测）
 
 ## 不可破坏的规则
 - 未解决、未验证的内容不能成为共享记忆；"已解决且有可核实验证依据"是硬性前提，任何入口、任何批准方式都不能绕过。

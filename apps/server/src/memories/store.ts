@@ -3,6 +3,7 @@ import type { Id, Memory, MemoryStatus } from '@matriarch/shared/types';
 import { audit, type Actor } from '../audit/log';
 import { json, newId, nextSeq } from '../db/index';
 import { httpError } from '../http/errors';
+import { normalizeEvidence } from '@matriarch/shared/portable';
 
 export type { Actor };
 export type NewMemory = Omit<Memory, 'id' | 'version' | 'createdAt' | 'updatedAt'>;
@@ -104,7 +105,7 @@ export function insertMemory(db: Database, input: NewMemory, actor: Actor, now: 
        values (?, ?, ?, '', '', '{}', '{}', ?, ?, '{}', '{}', ?, ?)`,
       [id, input.projectId, input.typeId, input.status, input.authorId, at, at],
     );
-    const m: Memory = { ...input, checkRule: input.checkRule ?? null, id, version: 1, createdAt: at, updatedAt: at };
+    const m: Memory = { ...input, evidence: normalizeEvidence(input.evidence), checkRule: input.checkRule ?? null, id, version: 1, createdAt: at, updatedAt: at };
     writeRow(db, m);
     syncFts(db, m);
     snapshot(db, m, actor, now);
@@ -131,7 +132,7 @@ export function updateMemory(
     const cur = getMemory(db, id);
     if (!cur) httpError(404, 'NOT_FOUND');
     if (cur.version !== baseVersion) httpError(409, 'VERSION_CONFLICT', `当前版本为 ${cur.version}`);
-    const next: Memory = { ...cur, ...patch, version: cur.version + 1, updatedAt: now.toISOString() };
+    const next: Memory = { ...cur, ...patch, ...(patch.evidence ? { evidence: normalizeEvidence(patch.evidence) } : {}), version: cur.version + 1, updatedAt: now.toISOString() };
     writeRow(db, next);
     syncFts(db, next);
     snapshot(db, next, actor, now);

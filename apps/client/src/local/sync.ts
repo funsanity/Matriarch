@@ -22,6 +22,8 @@ interface SyncResponse {
   pollSeconds: number;
   aiPaused: boolean;
   budget: RecallBudget;
+  /** 三期：服务端提示方式（旧服务端没有，视为轮询）。 */
+  realtime?: 'poll' | 'websocket';
 }
 
 const STALE_KINDS = new Set(['deleted', 'merged', 'expired', 'updated']);
@@ -71,7 +73,7 @@ export async function resolveProjectId(api: Api, index: RecallIndex): Promise<Id
 }
 
 /** 同步一次：先上传离线队列，再拉 /sync 更新索引、清理失效缓存、收进消息中心。 */
-export async function syncOnce(binding: Binding, opts: { timeoutMs?: number } = {}): Promise<{ notifications: number; changed: number }> {
+export async function syncOnce(binding: Binding, opts: { timeoutMs?: number } = {}): Promise<{ notifications: number; changed: number; ids: string[]; realtime: 'poll' | 'websocket' }> {
   const api = new Api(binding.profile, { timeoutMs: opts.timeoutMs ?? 5000 });
   const index = RecallIndex.load(binding.project);
   const projectId = await resolveProjectId(api, index);
@@ -106,7 +108,7 @@ export async function syncOnce(binding: Binding, opts: { timeoutMs?: number } = 
   } catch {
     // 检测或上传失败不影响同步；未上传的留在队列里下次再传
   }
-  return { notifications: res.notifications.length, changed };
+  return { notifications: res.notifications.length, changed, ids: res.notifications.map((n) => n.id), realtime: res.realtime ?? 'poll' };
 }
 
 function terms(text: string): string[] {

@@ -66,6 +66,7 @@ export function registerSyncRoutes(app: Hono<AppEnv>): void {
       pollSeconds: settings.pollSeconds,
       aiPaused: settings.aiPaused,
       budget: settings.recall,
+      realtime: settings.realtime,
     });
   });
 

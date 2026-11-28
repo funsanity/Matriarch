@@ -6,6 +6,7 @@ import { seed } from '../src/db/seed';
 import { issueToken } from '../src/auth/tokens';
 import { getTypeByName } from '../src/catalog/types';
 import type { NewMemory } from '../src/memories/store';
+import { createRealtime, withRealtime } from '../src/ws';
 
 export interface TestServer {
   url: string;
@@ -17,14 +18,16 @@ export interface TestServer {
   stop(): void;
 }
 
-export async function startTestServer(extra: Partial<AppDeps> = {}): Promise<TestServer> {
+/** opts.realtime：同时开放 /api/v1/ws（WebSocket 提示）。 */
+export async function startTestServer(extra: Partial<AppDeps> = {}, opts: { realtime?: boolean } = {}): Promise<TestServer> {
   const db = openDb(':memory:');
   seed(db);
   let offset = 0;
   const now = () => new Date(Date.now() + offset);
   const deps: AppDeps = { db, now, publicUrl: '', ...extra };
   const app = createApp(deps);
-  const server = Bun.serve({ port: 0, fetch: app.fetch });
+  const rt = opts.realtime ? createRealtime(deps) : null;
+  const server = rt ? Bun.serve({ port: 0, fetch: withRealtime(rt, app.fetch), websocket: rt.websocket }) : Bun.serve({ port: 0, fetch: app.fetch });
   const url = `http://localhost:${server.port}`;
   deps.publicUrl = url;
   return {

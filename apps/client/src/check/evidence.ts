@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
+import { toPosixPath } from '@matriarch/shared/portable';
 import type { Memory } from '@matriarch/shared/types';
 import { gitOut, mainBranchOf } from './git';
 
@@ -12,7 +13,7 @@ export interface EvidenceCheck {
 }
 
 function inside(repoRoot: string, p: string): string | null {
-  const abs = resolve(repoRoot, p);
+  const abs = resolve(repoRoot, toPosixPath(p));
   const rel = relative(repoRoot, abs);
   return rel === '' || rel.startsWith('..') || isAbsolute(rel) ? null : abs;
 }

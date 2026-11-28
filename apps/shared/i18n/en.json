@@ -675,5 +675,7 @@
   "proj.mirror.pending": "{n} pending",
   "proj.mirror.lastError": "Last error",
   "proj.mirror.never": "None yet",
-  "recycle.mirrorWarning": "Deleted from the system and the mirror working tree, but the Git history of mirrored projects ({projects}) still contains it. Only a human can rewrite history in the repository."
+  "recycle.mirrorWarning": "Deleted from the system and the mirror working tree, but the Git history of mirrored projects ({projects}) still contains it. Only a human can rewrite history in the repository.",
+  "set.realtime.poll": "Polling",
+  "set.realtime.websocket": "WebSocket hints (falls back to polling when disconnected)"
 }

@@ -20,6 +20,8 @@ interface Settings {
   reviewSchedule?: { enabled: boolean; hour: number; dailyQuota: number; projectIds: string[] };
   spotCheck?: { rates: Record<SpotAction, number>; nearThreshold: number; popular: number; flips: number; pauseRate: number; minDecided: number; windowDays: number };
   brief?: { enabled: boolean; weekday: number; hour: number };
+  // 三期
+  realtime?: 'poll' | 'websocket';
 }
 
 /** 只能经暂停 / 恢复接口修改的字段，不进入设置表单。 */
@@ -109,6 +111,9 @@ export function Settings() {
       </Group>
       <Group title={t('set.poll')}>
         <Num label={t('set.pollSeconds')} value={v.pollSeconds} min={1} onChange={(n) => set('pollSeconds', n)} />
+        {v.realtime && (['poll', 'websocket'] as const).map((m) => (
+          <label key={m} className="mx-radio"><input type="radio" name="realtime" aria-label={t(`set.realtime.${m}`)} checked={v.realtime === m} onChange={() => set('realtime', m)} />{t(`set.realtime.${m}`)}</label>
+        ))}
       </Group>
       <Group title={t('set.aiLimits')}>
         <Num label={t('set.aiLimits.perRun')} value={v.aiLimits.perRun} min={1} onChange={(n) => set('aiLimits', { ...v.aiLimits, perRun: n })} />
