@@ -114,3 +114,17 @@ test('GET /models 不回显密钥；PUT 需要 admin.models', async () => {
   await admin.post('/members', { name: 'A', kind: 'human', password: 'pass-a' });
   expect((await api(s, await s.login('A', 'pass-a')).put('/models', {})).status).toBe(403);
 });
+
+test('POST /models/test：调用一次小请求，返回是否成功、耗时与回复；未配置返回 ok=false', async () => {
+  const fake = new FakeAdapter(['OK']);
+  s = await startTestServer({ models: { has: (r: string) => r === 'reviewer', get: () => fake } as any });
+  const admin = api(s, await s.login('admin', '7410'));
+  const ok = await admin.post('/models/test', { role: 'reviewer' });
+  expect(ok.status).toBe(200);
+  expect(ok.body).toMatchObject({ ok: true, reply: 'OK', label: fake.label });
+  expect(typeof ok.body.ms).toBe('number');
+  expect(fake.requests[0]!.user).toContain('OK');
+  const missing = await admin.post('/models/test', { role: 'generator' });
+  expect(missing.body.ok).toBe(false);
+  expect(missing.body.message).toBeTruthy();
+});

@@ -6,6 +6,13 @@ import { HttpError, qs, type Api } from './api';
 import { Router, useRoute } from './router';
 import { Audit } from './pages/Audit';
 import { Events } from './pages/Events';
+import { Languages } from './pages/Languages';
+import { Members } from './pages/Members';
+import { Models } from './pages/Models';
+import { Notifications } from './pages/Notifications';
+import { Projects } from './pages/Projects';
+import { Settings } from './pages/Settings';
+import { Types } from './pages/Types';
 import { Home } from './pages/Home';
 import { Login } from './pages/Login';
 import { Memories } from './pages/Memories';
@@ -58,9 +65,6 @@ function storedProject(): string | null {
 
 export type PageDef = { key: string; path: string; label: string; group?: string; visible(s: Session): boolean; render(): ReactNode };
 
-/** 页面注册表：T28 追加管理页。 */
-export const extraPages: PageDef[] = [];
-
 function pages(t: (k: string) => string): PageDef[] {
   const always = () => true;
   return [
@@ -69,7 +73,13 @@ function pages(t: (k: string) => string): PageDef[] {
     { key: 'ranking', path: '/ranking', label: t('nav.ranking'), visible: always, render: () => <Ranking /> },
     { key: 'events', path: '/events', label: t('nav.events'), visible: (s) => s.can('event.resolve', s.projectId), render: () => <Events /> },
     { key: 'reads', path: '/reads', label: t('nav.reads'), group: t('nav.group.team'), visible: always, render: () => <Reads /> },
-    ...extraPages,
+    { key: 'projects', path: '/projects', label: t('nav.projects'), group: t('nav.group.team'), visible: (s) => s.can('admin.projects'), render: () => <Projects /> },
+    { key: 'members', path: '/members', label: t('nav.members'), group: t('nav.group.team'), visible: (s) => s.can('admin.members'), render: () => <Members /> },
+    { key: 'types', path: '/types', label: t('nav.types'), group: t('nav.group.system'), visible: (s) => s.can('admin.catalog'), render: () => <Types /> },
+    { key: 'languages', path: '/languages', label: t('nav.languages'), group: t('nav.group.system'), visible: (s) => s.can('admin.catalog'), render: () => <Languages /> },
+    { key: 'models', path: '/models', label: t('nav.models'), group: t('nav.group.system'), visible: (s) => s.can('admin.models'), render: () => <Models /> },
+    { key: 'notifications', path: '/notifications', label: t('nav.notifications'), group: t('nav.group.system'), visible: (s) => s.can('admin.settings'), render: () => <Notifications /> },
+    { key: 'settings', path: '/settings', label: t('nav.settings'), group: t('nav.group.system'), visible: (s) => s.can('admin.settings'), render: () => <Settings /> },
     { key: 'audit', path: '/audit', label: t('nav.audit'), group: t('nav.group.system'), visible: (s) => s.can('admin.settings'), render: () => <Audit /> },
     { key: 'recycle', path: '/recycle', label: t('nav.recycle'), group: t('nav.group.system'), visible: (s) => s.can('memory.delete', s.projectId), render: () => <RecycleBin /> },
   ];

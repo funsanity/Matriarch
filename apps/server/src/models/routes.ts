@@ -35,6 +35,21 @@ export function registerModelRoutes(app: Hono<AppEnv>): void {
     return c.json({ models: out, labels });
   });
 
+  // 测试连接：发一次很小的请求（不重试）
+  app.post('/api/v1/models/test', requireAuth, requirePerm('admin.models'), async (c) => {
+    const { models } = c.get('deps');
+    const { role } = z.object({ role: z.enum(MODEL_ROLES as [ModelRole, ...ModelRole[]]) }).parse(await c.req.json());
+    if (!models?.has(role)) return c.json({ ok: false, message: '该角色还没有配置模型' });
+    const adapter = models.get(role);
+    const started = Date.now();
+    try {
+      const reply = await adapter.complete({ system: '你是连通性测试。只回复 OK。', user: '完成 OK', schema: { type: 'string' }, timeoutMs: 60_000 });
+      return c.json({ ok: true, label: adapter.label, ms: Date.now() - started, reply: reply.trim().slice(0, 200) });
+    } catch (err) {
+      return c.json({ ok: false, label: adapter.label, ms: Date.now() - started, message: (err instanceof Error ? err.message : String(err)).slice(0, 500) });
+    }
+  });
+
   app.put('/api/v1/models', requireAuth, requirePerm('admin.models'), async (c) => {
     const { db, now } = c.get('deps');
     const body = PutBody.parse(await c.req.json());
