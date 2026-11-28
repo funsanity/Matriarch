@@ -16,7 +16,7 @@ import { getSettings, type Settings } from '../settings/store';
 import { feedbackCounts, likesTotal } from '../social/counts';
 import { applyProposal } from './apply';
 import { recomputeHealth } from './health';
-import { CURATOR_REVIEW_SCHEMA, CURATOR_REVIEW_SYSTEM, CuratorReviewOutput, type Suggestion } from './prompts';
+import { CURATOR_REVIEW_SCHEMA, CURATOR_REVIEW_SYSTEM, CuratorReviewOutput, fence, type Suggestion } from './prompts';
 import { createProposal, listProposals, reductionOf } from './proposals';
 import { EMPTY_SUMMARY } from './runs';
 
@@ -85,7 +85,8 @@ function similarFor(db: Database, batch: Memory[]): Memory[] {
 
 export function buildCuratorUser(db: Database, batch: Memory[], similar: Memory[], reason?: string): string {
   return [
-    reason ? `## 本次复审原因\n${reason}` : '',
+    // 原因可能含用户反馈理由、上报内容（不可信）：放进隔离区块
+    reason ? `## 本次复审原因\n${fence(reason)}` : '',
     `## 本批记忆（${batch.length} 条）\n${batch.map((m) => `### 记忆 ${m.id}\n${JSON.stringify(describe(db, m, true), null, 2)}`).join('\n\n')}`,
     `## 相似记忆\n${similar.length ? similar.map((m) => `### 相似 ${m.id}\n${JSON.stringify(describe(db, m, false), null, 2)}`).join('\n\n') : '（无）'}`,
   ].filter(Boolean).join('\n\n');
@@ -165,7 +166,15 @@ function writeVerdict(db: Database, id: Id, a: { health: number; purpose: string
 export function processSuggestions(
   deps: AppDeps,
   suggestions: Suggestion[],
-  ctx: { runId: Id | null; snapshot: Map<Id, number>; projects: Set<Id>; summary: ReviewRunSummary; forcePreview?: boolean },
+  ctx: {
+    runId: Id | null;
+    snapshot: Map<Id, number>;
+    projects: Set<Id>;
+    summary: ReviewRunSummary;
+    forcePreview?: boolean;
+    /** 触发型复审（由反馈 / 上报触发，原因可能被注入）：涉及这些记忆以外的建议一律先确认。 */
+    confineTo?: Set<Id>;
+  },
 ): Proposal[] {
   const { db } = deps;
   const now = deps.now();
@@ -177,7 +186,8 @@ export function processSuggestions(
     const ids = v.memories.map((m) => m.id);
     const projectId = v.memories[0]!.projectId;
     if (!ctx.forcePreview && sameOpenProposal(db, projectId, v.kind, ids)) continue;
-    const mustReason = mustReasonFor(db, s, v.kind, v.memories);
+    const outside = ctx.confineTo && ids.some((id) => !ctx.confineTo!.has(id)) ? '由反馈或上报触发的复审涉及被触发记忆以外的记忆' : null;
+    const mustReason = [mustReasonFor(db, s, v.kind, v.memories), outside].filter(Boolean).join('；') || null;
     let p = createProposal(db, {
       runId: ctx.runId,
       projectId,
@@ -218,7 +228,7 @@ export function processSuggestions(
 }
 
 /** 整理 AI 复审一组记忆：每 BATCH 条一次模型调用；按执行模式直接执行或产生待确认建议。 */
-export async function reviewMemories(deps: AppDeps, ids: Id[], run: Pick<ReviewRun, 'id' | 'scope'>): Promise<ReviewRunSummary> {
+export async function reviewMemories(deps: AppDeps, ids: Id[], run: Pick<ReviewRun, 'id' | 'scope'> & { kind?: ReviewRun['kind'] }): Promise<ReviewRunSummary> {
   const { db } = deps;
   const summary: ReviewRunSummary = { ...EMPTY_SUMMARY, suggestions: {} };
   const memories = [...new Set(ids)].map((id) => getMemory(db, id)).filter((m): m is Memory => !!m && (m.status === 'active' || m.status === 'pending'));
@@ -237,7 +247,8 @@ export async function reviewMemories(deps: AppDeps, ids: Id[], run: Pick<ReviewR
     summary.modelCalls++;
     summary.reviewed += batch.length;
     const projects = new Set([...batch.map((m) => m.projectId), pub]);
-    const created = processSuggestions(deps, out.suggestions, { runId: run.id, snapshot, projects, summary });
+    const confineTo = run.kind === 'trigger' ? new Set(ids) : undefined;
+    const created = processSuggestions(deps, out.suggestions, { runId: run.id, snapshot, projects, summary, confineTo });
     const now = deps.now();
     for (const m of batch) {
       const kinds = created.filter((p) => p.memoryIds.includes(m.id)).map((p) => p.kind);

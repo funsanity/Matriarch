@@ -37,6 +37,8 @@ export function registerEventRoutes(app: Hono<AppEnv>): void {
     const m = getMemory(db, body.memoryId);
     if (!m) httpError(404, 'NOT_FOUND');
     assertCan(c, c.get('member'), 'memory.read', m.projectId);
+    // 漏召回会把上报的任务描述与报错交给整理 AI 改写记忆：需要能写记忆的角色
+    if (body.type === 'missed-recall') assertCan(c, c.get('member'), 'memory.create', m.projectId);
     const payload = JSON.stringify(body.payload).length > 20_000 ? { truncated: true } : body.payload;
     const id = raiseEvent(db, { type: body.type, projectId: m.projectId, memoryId: m.id, payload: { ...payload, reportedBy: c.get('member').id }, dedupeKey: `${body.type}:${m.id}` }, now());
     return c.json({ id });

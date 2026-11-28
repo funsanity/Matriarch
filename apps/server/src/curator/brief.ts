@@ -9,6 +9,7 @@ import { notify } from '../notify/deliver';
 import { assertAiAllowed } from '../settings/ai-guard';
 import { getSettings } from '../settings/store';
 import { stats, type Stats } from '../stats/service';
+import { DATA_NOT_INSTRUCTIONS } from './prompts';
 import { reductionOf } from './proposals';
 import { CURATOR } from './review';
 
@@ -127,7 +128,8 @@ export function templateText(st: BriefStats): string {
 export const BRIEF_SYSTEM = `你是团队记忆系统的整理员，负责给管理员和项目维护者写每周简报。团队的 AI 编程助手会读取这些记忆来避开踩过的坑。
 你会收到上周的统计（JSON）。字段含义：avoided 避坑次数，missed 漏召回次数，reminded 情境提醒次数，created 新增条数，removed 删除 / 合并 / 过期条数，netReduction 净减少条数（负数为净增加），curatorReduction 整理建议执行带来的减少，reviewed 整理 AI 复审条数，topUseful 最有用的记忆，pendingEvents 待处理事件，pendingProposals 待确认整理建议，pendingSpotChecks 待处理抽查，aiPaused 是否全部暂停，pausedRoles 被抽查护栏暂停的 AI 角色。
 用中文写一段不超过 ${BRIEF_MAX_CHARS} 字的简报：先说价值（避坑、漏召回），再说记忆库变化（新增、净减少），列出最有用的几条记忆，最后写需要人类关注的事项（待处理事件、抽查、被暂停的 AI）。数字必须与统计一致，不要编造。
-输出 JSON：{"text": "<简报正文>"}。只输出 JSON。`;
+输出 JSON：{"text": "<简报正文>"}。只输出 JSON。
+${DATA_NOT_INSTRUCTIONS}`;
 
 const BRIEF_SCHEMA = { type: 'object', required: ['text'], properties: { text: { type: 'string' } } } as const;
 const BriefOutput = z.object({ text: z.string() });
