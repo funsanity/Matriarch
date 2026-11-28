@@ -175,3 +175,13 @@ test('服务端草稿不保存会话原文；不值得记录的草稿不保存�
   purgeExpiredDrafts(ctx.s.db, new Date(Date.now() + 25 * 3600_000));
   expect(rows()).toHaveLength(0);
 });
+
+test('生成阶段模型输出异常 → 产生 pipeline-failed 事件（stage=generate）', async () => {
+  ctx = await pipelineServer();
+  const a = await ctx.human('A', 'member');
+  ctx.models.setGen('不是 JSON 对象');
+  const r = await a.client.post('/drafts', { projectId: ctx.project.id, source: { kind: 'web', ref: '' }, tool: null, diff: DIFF });
+  expect(r.status).toBeGreaterThanOrEqual(500);
+  const ev = ctx.s.db.query("select payload from events where type = 'pipeline-failed'").all() as { payload: string }[];
+  expect(ev.map((e) => JSON.parse(e.payload).stage)).toEqual(['generate']);
+});

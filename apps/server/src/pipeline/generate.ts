@@ -9,7 +9,8 @@ import { getTypeByName, listTypes } from '../catalog/types';
 import { newId } from '../db';
 import { getMemory } from '../memories/store';
 import { callJson } from '../models/json';
-import { ModelNotConfiguredError } from '../models/types';
+import { ModelNotConfiguredError, ModelOutputError } from '../models/types';
+import { raiseEvent } from '../events/service';
 import { search } from '../search/search';
 import { assertAiAllowed } from '../settings/ai-guard';
 import { buildGenerateUser, GENERATE_SCHEMA, GENERATE_SYSTEM, GenerateOutput } from './prompts';
@@ -103,11 +104,19 @@ export async function generateDraft(deps: AppDeps, author: Member, raw: CaptureI
   const { input, truncated } = truncateForModel(raw);
   const typeNames = listTypes(db).filter((t) => !t.personal).map((t) => t.name);
   const languageNames = listLanguages(db).map((l) => l.name);
-  const out = await callJson(
-    deps.models.get('generator'),
-    { system: GENERATE_SYSTEM, user: buildGenerateUser(input, typeNames, languageNames), schema: GENERATE_SCHEMA },
-    GenerateOutput,
-  );
+  let out: z.infer<typeof GenerateOutput>;
+  try {
+    out = await callJson(
+      deps.models.get('generator'),
+      { system: GENERATE_SYSTEM, user: buildGenerateUser(input, typeNames, languageNames), schema: GENERATE_SCHEMA },
+      GenerateOutput,
+    );
+  } catch (err) {
+    if (err instanceof ModelOutputError) {
+      raiseEvent(db, { type: 'pipeline-failed', projectId: input.projectId, payload: { stage: 'generate', authorId: author.id, message: err.message } }, now);
+    }
+    throw err;
+  }
   const draft: Draft = { id: newId(), authorId: author.id, projectId: input.projectId, worth: false, similar: [], truncated };
   if (!out.worth) {
     draft.reasonIfNot = out.reasonIfNot || '不值得记录';
