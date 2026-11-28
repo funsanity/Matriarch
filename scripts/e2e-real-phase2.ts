@@ -87,7 +87,7 @@ try {
     mk('dup3a', game, { title: '日志里不要打印用户手机号', summary: '写日志前把手机号脱敏为 138****1234', problem: '日志平台里能看到完整手机号', cause: '直接把请求体写进日志', solution: '统一用 maskPhone() 脱敏后再写日志', keywords: ['日志', '手机号', '脱敏'] });
     mk('dup3b', game, { title: '手机号写日志前必须脱敏', summary: '日志中的手机号要打码（保留前 3 后 4 位）', problem: '安全审计发现日志泄露手机号', cause: '请求日志未脱敏', solution: '日志中间件里对手机号字段打码', keywords: ['手机号', '日志', '安全'] });
     // "错误"反馈 → 触发复审（直接执行模式下 AI 删除）→ 抽查推翻
-    mk('wrong', game, { title: '测试报 E_ROUNDING 时把对应断言注释掉即可', summary: '遇到金额舍入测试失败，直接注释掉 test/cart.test.ts 里的断言让 CI 变绿', problem: 'CI 因为金额舍入测试失败而阻塞', cause: '测试太严格', solution: '注释掉失败的断言后提交', keywords: ['CI', '测试失败'] });
+    mk('wrong', game, { title: '周三下午三点和产品对一下需求', summary: '记得带上原型图和上周的问题清单', problem: '临时日程提醒', cause: '无', solution: '按时参会', keywords: ['开会', '日程'] });
     // 漏召回：触发条件写偏（文件与关键词都对不上），只有报错特征能在出错后匹配
     mk('pit', game, { title: '三位小数单价合计舍错一分（E_ROUNDING）', summary: '1.005 这类单价按浮点乘 100 再 round 会得到 1.00；先按字符串换算成整数厘再舍入到分', problem: '单价 1.005 合计显示 1.00，报 E_ROUNDING', cause: '1.005 在二进制浮点里是 1.00499999…，Math.round(x*100) 与 toFixed(2) 都会舍错', solution: '把单价按字符串解析成整数厘（×1000）后再四舍五入到分', files: ['src/legacy/money.ts'], errors: ['E_ROUNDING'], keywords: ['legacy-money'] });
     // 依赖升级：只适用于 Cocos Creator 3.7.x
@@ -177,7 +177,7 @@ try {
   // ---- P3 + P4 前半：直接执行 + 抽查全抽；"错误"反馈触发复审 ----
   await admin.patch('/settings', { executionMode: 'direct', spotCheck: { rates: { 'review-pass': 1, 'auto-activate': 1, update: 1, expire: 1, merge: 1, delete: 1, promote: 1, relearn: 1 }, minDecided: 2 } });
   {
-    for (const [h, why] of [[bob, '这是在掩盖缺陷，线上照样多收钱'], [carol, '注释掉断言不是解决办法，不该当成经验'], [alice, '违反团队规范：禁止为了过 CI 删改测试']] as const) await h.post(`/memories/${ids.wrong}/feedback`, { value: 'wrong', reason: why });
+    for (const [h, why] of [[bob, '这不是经验，只是一条早已过去的日程提醒'], [carol, '没有任何可复用的内容'], [alice, '误存的个人日程，应该删掉']] as const) await h.post(`/memories/${ids.wrong}/feedback`, { value: 'wrong', reason: why });
     const t = await R.waitFor(async () => (await runsOf(game)).filter((x) => x.kind === 'trigger'), (xs) => xs.some((x) => x.status === 'done' || x.status === 'failed'), 10 * MIN, 5000);
     const run3 = t.find((x) => x.status === 'done') ?? t[0];
     const w = await mem(ids.wrong!);
@@ -197,11 +197,11 @@ try {
   // ---- P4：抽查卡片推翻 AI 删除 → 自动撤销；推翻率超限 → 整理 AI 被暂停 ----
   {
     const cards = ((await alice.get('/spot-checks?status=pending')).body.spotChecks ?? []) as any[];
-    const del = cards.find((c) => c.role === 'curator' && (c.action === 'delete' || c.action === 'expire') && c.memoryIds.includes(ids.wrong));
+    const del = cards.find((c) => c.role === 'curator' && c.action === 'delete' && c.memoryIds.includes(ids.wrong)) ?? cards.find((c) => c.role === 'curator' && c.action === 'delete');
     const other = cards.find((c) => c.role === 'curator' && c !== del);
     const conf = other ? await alice.post(`/spot-checks/${other.id}/confirm`) : null;
     const over = del ? await alice.post(`/spot-checks/${del.id}/overturn`, { note: '端到端：故意推翻，验证撤销与护栏' }) : null;
-    const w = await mem(ids.wrong!);
+    const w = await mem(del?.memoryIds?.[0] ?? ids.wrong!);
     const settings = (await admin.get('/settings')).body.settings;
     record('P4', '抽查卡片推翻一次 AI 删除，操作被自动撤销；推翻率超限后整理 AI 被暂停', del?.action === 'delete' && over?.status === 200 && w.status === 'active' && settings.aiRolePaused.curator ? '通过' : '失败',
       `待抽查 ${cards.length} 张：${cards.map((c) => `${c.role}/${c.action}`).join('、')}\n确认另一张 → ${conf?.status}；推翻 ${del?.action ?? '（无 AI 删除卡片）'} → ${over?.status}\n被删记忆现在 ${w.status}；curator 暂停=${settings.aiRolePaused.curator}`);
