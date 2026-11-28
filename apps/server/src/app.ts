@@ -7,6 +7,8 @@ import { registerAuthRoutes } from './auth/routes';
 import { registerCatalogRoutes } from './catalog/routes';
 import { registerEventRoutes } from './events/routes';
 import { registerCuratorRoutes } from './curator/routes';
+import { registerSpotCheckRoutes } from './spotcheck/routes';
+import { wireSpotChecks } from './spotcheck/sample';
 import { HttpError } from './http/errors';
 import { registerMemberRoutes } from './members/routes';
 import { registerMemoryRoutes } from './memories/routes';
@@ -32,6 +34,8 @@ export interface AppDeps {
   publicUrl: string;
   /** 模型注册表；未提供时模型相关功能视为未配置。 */
   models?: ModelRegistry;
+  /** 抽查抽样用的随机数（测试注入）；默认 Math.random。 */
+  random?: () => number;
 }
 
 export type AppEnv = {
@@ -85,11 +89,13 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   registerApproveRoutes(app);
   registerEventRoutes(app);
   registerCuratorRoutes(app);
+  registerSpotCheckRoutes(app);
   registerSocialRoutes(app);
   registerReadRoutes(app);
   registerStatsRoutes(app);
   registerSyncRoutes(app);
   wireMemoryNotifications(deps.db, deps.now);
+  wireSpotChecks(deps.db, () => (deps.random ?? Math.random)());
 
   // AI 恢复后处理暂停期间排队的提交
   onAiResumed(deps.db, () => {

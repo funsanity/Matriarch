@@ -20,6 +20,13 @@ export interface AuditEntry {
   undoneBy: Actor | null;
 }
 
+const auditListeners = new WeakMap<Database, ((e: AuditEntry) => void)[]>();
+
+/** 每写一条审计后回调（抽查抽样用）；在同一事务内执行。 */
+export function onAudit(db: Database, fn: (e: AuditEntry) => void): void {
+  auditListeners.set(db, [...(auditListeners.get(db) ?? []), fn]);
+}
+
 export function audit(
   db: Database,
   entry: { actor: Actor; action: string; target: Id; before: unknown; after: unknown },
@@ -30,6 +37,14 @@ export function audit(
     'insert into audit_log(id, at, actor, actor_kind, action, target, before, after) values (?, ?, ?, ?, ?, ?, ?, ?)',
     [id, now.toISOString(), json.str(entry.actor), entry.actor.kind, entry.action, entry.target, json.str(entry.before), json.str(entry.after)],
   );
+  const full: AuditEntry = { id, at: now.toISOString(), ...entry, undoneAt: null, undoneBy: null };
+  for (const fn of auditListeners.get(db) ?? []) {
+    try {
+      fn(full);
+    } catch (err) {
+      console.error('audit listener failed', err);
+    }
+  }
   return id;
 }
 

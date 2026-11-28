@@ -2,7 +2,7 @@ import type { ApprovalMode, Id, Member, Memory, MemoryType } from '@matriarch/sh
 import { hunkHashes } from '@matriarch/shared/fingerprint';
 import { isVerificationMissing } from '@matriarch/shared/verification';
 import type { AppDeps } from '../app';
-import { actorOf } from '../audit/log';
+import { actorOf, audit } from '../audit/log';
 import { getType } from '../catalog/types';
 import { raiseEvent } from '../events/service';
 import { httpError, HttpError } from '../http/errors';
@@ -10,6 +10,7 @@ import { appendToThread, getMemory, insertMemory, setStatus } from '../memories/
 import { ModelOutputError } from '../models/types';
 import { notify } from '../notify/deliver';
 import { assertAiAllowed } from '../settings/ai-guard';
+import { getSettings } from '../settings/store';
 import { deleteDraft, loadDraft, type Candidate } from './generate';
 import { reviewCandidate, type ReviewResult } from './review';
 
@@ -80,6 +81,14 @@ export async function shareDraft(deps: AppDeps, actor: Member, draftId: Id, edit
     expiresAt: expiresAtFor(final, now),
     threadId: null,
   }, actorOf(actor), now);
+  // 审查结论（AI 决定）单独记一条可撤销审计，进入抽查抽样
+  audit(db, {
+    actor: { kind: 'system-ai', role: 'reviewer' },
+    action: 'review-pass',
+    target: memory.id,
+    before: null,
+    after: { status: memory.status, score: review.score, threshold: final.threshold, comments: review.comments, types: { author: authorType.name, generated: generatedType?.name ?? null, review: reviewType.name } },
+  }, now);
   for (const h of hunks) db.run('insert into hunk_hashes(project_id, hash, memory_id) values (?, ?, ?) on conflict do nothing', [draft.projectId, h, memory.id]);
   if (opts.appendTo) {
     const target = getMemory(db, opts.appendTo);
@@ -90,7 +99,8 @@ export async function shareDraft(deps: AppDeps, actor: Member, draftId: Id, edit
   }
   deleteDraft(db, draftId);
 
-  if (final.approval === 'auto') {
+  const paused = getSettings(db).aiRolePaused;
+  if (final.approval === 'auto' && !paused.reviewer && !paused['type-policy']) {
     try {
       assertAiAllowed(db, { kind: 'system-ai', role: 'type-policy' }, 'auto-activate', now);
       setStatus(db, memory.id, 'active', { kind: 'system-ai', role: 'type-policy' }, now, { action: 'auto-activate', approvedBy: 'system:type-policy' });
