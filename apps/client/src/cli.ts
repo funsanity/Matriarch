@@ -2,7 +2,7 @@
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { Api, ApiError, ApiUnavailable } from './api/client';
-import { bindingDirFor, resolveBinding, writeBinding } from './config/binding';
+import { bindingDirFor, readBindingFile, resolveBinding, writeBinding } from './config/binding';
 import { matriarchHome } from './config/home';
 import { getProfile, loadProfiles, saveProfile } from './config/profiles';
 
@@ -31,6 +31,8 @@ const HELP = `用法：matriarch <命令>
   personal [share <文件>]                                     个人记忆（仅本机）
   inbox [save <消息ID>]                                       消息中心；退回的候选可存为个人记忆
   submit-diff --base <sha> --head <sha>                       CI 兜底提交（环境变量档案）
+  install claude|codex [--as <档案名>] [--project <代码>]     在项目级配置中接入 Agent 工具（MCP、hook、入口规则）
+  uninstall claude|codex                                      移除接入
   mcp                                                         启动 MCP 服务（stdio，供 Agent 工具调用）`;
 
 function opts(args: string[], spec: Record<string, { type: 'string' | 'boolean' }>) {
@@ -191,6 +193,52 @@ const commands: Record<string, Command> = {
     if (items.length === 0) io.out('没有消息。');
     for (const n of items.slice(-30).reverse()) io.out(`${n.id}\t${n.createdAt.slice(0, 16)}\t${n.kind}\t${n.payload?.title ?? n.payload?.candidate?.title ?? n.payload?.command ?? ''}`);
     return 0;
+  },
+
+  async install(args, io) {
+    const tool = args[0];
+    if (tool !== 'claude' && tool !== 'codex') {
+      io.err('用法：matriarch install claude|codex [--as <档案名>] [--project <代码>]');
+      return 2;
+    }
+    const o = opts(args.slice(1), { as: { type: 'string' }, project: { type: 'string' } });
+    const repoRoot = bindingDirFor(io.cwd);
+    const existing = readBindingFile(repoRoot);
+    const project = typeof o.project === 'string' ? o.project : existing?.project;
+    const profile = typeof o.as === 'string' ? o.as : existing?.profile;
+    if (!project || !profile) {
+      io.err('需要 --project 与 --as（或先用 matriarch bind 绑定）');
+      return 2;
+    }
+    try {
+      writeBinding(repoRoot, { project, profile });
+      const files = tool === 'claude' ? (await import('./install/claude')).installClaude(repoRoot) : (await import('./install/codex')).installCodex(repoRoot);
+      io.out(`已接入 ${tool}（项目 ${project}，身份 ${profile}）：.matriarch.json、${files.join('、')}`);
+      if (!getProfile(profile)) io.out(`注意：档案「${profile}」尚未保存，用 matriarch profile add 保存后生效。`);
+      if (tool === 'codex') io.out('Codex 只对受信任的项目加载 .codex/config.toml：首次在本项目打开 Codex 时选择信任；或单次运行时附加 .matriarch/codex-flags.txt 中的参数。');
+      return 0;
+    } catch (err) {
+      io.err(`接入失败：${describeError(err)}`);
+      return 1;
+    }
+  },
+
+  async uninstall(args, io) {
+    const tool = args[0];
+    if (tool !== 'claude' && tool !== 'codex') {
+      io.err('用法：matriarch uninstall claude|codex');
+      return 2;
+    }
+    const repoRoot = bindingDirFor(io.cwd);
+    try {
+      if (tool === 'claude') (await import('./install/claude')).uninstallClaude(repoRoot);
+      else (await import('./install/codex')).uninstallCodex(repoRoot);
+      io.out(`已移除 ${tool} 接入（.matriarch.json 保留）`);
+      return 0;
+    } catch (err) {
+      io.err(`移除失败：${describeError(err)}`);
+      return 1;
+    }
   },
 
   async hook(args) {

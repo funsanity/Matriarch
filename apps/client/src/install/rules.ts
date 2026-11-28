@@ -1,0 +1,148 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+
+/** 设计 §14.6 入口规则原文。 */
+export const RULE_TEXT =
+  '开始任务前，先用 `list_favorites` 看收藏，再用 `search_memory` 查相关记忆；只对相关条目调用 `get_memory`；用过的记忆用 `feedback_memory` 反馈；踩坑并解决、且已验证后，用 `capture_memory` 记录（附试错过程、报错原文与验证结果）。';
+
+export const BLOCK_BEGIN = '<!-- matriarch:begin -->';
+export const BLOCK_END = '<!-- matriarch:end -->';
+export const TOML_BEGIN = '# matriarch:begin';
+export const TOML_END = '# matriarch:end';
+
+/** hook 进程超时（秒）：内部预算 1.2 秒 + 启动。 */
+export const HOOK_TIMEOUT_S = 5;
+
+/** 当前 matriarch 可执行命令：编译产物 → 自身；bun 跑源码 → bun + cli.ts；MATRIARCH_BIN 可覆盖。 */
+export function matriarchCommand(): string[] {
+  if (process.env.MATRIARCH_BIN) return [process.env.MATRIARCH_BIN];
+  if (basename(process.execPath).startsWith('bun')) return [process.execPath, resolve(import.meta.dir, '../cli.ts')];
+  return [process.execPath];
+}
+
+export function shellQuote(s: string): string {
+  return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+export function hookCommand(tool: 'claude' | 'codex', event: string): string {
+  return [...matriarchCommand(), 'hook', tool, event].map(shellQuote).join(' ');
+}
+
+/** 插入或替换标记块；块外内容不动。 */
+export function upsertBlock(text: string | null, inner: string, begin = BLOCK_BEGIN, end = BLOCK_END): string {
+  const block = `${begin}\n${inner}\n${end}`;
+  const i = text?.indexOf(begin) ?? -1;
+  const j = i === -1 ? -1 : text!.indexOf(end, i);
+  if (text && i !== -1 && j !== -1) return text.slice(0, i) + block + text.slice(j + end.length);
+  if (!text) return `${block}\n`;
+  return `${text}${text.endsWith('\n') ? '\n' : '\n\n'}${block}\n`;
+}
+
+/** 移除标记块及安装时补的空行。 */
+export function removeBlock(text: string, begin = BLOCK_BEGIN, end = BLOCK_END): string {
+  const i = text.indexOf(begin);
+  const j = i === -1 ? -1 : text.indexOf(end, i);
+  if (i === -1 || j === -1) return text;
+  let head = text.slice(0, i);
+  let tail = text.slice(j + end.length);
+  if (tail.startsWith('\n')) tail = tail.slice(1);
+  if (!tail && head.endsWith('\n\n')) head = head.slice(0, -1);
+  return head + tail;
+}
+
+// ---- 安装状态：记录被改文件的原文，卸载时若只剩我们的改动则逐字节恢复 ----
+
+const STATE_DIR = '.matriarch';
+const STATE_FILE = 'install-state.json';
+type State = Record<string, { existed: boolean; original?: string }>;
+
+function statePath(repoRoot: string): string {
+  return join(repoRoot, STATE_DIR, STATE_FILE);
+}
+
+function loadState(repoRoot: string): State {
+  try {
+    return JSON.parse(readFileSync(statePath(repoRoot), 'utf8')) as State;
+  } catch {
+    return {};
+  }
+}
+
+function saveState(repoRoot: string, s: State): void {
+  if (Object.keys(s).length === 0) {
+    rmSync(statePath(repoRoot), { force: true });
+    removeDirIfEmpty(join(repoRoot, STATE_DIR));
+    return;
+  }
+  mkdirSync(join(repoRoot, STATE_DIR), { recursive: true });
+  writeFileSync(statePath(repoRoot), JSON.stringify(s, null, 2));
+}
+
+export function removeDirIfEmpty(dir: string): void {
+  try {
+    if (readdirSync(dir).length === 0) rmdirSync(dir);
+  } catch {
+    // 不存在或非空
+  }
+}
+
+export function readText(repoRoot: string, rel: string): string | null {
+  const p = join(repoRoot, rel);
+  return existsSync(p) ? readFileSync(p, 'utf8') : null;
+}
+
+/** 写入受管理文件；首次写入前记录原文。 */
+export function writeManaged(repoRoot: string, rel: string, content: string): void {
+  const s = loadState(repoRoot);
+  if (!s[rel]) {
+    const cur = readText(repoRoot, rel);
+    s[rel] = cur === null ? { existed: false } : { existed: true, original: cur };
+    saveState(repoRoot, s);
+  }
+  const p = join(repoRoot, rel);
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, content);
+}
+
+/**
+ * 卸载受管理文件：strip 去掉我们的改动（返回 null 表示什么都不剩）；
+ * 结果与原文等价时写回原文（逐字节），文件原本不存在且已空则删除。
+ */
+export function restoreManaged(repoRoot: string, rel: string, strip: (cur: string) => string | null, same: (a: string, b: string) => boolean): void {
+  const s = loadState(repoRoot);
+  const entry = s[rel];
+  const cur = readText(repoRoot, rel);
+  const p = join(repoRoot, rel);
+  if (cur !== null) {
+    const stripped = strip(cur);
+    if (entry?.existed && stripped !== null && same(stripped, entry.original!)) writeFileSync(p, entry.original!);
+    else if (stripped === null || (!entry?.existed && stripped.trim() === '')) {
+      if (entry?.existed) writeFileSync(p, '');
+      else {
+        rmSync(p, { force: true });
+        removeDirIfEmpty(dirname(p));
+      }
+    } else writeFileSync(p, stripped);
+  }
+  delete s[rel];
+  saveState(repoRoot, s);
+}
+
+export const sameText = (a: string, b: string) => a.trimEnd() === b.trimEnd();
+
+export function sameJson(a: string, b: string): boolean {
+  try {
+    return Bun.deepEquals(JSON.parse(a), JSON.parse(b));
+  } catch {
+    return false;
+  }
+}
+
+/** 入口规则块（Markdown）。 */
+export function installRules(repoRoot: string, rel: string): void {
+  writeManaged(repoRoot, rel, upsertBlock(readText(repoRoot, rel), RULE_TEXT));
+}
+
+export function uninstallRules(repoRoot: string, rel: string): void {
+  restoreManaged(repoRoot, rel, (cur) => removeBlock(cur), sameText);
+}

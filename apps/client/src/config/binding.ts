@@ -26,7 +26,7 @@ export function findUp(start: string, name: string): string | null {
   }
 }
 
-function readBindingFile(dir: string): BindingFile | null {
+export function readBindingFile(dir: string): BindingFile | null {
   try {
     const raw = JSON.parse(readFileSync(join(dir, BINDING_FILE), 'utf8'));
     if (typeof raw?.project === 'string' && typeof raw?.profile === 'string' && raw.project && raw.profile) return { project: raw.project, profile: raw.profile };
