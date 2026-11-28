@@ -1,8 +1,11 @@
 import type { Database } from 'bun:sqlite';
 import { z } from 'zod';
-import type { AiRole, Id, WeeklyBrief } from '@matriarch/shared/types';
+import { can } from '@matriarch/shared/permissions';
+import type { AiRole, Id, Member, WeeklyBrief } from '@matriarch/shared/types';
 import type { AppDeps } from '../app';
 import { json, newId } from '../db';
+import { projectRoleOf } from '../members/repo';
+import { getMemory } from '../memories/store';
 import { callJson } from '../models/json';
 import { getNotificationConfig } from '../notify/config';
 import { notify } from '../notify/deliver';
@@ -175,6 +178,29 @@ function allMaintainers(db: Database): Id[] {
   ).all() as { id: Id }[]).map((r) => r.id);
 }
 
+/** 通知里的摘要：只有统计数字，不带记忆标题（收件的维护者未必能读所有项目）。 */
+export function statsSummary(st: BriefStats): string {
+  const net = st.netReduction >= 0 ? `净减少 ${st.netReduction} 条` : `净增加 ${-st.netReduction} 条`;
+  return `${st.week}：避坑 ${st.avoided} 次，漏召回 ${st.missed} 次，${net}；待确认整理建议 ${st.pendingProposals} 条，待处理抽查 ${st.pendingSpotChecks} 张。`;
+}
+
+/**
+ * 按读者过滤简报（M1）：管理员看原文；其他人（维护者）的"最有用"去掉其无权读取的项目里的记忆，
+ * 有被去掉的条目时正文换成按过滤后统计生成的模板（AI 正文基于全团队统计，可能提到这些标题）。
+ */
+export function briefForReader(db: Database, me: Member, brief: WeeklyBrief): WeeklyBrief {
+  if (me.isAdmin) return brief;
+  const st = brief.stats as BriefStats;
+  const top = st.topUseful ?? [];
+  const readable = top.filter((t) => {
+    const m = getMemory(db, t.id);
+    return !!m && can(me, 'memory.read', projectRoleOf(db, me.id, m.projectId));
+  });
+  if (readable.length === top.length) return brief;
+  const stats = { ...st, topUseful: readable };
+  return { ...brief, stats, text: templateText(stats) };
+}
+
 /** 通知里展示的摘要：简报正文去掉 Markdown 标记后的前 120 字。 */
 export function briefSummary(text: string, max = 120): string {
   const flat = text.replace(/^#+\s*/gm, '').replace(/[*_`>]/g, '').replace(/\s+/g, ' ').trim();
@@ -186,7 +212,7 @@ function notifyBrief(db: Database, brief: WeeklyBrief, now: Date): void {
   const extra = cfg.recipients.includes('maintainers') ? allMaintainers(db) : [];
   const st = brief.stats as BriefStats;
   notify(db, 'weekly-brief', {
-    payload: { briefId: brief.id, week: brief.week, avoided: st.avoided, missed: st.missed, netReduction: st.netReduction, summary: briefSummary(brief.text) },
+    payload: { briefId: brief.id, week: brief.week, avoided: st.avoided, missed: st.missed, netReduction: st.netReduction, summary: briefSummary(statsSummary(st)) },
     extraRecipients: extra,
   }, now);
 }
