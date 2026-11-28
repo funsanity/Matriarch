@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { gitOut } from '../check/git';
+import { managedPaths } from '../install/rules';
 
 export type DiffScope = { kind: 'uncommitted' } | { kind: 'commit'; sha?: string } | { kind: 'range'; from: string; to: string };
 
@@ -36,6 +37,19 @@ export function capDiff(diff: string, max = DIFF_MAX_BYTES): string {
   const cut = Buffer.from(diff).subarray(0, max).toString('utf8');
   const lastFile = cut.lastIndexOf('\ndiff --git ');
   return `${lastFile > 0 ? cut.slice(0, lastFile + 1) : cut}\n# [客户端已截断：diff 超过 ${Math.round(max / 1024 / 1024)} MB]\n`;
+}
+
+/** 去掉 matriarch 安装写入的工具配置（.mcp.json、CLAUDE.md 规则块等）与 .matriarch/ 下文件的 diff 段：它们不是这次经验的一部分。 */
+export function withoutManaged(diff: string, repoRoot: string): string {
+  const { files, dirPrefix } = managedPaths(repoRoot);
+  const skip = (path: string) => files.has(path) || path.startsWith(dirPrefix);
+  return diff
+    .split(/(?=^diff --git )/m)
+    .filter((part) => {
+      const m = /^diff --git a\/(.+?) b\/(.+)$/m.exec(part);
+      return !m || !(skip(m[1]!) && skip(m[2]!));
+    })
+    .join('');
 }
 
 function untrackedDiff(repoRoot: string): string {
@@ -80,7 +94,7 @@ export function commitsIn(repoRoot: string, revArgs: string[]): CommitInfo[] {
 export function collectDiff(repoRoot: string, scope: DiffScope): { diff: string; commits: CommitInfo[] } {
   if (scope.kind === 'uncommitted') {
     const tracked = gitOut(repoRoot, ['diff', '--no-color', 'HEAD'], GIT_TIMEOUT, false) ?? gitOut(repoRoot, ['diff', '--no-color', '--cached'], GIT_TIMEOUT, false) ?? '';
-    return { diff: capDiff(tracked + untrackedDiff(repoRoot)), commits: [] };
+    return { diff: capDiff(withoutManaged(tracked + untrackedDiff(repoRoot), repoRoot)), commits: [] };
   }
   if (scopeError(scope)) return { diff: '', commits: [] };
   if (scope.kind === 'commit') {

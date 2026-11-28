@@ -5,6 +5,7 @@ import { installModels } from '../../server/test/pipeline-helpers';
 import type { TestServer } from '../../server/test/helpers';
 import { parseScope } from '../src/capture/capture-cmd';
 import { collectDiff, isSafeRef, scopeError } from '../src/capture/git';
+import { writeManaged } from '../src/install/rules';
 import { claudeProjectDirName, listSessions, readSessionExcerpt, EXCERPT_MAX_BYTES } from '../src/capture/sessions';
 import { main } from '../src/cli';
 import { serverWithAgent, tempHome } from './local-helpers';
@@ -71,6 +72,20 @@ test('三种 diff 范围收集正确', () => {
   expect(range.diff).toContain('+export const b = 1;');
   expect(range.commits.map((c) => c.message)).toEqual(['add b', 'bump a']);
   expect(collectDiff(t.repo, { kind: 'range', from: '$(rm -rf /)', to: c2 }).diff).toBe('');
+});
+
+test('未提交 diff 不含 matriarch 安装写入的工具配置（.mcp.json、CLAUDE.md 等）与 .matriarch/ 目录', () => {
+  initRepo();
+  writeFileSync(join(t.repo, 'CLAUDE.md'), '# 项目说明\n');
+  git('add', '.');
+  git('commit', '-qm', 'docs');
+  writeManaged(t.repo, '.mcp.json', '{"mcpServers":{}}\n');
+  writeManaged(t.repo, 'CLAUDE.md', '# 项目说明\n\n<!-- matriarch:begin -->\n规则\n<!-- matriarch:end -->\n');
+  writeManaged(t.repo, '.claude/settings.local.json', '{}\n');
+  writeFileSync(join(t.repo, 'src/a.ts'), 'export const a = 42;\n');
+  const un = collectDiff(t.repo, { kind: 'uncommitted' });
+  expect(un.diff).toContain('+export const a = 42;');
+  for (const f of ['.mcp.json', 'CLAUDE.md', '.claude/settings.local.json', '.matriarch/']) expect(un.diff).not.toContain(`b/${f}`);
 });
 
 test('以 - 开头的 git ref 被拒绝（不会被 git 当成选项）', async () => {

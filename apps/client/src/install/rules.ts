@@ -93,6 +93,11 @@ function saveState(repoRoot: string, s: State): void {
   writeFileSync(statePath(repoRoot), JSON.stringify(s, null, 2));
 }
 
+/** 安装写入过的文件（相对仓库根）与状态目录前缀：抓取经验时这些工具配置不算改动。 */
+export function managedPaths(repoRoot: string): { files: Set<string>; dirPrefix: string } {
+  return { files: new Set(Object.keys(loadState(repoRoot))), dirPrefix: `${STATE_DIR}/` };
+}
+
 export function removeDirIfEmpty(dir: string): void {
   try {
     if (readdirSync(dir).length === 0) rmdirSync(dir);

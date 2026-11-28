@@ -112,8 +112,10 @@ try {
   const foreign = gitRead(['-C', intr, 'rev-parse', 'HEAD']);
   // 下一次变更：维护者改标题
   const alice = http(server, (await http(server).post('/auth/login', { name: 'alice', password: 'pw-alice' })).body.token);
-  const cur = await mem(m1!.id);
-  const edit = await alice.patch(`/memories/${m1!.id}`, { baseVersion: cur.version, patch: { title: `${cur.title}（已复核）` } });
+  // 没抓到记忆时改预置记忆，保证 Q2 仍能独立验证
+  const target = m1?.id ?? purgeId;
+  const cur = await mem(target);
+  const edit = await alice.patch(`/memories/${target}`, { baseVersion: cur.version, patch: { title: `${cur.title}（已复核）` } });
   if (edit.status !== 200) throw new Error(`维护者修改记忆失败 ${edit.status} ${JSON.stringify(edit.body)}`);
   const failed = await R.waitFor(async () => ((await admin.get(`/events?project=${game}&type=mirror-failed&open=all`)).body.events ?? []) as any[], (xs) => xs.length > 0, MIN, 1000);
   const status = (await admin.get(`/projects/${game}/mirror`)).body.status;
