@@ -78,6 +78,16 @@ function writeClaudeSession(id: string, lines: unknown[]) {
   writeFileSync(join(dir, `${id}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n'));
 }
 
+test('提交说明保留正文（排查过程与验证通常写在正文里），不只是标题行', () => {
+  initRepo();
+  writeFileSync(join(t.repo, 'src/ship.ts'), 'export const free = (c: number) => c >= 9900;\n');
+  git('add', '.');
+  git('commit', '-qm', 'fix(shipping): 99.00 仍收运费\n\n原因：浮点累加得到 98.99999999999999。\n验证：bun test 全部通过（E_SHIPPING 用例）。');
+  const { commits } = collectDiff(t.repo, { kind: 'commit' });
+  expect(commits[0]!.message).toBe('fix(shipping): 99.00 仍收运费\n\n原因：浮点累加得到 98.99999999999999。\n验证：bun test 全部通过（E_SHIPPING 用例）。');
+  expect(commits[0]!.changedLines).toBe(1);
+});
+
 test('Claude 会话：列出并提取摘录，剔除系统内容与思考', () => {
   writeClaudeSession('s1', [
     { type: 'permission-mode', permissionMode: 'default', sessionId: 's1' },

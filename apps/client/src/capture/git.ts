@@ -46,19 +46,20 @@ function untrackedDiff(repoRoot: string): string {
   return parts.join('');
 }
 
+/** 每条提交：\x1e 开头，sha\0邮箱\0完整说明（标题 + 正文，排查过程与验证常写在正文里）\x1f，随后是 numstat 行。 */
 function commitsIn(repoRoot: string, revArgs: string[]): CommitInfo[] {
-  const out = gitOut(repoRoot, ['log', '--no-color', '--numstat', '--format=@@@%H%x00%ae%x00%s', ...revArgs], GIT_TIMEOUT);
+  const out = gitOut(repoRoot, ['log', '--no-color', '--numstat', '--format=%x1e%H%x00%ae%x00%B%x1f', ...revArgs], GIT_TIMEOUT);
   if (!out) return [];
   const commits: CommitInfo[] = [];
-  for (const block of out.split('@@@').filter(Boolean)) {
-    const [head, ...stat] = block.split('\n');
-    const [sha, authorEmail, message] = head!.split('\0');
+  for (const block of out.split('\x1e').filter((b) => b.trim())) {
+    const end = block.indexOf('\x1f');
+    const [sha, authorEmail, ...rest] = (end === -1 ? block : block.slice(0, end)).split('\0');
     let changedLines = 0;
-    for (const line of stat) {
+    for (const line of (end === -1 ? '' : block.slice(end + 1)).split('\n')) {
       const [add, del] = line.split('\t');
       changedLines += (Number(add) || 0) + (Number(del) || 0);
     }
-    commits.push({ sha: sha!, authorEmail: authorEmail ?? '', message: message ?? '', changedLines });
+    commits.push({ sha: sha!.trim(), authorEmail: authorEmail ?? '', message: rest.join('\0').trim(), changedLines });
   }
   return commits;
 }
