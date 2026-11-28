@@ -658,5 +658,16 @@
   "ev.type.pit-recurred": "坑复发",
   "ev.type.mirror-failed": "镜像推送失败",
   "notif.kind.pit-recurred": "坑复发",
-  "inbox.kind.pit-recurred": "坑复发"
+  "inbox.kind.pit-recurred": "坑复发",
+  "nav.ruleHits": "规则命中",
+  "ruleHits.title": "检查规则命中（坑复发）",
+  "ruleHits.hint": "员工端与 CI 用记忆附带的检查规则检出的踩坑写法。确属误报的标出来：同一位置之后不再提示、不再上报，误报多的规则会在复审中被改写或去掉。",
+  "ruleHits.empty": "还没有规则命中。",
+  "ruleHits.memory": "记忆",
+  "ruleHits.location": "位置",
+  "ruleHits.excerpt": "代码",
+  "ruleHits.at": "时间",
+  "ruleHits.fp": "已标误报",
+  "ruleHits.markFp": "标为误报",
+  "ruleHits.marked": "已标为误报"
 }

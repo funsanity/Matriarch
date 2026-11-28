@@ -3,7 +3,10 @@ import { z } from 'zod';
 import type { Memory, RecallEntry } from '@matriarch/shared/types';
 import { ApiError, ApiUnavailable, MODEL_CALL_TIMEOUT_MS } from '../api/client';
 import { collectDiff, scopeError, type DiffScope } from '../capture/git';
+import { isAbsolute } from 'node:path';
+import { toRepoPath } from '@matriarch/shared/triggers';
 import { checkEvidence } from '../check/evidence';
+import { reportFalsePositive } from '../check/rules';
 import { checkVersions } from '../check/versions';
 import { cachedMemory, cacheMemory } from '../local/cache';
 import { enqueue } from '../local/queue';
@@ -167,6 +170,22 @@ export function registerMemberTools(server: McpServer, s: McpSession): void {
       return ok('已记录反馈，谢谢。');
     } catch (err) {
       return fail(explain(err));
+    }
+  });
+
+  server.registerTool('report_rule_false_positive', {
+    description: '检查规则误报：护栏提示"这段写法正是…里的坑"、但那处代码其实没有问题时调用。之后这个位置不再提示、不再上报；误报多的规则会在复审中被改写或去掉。',
+    inputSchema: { id: z.string().min(1).max(100).describe('记忆 id'), file: z.string().min(1).max(500).describe('提示里的文件（仓库相对路径）'), line: z.number().int().min(1) },
+  }, async ({ id, file, line }) => {
+    const rel = isAbsolute(file) ? toRepoPath(file, s.binding.repoRoot) : file.replace(/\\/g, '/').replace(/^\.\//, '');
+    if (!rel) return fail('文件不在本仓库内');
+    try {
+      const { marked } = await reportFalsePositive(s.api, s.binding, { memoryId: id, file: rel, line });
+      return ok(marked ? '已标为误报，谢谢。这个位置之后不再提示。' : '已在本机记为误报（服务端还没有这处命中的记录）；这个位置之后不再提示。');
+    } catch (err) {
+      const fb = fallbackNote(err);
+      if (fb === null) return fail(explain(err));
+      return ok('已在本机记为误报；服务端暂不可用，这个位置之后不再提示。');
     }
   });
 

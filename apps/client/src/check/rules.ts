@@ -6,7 +6,8 @@ import { toRepoPath } from '@matriarch/shared/triggers';
 import type { Binding } from '../config/binding';
 import { homePath } from '../config/home';
 import { readJson, safeName, writeJson } from '../local/fs';
-import { enqueue } from '../local/queue';
+import type { Api } from '../api/client';
+import { enqueue, flushQueue } from '../local/queue';
 import type { RecallIndex } from '../local/recall-index';
 import { gitOut } from './git';
 
@@ -165,6 +166,25 @@ export function reportHits(binding: Binding, hits: RuleHit[], now: Date = new Da
   }
   writeJson(file, seen);
   return n;
+}
+
+interface ServerHit { id: Id; file: string; line: number; excerpt: string; falsePositive: boolean }
+
+/**
+ * 标记误报（MCP report_rule_false_positive 与本地网页共用）：先记在本机（之后不再提示、不再上报这个位置），
+ * 再把待传的上报传上去，在服务端找到同一位置的命中并标为误报（计入规则的误报统计）。
+ * hitId 给出时只标这一条。服务端不可达时只记本机，返回 marked=0。
+ */
+export async function reportFalsePositive(api: Api, binding: Binding, x: { memoryId: Id; file: string; line: number; hitId?: Id; excerpt?: string }): Promise<{ marked: number }> {
+  markLocalFalsePositive(binding.project, { memoryId: x.memoryId, file: x.file, line: x.line, excerpt: x.excerpt ?? '' });
+  await flushQueue(api, binding.profile.name).catch(() => undefined);
+  const { hits } = await api.get<{ hits: ServerHit[] }>(`/memories/${encodeURIComponent(x.memoryId)}/rule-hits`);
+  const targets = hits.filter((h) => !h.falsePositive && (x.hitId ? h.id === x.hitId : h.file === x.file && h.line === x.line));
+  for (const h of targets) {
+    await api.post(`/memories/${encodeURIComponent(x.memoryId)}/rule-hits/${encodeURIComponent(h.id)}/false-positive`);
+    if (h.excerpt) markLocalFalsePositive(binding.project, { memoryId: x.memoryId, file: h.file, line: h.line, excerpt: h.excerpt });
+  }
+  return { marked: targets.length };
 }
 
 /** 护栏文本：每处一行。 */

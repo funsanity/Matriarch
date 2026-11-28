@@ -11,6 +11,7 @@ import { MyMemories } from './pages/MyMemories';
 import { Personal } from './pages/Personal';
 import { ProjectMemories } from './pages/ProjectMemories';
 import { Reads } from './pages/Reads';
+import { RuleHits } from './pages/RuleHits';
 import { Search } from './pages/Search';
 
 export interface LocalContextInfo {
@@ -58,6 +59,7 @@ function pages(t: (k: string) => string, s: LocalSession): { key: string; path: 
     { key: 'project', path: '/project', label: t('nav.projectMemories'), group: team, render: () => <ProjectMemories /> },
     { key: 'search', path: '/search', label: t('nav.search'), group: team, render: () => <Search /> },
     { key: 'reads', path: '/reads', label: t('nav.reads'), group: team, render: () => <Reads /> },
+    { key: 'rule-hits', path: '/rule-hits', label: t('nav.ruleHits'), group: team, render: () => <RuleHits /> },
   ];
 }
 

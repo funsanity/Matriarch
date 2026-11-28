@@ -177,6 +177,18 @@ test('收件箱：升级为团队标准显示来源并跳到新标准；被推�
 
 const detail = (m: unknown) => ({ memory: m, thread: [], likes: { total: 0, inherited: 0, likers: [] }, feedback: { useful: 0, useless: 0, wrong: 0 }, favorite: false });
 
+test('规则命中页：列出命中，标为误报走本机接口（同时记本机）', async () => {
+  const hits = [
+    { id: 'H1', memoryId: 'M1', memoryTitle: '金额用整数分', file: 'src/pay.ts', line: 2, excerpt: 'a.toFixed(2)', falsePositive: false, createdAt: '2026-11-29T10:00:00Z' },
+    { id: 'H2', memoryId: 'M1', memoryTitle: '金额用整数分', file: 'src/b.ts', line: 5, excerpt: 'b.toFixed(2)', falsePositive: true, createdAt: '2026-11-29T09:00:00Z' },
+  ];
+  const stub = renderAt('/rule-hits', { server: { 'GET /rule-hits': { hits } }, local: { 'POST /rule-hits/false-positive': { marked: 1 } } });
+  expect(await screen().findByText('src/pay.ts:2')).toBeTruthy();
+  expect(screen().getByText('已标误报')).toBeTruthy();
+  fireEvent.click(screen().getByRole('button', { name: '标为误报' }));
+  await waitFor(() => expect(stub.localCalls).toContain('local POST /rule-hits/false-positive'));
+});
+
 test('记忆详情显示健康分与分项；健康分为空时不显示', async () => {
   const healthy = { ...memory, health: 72, healthParts: { review: 80, usage: 60, evidence: 100, freshness: 50 } };
   renderAt('/project?id=M1', { server: { 'GET /memories/M1': detail(healthy) } });

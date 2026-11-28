@@ -658,5 +658,16 @@
   "ev.type.pit-recurred": "Pit recurred",
   "ev.type.mirror-failed": "Mirror push failed",
   "notif.kind.pit-recurred": "Pit recurred",
-  "inbox.kind.pit-recurred": "Pit recurred"
+  "inbox.kind.pit-recurred": "Pit recurred",
+  "nav.ruleHits": "Rule hits",
+  "ruleHits.title": "Check rule hits (recurring pits)",
+  "ruleHits.hint": "Pitfall patterns detected locally and in CI by the check rules attached to memories. Mark false positives: that spot will no longer be flagged or reported, and noisy rules get rewritten or removed during review.",
+  "ruleHits.empty": "No rule hits yet.",
+  "ruleHits.memory": "Memory",
+  "ruleHits.location": "Location",
+  "ruleHits.excerpt": "Code",
+  "ruleHits.at": "Time",
+  "ruleHits.fp": "Marked false positive",
+  "ruleHits.markFp": "Mark false positive",
+  "ruleHits.marked": "Marked as false positive"
 }

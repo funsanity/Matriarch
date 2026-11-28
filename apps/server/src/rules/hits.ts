@@ -51,3 +51,54 @@ export function reportRuleHit(db: Database, member: Member, m: Memory, hit: { fi
   raiseEvent(db, { type: 'pit-recurred', projectId: m.projectId, memoryId: m.id, payload: { file: hit.file, line: hit.line, excerpt, hitId: row.id, reportedBy: member.id } }, now);
   return { status: 'recorded', hitId: row.id };
 }
+
+// ---- 误报与统计 ----
+
+export interface RuleStats { hits: number; falsePositives: number; rate: number; since: string | null }
+
+/** 当前规则开始生效的时间：从最新版本往回找，规则与当前相同的最早一个连续版本的创建时间。 */
+export function ruleSince(db: Database, m: Memory): string | null {
+  if (!m.checkRule) return null;
+  const cur = JSON.stringify(m.checkRule);
+  const rows = db.query('select snapshot, created_at from memory_versions where memory_id = ? order by version desc').all(m.id) as { snapshot: string; created_at: string }[];
+  let since: string | null = null;
+  for (const r of rows) {
+    const rule = (JSON.parse(r.snapshot) as Memory).checkRule ?? null;
+    if (JSON.stringify(rule) !== cur) break;
+    since = r.created_at;
+  }
+  return since;
+}
+
+/** 当前规则生效以来的命中与误报统计（没有规则时全为 0）。 */
+export function ruleStats(db: Database, m: Memory): RuleStats {
+  if (!m.checkRule) return { hits: 0, falsePositives: 0, rate: 0, since: null };
+  const since = ruleSince(db, m);
+  const r = db.query('select count(*) n, coalesce(sum(false_positive), 0) fp from rule_hits where memory_id = ? and created_at >= ?').get(m.id, since ?? '') as { n: number; fp: number };
+  return { hits: r.n, falsePositives: r.fp, rate: r.n ? r.fp / r.n : 0, since };
+}
+
+/** 误报多的规则：误报 ≥ fpMin 且误报率 > fpRate（设置 rules）。 */
+export function isNoisyRule(stats: RuleStats, s: { fpMin: number; fpRate: number }): boolean {
+  return stats.falsePositives >= s.fpMin && stats.rate > s.fpRate;
+}
+
+export function listRuleHits(db: Database, memoryId: Id): RuleHitRow[] {
+  return (db.query('select * from rule_hits where memory_id = ? order by created_at desc limit 200').all(memoryId) as any[]).map(hitFromRow);
+}
+
+/** 项目里最近的规则命中（本地网页"规则命中"列表用），带记忆标题。 */
+export function listProjectRuleHits(db: Database, projectId: Id, limit = 200): (RuleHitRow & { memoryTitle: string })[] {
+  const rows = db.query(
+    `select h.*, m.title from rule_hits h join memories m on m.id = h.memory_id
+       where m.project_id = ? and m.status in ('active', 'pending') order by h.created_at desc limit ?`,
+  ).all(projectId, limit) as any[];
+  return rows.map((r) => ({ ...hitFromRow(r), memoryTitle: r.title }));
+}
+
+/** 标为误报；返回更新后的命中，不存在（或不属于该记忆）返回 null。 */
+export function markFalsePositive(db: Database, memoryId: Id, hitId: Id): RuleHitRow | null {
+  db.run('update rule_hits set false_positive = 1 where id = ? and memory_id = ?', [hitId, memoryId]);
+  const r = db.query('select * from rule_hits where id = ? and memory_id = ?').get(hitId, memoryId);
+  return r ? hitFromRow(r) : null;
+}

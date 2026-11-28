@@ -12,6 +12,13 @@ import { writeBinding } from '../src/config/binding';
 import { handleHook } from '../src/hooks/entry';
 import { RecallIndex } from '../src/local/recall-index';
 import { serverWithAgent, tempHome } from './local-helpers';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { reviewMemories } from '../../server/src/curator/review';
+import { createRun } from '../../server/src/curator/runs';
+import { patchSettings } from '../../server/src/settings/store';
+import { assess, installCurator } from '../../server/test/curator-helpers';
+import { createMcpServer } from '../src/mcp/server';
 
 const t = tempHome('rules');
 let s: TestServer | null = null;
@@ -177,4 +184,51 @@ test('matriarch check（已登录）检出后上报，服务端排队"坑复发"
   const run = ctx.s.db.query("select * from review_runs where kind = 'trigger' and memory_id = ?").get(m.id) as any;
   expect(JSON.parse(run.scope).reason).toBe('坑复发：src/pay.ts:2');
   expect(queued('event')).toHaveLength(0);
+});
+
+// ---- Task 6：误报与复审 ----
+
+async function mcp(binding: any) {
+  const server = await createMcpServer(binding, { timeoutMs: 2000, sessionKey: 'sess-test', tool: 'claude-code' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const c = new Client({ name: 'test', version: '1.0.0' });
+  await Promise.all([server.connect(a), c.connect(b)]);
+  return c;
+}
+
+test('MCP report_rule_false_positive：服务端命中标为误报，本机同一位置不再提示、不再上报', async () => {
+  const ctx = await serverWithAgent(t.repo);
+  s = ctx.s;
+  const m = insertMemory(ctx.s.db, { ...newMemory(ctx.s, ctx.projectId, { title: '金额用整数分' }), status: 'active', checkRule: RULE }, { kind: 'system-ai', role: 'reviewer' });
+  write('src/pay.ts', PAY);
+  const io = { cwd: t.repo, out: () => {}, err: () => {} };
+  expect(await main(['check', '--ci'], io)).toBe(1);
+  const c = await mcp(ctx.binding);
+  const r = await c.callTool({ name: 'report_rule_false_positive', arguments: { id: m.id, file: join(t.repo, 'src/pay.ts'), line: 2 } });
+  expect((r.content as any[])[0].text).toContain('已标为误报');
+  await c.close();
+  const hit = ctx.s.db.query('select * from rule_hits where memory_id = ?').get(m.id) as any;
+  expect(hit.false_positive).toBe(1);
+  const out: string[] = [];
+  expect(await main(['check', '--ci'], { ...io, out: (x: string) => out.push(x) })).toBe(0);
+  expect(out.join('\n')).toContain('未发现');
+  // hook 也不再提示
+  const guard = await hook('PostToolUse', { tool_name: 'Edit', tool_input: { file_path: join(t.repo, 'src/pay.ts') }, tool_response: {} });
+  expect(guard).toBe('');
+});
+
+test('整理 AI 用 update 去掉规则后，同步到员工端不再检出', async () => {
+  const ctx = await serverWithAgent(t.repo);
+  s = ctx.s;
+  const m = insertMemory(ctx.s.db, { ...newMemory(ctx.s, ctx.projectId, { title: '金额用整数分' }), status: 'active', checkRule: RULE }, { kind: 'system-ai', role: 'reviewer' });
+  write('src/pay.ts', PAY);
+  const io = { cwd: t.repo, out: () => {}, err: () => {} };
+  expect(await main(['check', '--ci'], io)).toBe(1);
+  patchSettings(ctx.s.db, { executionMode: 'direct' });
+  installCurator(ctx.s, (ids) => ({ assessments: assess(ids), suggestions: [{ kind: 'update', ids: [m.id], reason: '规则误报多', content: { checkRule: null } }] }));
+  await reviewMemories(ctx.s.deps, [m.id], createRun(ctx.s.db, 'manual', { reason: 'test' }, null, 1, new Date()));
+  const out: string[] = [];
+  expect(await main(['check', '--ci'], { ...io, out: (x: string) => out.push(x) })).toBe(0);
+  expect(out.join('\n')).toContain('没有检查规则');
+  expect(rulesFromIndex(RecallIndex.load('game'))).toEqual([]);
 });
