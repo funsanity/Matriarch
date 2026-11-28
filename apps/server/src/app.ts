@@ -8,6 +8,8 @@ import { registerCatalogRoutes } from './catalog/routes';
 import { HttpError } from './http/errors';
 import { registerMemberRoutes } from './members/routes';
 import { registerMemoryRoutes } from './memories/routes';
+import type { ModelRegistry } from './models/types';
+import { registerModelRoutes } from './models/routes';
 import { registerSearchRoutes } from './search/routes';
 import { registerSettingsRoutes } from './settings/routes';
 
@@ -15,6 +17,8 @@ export interface AppDeps {
   db: Database;
   now: () => Date;
   publicUrl: string;
+  /** 模型注册表；未提供时模型相关功能视为未配置。 */
+  models?: ModelRegistry;
 }
 
 export type AppEnv = {
@@ -54,6 +58,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   registerAuditRoutes(app);
   registerSearchRoutes(app);
   registerSettingsRoutes(app);
+  registerModelRoutes(app);
 
   app.notFound((c) => c.json({ code: 'NOT_FOUND', message: 'not found' }, 404));
   return app;

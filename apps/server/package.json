@@ -1,2 +1,13 @@
-{ "name": "@matriarch/server", "private": true, "type": "module",
-  "dependencies": { "@matriarch/shared": "workspace:*", "hono": "^4.6.0", "zod": "^3.25.0", "ulid": "^2.3.0" } }
+{
+  "name": "@matriarch/server",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "@matriarch/shared": "workspace:*",
+    "hono": "^4.6.0",
+    "openai": "^7.65.0",
+    "ulid": "^2.3.0",
+    "zod": "^3.25.0"
+  }
+}
