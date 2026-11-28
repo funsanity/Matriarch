@@ -185,3 +185,14 @@ test('生成阶段模型输出异常 → 产生 pipeline-failed 事件（stage=g
   const ev = ctx.s.db.query("select payload from events where type = 'pipeline-failed'").all() as { payload: string }[];
   expect(ev.map((e) => JSON.parse(e.payload).stage)).toEqual(['generate']);
 });
+
+test('审查说明：报错特征来自运行输出、diff 里通常看不到，不能因此扣分；审查请求单列报错特征并注明来源', async () => {
+  ctx = await pipelineServer();
+  const a = await ctx.human('A', 'member');
+  ctx.models.setGen({ ...genOutput(), triggers: { errorSignatures: ['E_ROUNDING: total mismatch'], keywords: ['toFixed'] } });
+  await ctx.capture(a.bot, { errorText: 'error: E_ROUNDING: total mismatch, expected 1.01 got 1.00' });
+  const req = ctx.models.rev.requests.at(-1)!;
+  expect(req.system).toContain('报错特征来自运行时输出');
+  expect(req.user).toContain('## 报错特征（来自运行输出，diff 中通常看不到）');
+  expect(req.user).toContain('E_ROUNDING: total mismatch');
+});

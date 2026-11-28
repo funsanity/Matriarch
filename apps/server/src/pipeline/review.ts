@@ -26,11 +26,11 @@ export const REVIEW_SYSTEM = `你是团队记忆系统的独立审查员。你�
 
 在满足前提的基础上按以下标准打 0–100 分：
 - 可复用性：别人以后会不会再遇到；显而易见或一次性的问题给低分。
-- 与证据一致：描述与 diff 是否吻合；与 diff 矛盾直接低分。
+- 与证据一致：描述与 diff 是否吻合；与 diff 矛盾直接低分。报错特征来自运行时输出（测试、日志、控制台），通常只出现在没被修改的测试或运行结果里，diff 中看不到属于正常情况，不能因此扣分；只判断它是否具体、与问题描述相符。
 - 准确性：根因与解决办法是否站得住。
 - 是否重复：与相似记忆讲的是同一件事且没有新信息时给低分，并在 comments 里说明。
 - 是否含敏感信息：含密钥、令牌、密码、个人信息时给 0 分。
-- 触发条件是否合理：文件路径与报错特征能否在相关场景准确命中、不会大量误报；不合理时 triggersOk=false。
+- 触发条件是否合理：文件路径与报错特征能否在相关场景准确命中、不会大量误报；不合理时 triggersOk=false。触发文件指向本项目里出过问题的文件是正常做法（用于改文件前提醒），经验本身具有通用性时不要因此扣分，可以在 type 中改为更合适的类型。
 
 同时从给定类型列表中确认或修正记忆类型（type）。comments 用一两句中文说明主要扣分点。只输出一个 JSON 对象。`;
 
@@ -78,6 +78,7 @@ export function buildReviewUser(deps: AppDeps, c: Candidate, ctx: { diff: string
     `可选类型：${typeNames.join('、')}`,
     `## 候选记忆\n${JSON.stringify(describe(deps, c), null, 2)}`,
     `## 声称的验证结果\n${c.body.verification}`,
+    `## 报错特征（来自运行输出，diff 中通常看不到）\n${c.triggers.errorSignatures.length ? c.triggers.errorSignatures.map((x) => `- ${x}`).join('\n') : '（无）'}`,
     `## 代码变更（diff）\n${ctx.diff || '（无）'}`,
     `## 已有相似记忆\n${ctx.similar.length ? ctx.similar.map((m) => JSON.stringify({ id: m.id, ...describe(deps, m) }, null, 2)).join('\n\n') : '（无）'}`,
   ].join('\n\n');
