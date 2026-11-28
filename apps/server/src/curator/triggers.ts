@@ -54,7 +54,8 @@ export function triggerReason(type: string, payload: any): string | null {
   }
   if (type === 'version-mismatch') {
     const p = payload ?? {};
-    return p.pkg ? `依赖版本不符：${p.pkg} ${p.from ?? '?'} → ${p.to ?? p.installed ?? '?'}（记忆适用 ${p.range ?? '?'}）` : '依赖版本不符';
+    const what = p.reason === 'upgrade' ? '依赖升级后版本不符' : '依赖版本不符';
+    return p.pkg ? `${what}：${p.pkg} ${p.from ?? '?'} → ${p.to ?? p.installed ?? '?'}（记忆适用 ${p.range ?? '?'}）` : what;
   }
   return null;
 }
