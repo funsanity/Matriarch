@@ -1,7 +1,9 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { monotonicFactory } from 'ulid';
-import type { Evidence, MemoryBody } from '@matriarch/shared/types';
+import type { Evidence, Id, MemoryBody, Notification } from '@matriarch/shared/types';
+import type { Api } from '../api/client';
+import { capDiff, collectDiff } from '../capture/git';
 import { homePath } from '../config/home';
 import { safeName } from '../local/fs';
 
@@ -43,6 +45,18 @@ function parse(file: string, text: string): PersonalMemory | null {
   }
 }
 
+const EVIDENCE_FILE_MAX = 200 * 1024;
+
+export type ShareResult =
+  | { kind: 'not-worth'; reason: string }
+  | { kind: 'returned'; score: number; comments: string }
+  | { kind: 'pending'; memoryId: Id }
+  | { kind: 'active'; memoryId: Id };
+
+export function codeError(code: string, message: string): Error & { code: string } {
+  return Object.assign(new Error(message), { code });
+}
+
 export const emptyBody = (): MemoryBody => ({ problem: '', cause: '', attempts: '', solution: '', verification: '', limits: '' });
 
 /** 个人记忆：只存在本机 MATRIARCH_HOME/personal/<project>/<ulid>.md，不发任何网络请求。 */
@@ -73,6 +87,45 @@ export const PersonalStore = {
       });
   },
 
+  read(file: string): PersonalMemory | null {
+    try {
+      return parse(file, readFileSync(file, 'utf8'));
+    } catch {
+      return null;
+    }
+  },
+
+  /**
+   * 共享个人记忆：重新附上证据文件当前内容（及关联提交的 diff），走 /drafts → /share。
+   * 证据文件不存在 → 抛 EVIDENCE_MISSING。
+   */
+  async share(project: string, file: string, ctx: { repoRoot: string; api: Api; projectId: Id }): Promise<ShareResult> {
+    if (!resolve(file).startsWith(dirFor(project))) throw codeError('NOT_FOUND', '不是本项目的个人记忆');
+    const m = PersonalStore.read(file);
+    if (!m) throw codeError('NOT_FOUND', '个人记忆不存在或已损坏');
+    const missing = m.evidence.filter((e) => {
+      const abs = resolve(ctx.repoRoot, e.path);
+      const rel = relative(ctx.repoRoot, abs);
+      return rel.startsWith('..') || isAbsolute(rel) || !existsSync(abs);
+    });
+    if (missing.length) throw codeError('EVIDENCE_MISSING', `证据文件不存在：${missing.map((e) => e.path).join('、')}`);
+    const diffs: string[] = [];
+    for (const e of m.evidence) {
+      const abs = resolve(ctx.repoRoot, e.path);
+      if (statSync(abs).size <= EVIDENCE_FILE_MAX) {
+        const lines = readFileSync(abs, 'utf8').split('\n');
+        diffs.push(`diff --git a/${e.path} b/${e.path}\n--- a/${e.path}\n+++ b/${e.path}\n@@ -0,0 +1,${lines.length} @@ 当前内容\n${lines.map((l) => `+${l}`).join('\n')}\n`);
+      }
+      if (e.commit) diffs.push(collectDiff(ctx.repoRoot, { kind: 'commit', sha: e.commit }).diff);
+    }
+    const summary = [m.title, m.summary, ...SECTIONS.filter(([k]) => m.body[k]?.trim()).map(([k, label]) => `${label}：${m.body[k]}`)].join('\n');
+    const { draft } = await ctx.api.post<{ draft: { id: Id; worth: boolean; reasonIfNot?: string } }>('/drafts', {
+      projectId: ctx.projectId, source: { kind: 'cli', ref: '' }, tool: null, diff: capDiff(diffs.join('')), agentSummary: summary,
+    });
+    if (!draft.worth) return { kind: 'not-worth', reason: draft.reasonIfNot ?? '' };
+    return ctx.api.post<ShareResult>(`/drafts/${draft.id}/share`, { edits: { title: m.title, summary: m.summary || m.title, body: m.body, evidence: m.evidence } });
+  },
+
   /** 子串检索（中文 1–2 字也可）。 */
   search(project: string, text: string, limit = 5): PersonalMemory[] {
     const ts = text.toLowerCase().split(/\s+/).filter(Boolean);
@@ -88,3 +141,15 @@ export const PersonalStore = {
       .map((x) => x.m);
   },
 };
+
+/** 把"审查未通过、退回作者"的候选一键存为个人记忆。 */
+export function saveReturnedAsPersonal(project: string, n: Pick<Notification, 'kind' | 'payload'>): PersonalMemory {
+  const c = n.payload?.candidate;
+  if (n.kind !== 'returned-to-author' || !c || typeof c.title !== 'string') throw codeError('VALIDATION', '这条消息不是退回的候选');
+  return PersonalStore.save(project, {
+    title: c.title,
+    summary: typeof c.summary === 'string' ? c.summary : '',
+    body: { ...emptyBody(), ...(c.body ?? {}) },
+    evidence: Array.isArray(c.evidence) ? c.evidence : [],
+  });
+}

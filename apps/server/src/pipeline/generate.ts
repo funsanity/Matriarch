@@ -3,7 +3,6 @@ import type { z } from 'zod';
 import type { Id, Member, Memory } from '@matriarch/shared/types';
 import { hunkHashes } from '@matriarch/shared/fingerprint';
 import { normalizeError } from '@matriarch/shared/triggers';
-import { isVerificationMissing } from '@matriarch/shared/verification';
 import type { AppDeps } from '../app';
 import { listLanguages } from '../catalog/languages';
 import { getTypeByName, listTypes } from '../catalog/types';
@@ -62,7 +61,6 @@ function findSimilar(db: Database, author: Member, projectId: Id, c: Candidate):
 
 /** 把模型输出落成候选：剔除无据证据、无据报错特征与版本，映射类型/语言。 */
 export function buildCandidate(db: Database, author: Member, input: CaptureInput, out: Extract<z.output<typeof GenerateOutput>, { worth: true }>): Candidate | { reject: string } {
-  if (isVerificationMissing(out.body.verification)) return { reject: 'NOT_VERIFIED' };
   const diffFiles = new Set(splitDiff(input.diff).map((f) => normalizePath(f.path)).filter(Boolean));
   const context = [input.session, input.errorText, input.agentSummary, ...(input.commitMessages ?? [])].filter(Boolean).join('\n');
   const evidence = out.evidence

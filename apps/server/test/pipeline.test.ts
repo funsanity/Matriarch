@@ -147,3 +147,16 @@ test('丢弃草稿；他人不能共享我的草稿', async () => {
   expect((await a.client.post(`/drafts/${d.id}/share`, {})).status).toBe(404);
   expect(genOutput().worth).toBe(true);
 });
+
+test('验证结果缺失：网页/命令行草稿仍返回候选（供预览补充或存为个人记忆）；Agent /capture → not-worth NOT_VERIFIED', async () => {
+  ctx = await pipelineServer();
+  const a = await ctx.human('A', 'member');
+  ctx.models.setGen(genOutput({ verification: '未验证' }));
+  const d = await draftAs(a.client, ctx.project.id);
+  expect(d.worth).toBe(true);
+  expect(d.candidate.body.verification).toBe('未验证');
+  expect((await a.client.post(`/drafts/${d.id}/share`, {})).body.code).toBe('VERIFICATION_REQUIRED');
+  const fixed = await a.client.post(`/drafts/${d.id}/share`, { edits: { body: { ...d.candidate.body, verification: 'iPhone 14 真机通过' } } });
+  expect(fixed.body.kind).toBe('pending');
+  expect((await ctx.capture(a.bot)).body).toEqual({ kind: 'not-worth', reason: 'NOT_VERIFIED' });
+});

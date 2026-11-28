@@ -11,6 +11,7 @@ export interface CliIo {
   out(line: string): void;
   err(line: string): void;
   readSecret?(prompt: string): Promise<string>;
+  choose?(question: string, options: string[]): Promise<string>;
 }
 
 export type Command = (args: string[], io: CliIo) => Promise<number>;
@@ -25,6 +26,11 @@ const HELP = `用法：matriarch <命令>
   profile list                                                列出档案
   bind --project <项目代码> --profile <档案名>                 绑定当前仓库
   status                                                      查看绑定与连接状态
+  capture --uncommitted|--commit [sha]|--range a..b [--session <id>]   从改动创建记忆（预览后选择）
+  sessions                                                    列出本仓库的 Agent 会话
+  personal [share <文件>]                                     个人记忆（仅本机）
+  inbox [save <消息ID>]                                       消息中心；退回的候选可存为个人记忆
+  submit-diff --base <sha> --head <sha>                       CI 兜底提交（环境变量档案）
   mcp                                                         启动 MCP 服务（stdio，供 Agent 工具调用）`;
 
 function opts(args: string[], spec: Record<string, { type: 'string' | 'boolean' }>) {
@@ -114,6 +120,76 @@ const commands: Record<string, Command> = {
     }
     const file = writeBinding(bindingDirFor(io.cwd), { project: o.project, profile: o.profile });
     io.out(`已绑定：${file}`);
+    return 0;
+  },
+
+  async capture(args, io) {
+    return (await import('./capture/capture-cmd')).captureCommand(args, io);
+  },
+
+  async 'submit-diff'(args, io) {
+    return (await import('./capture/submit-diff-cmd')).submitDiffCommand(args, io);
+  },
+
+  async sessions(_args, io) {
+    const b = resolveBinding(io.cwd);
+    if (!b) {
+      io.err('当前目录未绑定项目');
+      return 1;
+    }
+    const { listSessions } = await import('./capture/sessions');
+    const list = listSessions(b.repoRoot);
+    if (list.length === 0) io.out('没有找到本仓库的会话记录。');
+    for (const x of list.slice(0, 20)) io.out(`${x.id}\t${x.tool}\t${x.at.slice(0, 16)}\t${x.turns} 轮\t${x.title}`);
+    return 0;
+  },
+
+  async personal(args, io) {
+    const b = resolveBinding(io.cwd);
+    if (!b) {
+      io.err('当前目录未绑定项目');
+      return 1;
+    }
+    const { PersonalStore } = await import('./personal/store');
+    if (args[0] === 'share' && args[1]) {
+      const { RecallIndex } = await import('./local/recall-index');
+      const { resolveProjectId } = await import('./local/sync');
+      try {
+        const api = new Api(b.profile, { timeoutMs: 180_000 });
+        const projectId = await resolveProjectId(api, RecallIndex.load(b.project));
+        const r = await PersonalStore.share(b.project, args[1], { repoRoot: b.repoRoot, api, projectId });
+        io.out(JSON.stringify(r));
+        return 0;
+      } catch (err) {
+        io.err(`共享失败：${describeError(err)}`);
+        return 1;
+      }
+    }
+    for (const m of PersonalStore.list(b.project)) io.out(`${m.file}\t${m.title}`);
+    return 0;
+  },
+
+  async inbox(args, io) {
+    const b = resolveBinding(io.cwd);
+    const { loadInbox } = await import('./local/sync');
+    const items = loadInbox().filter((n) => !b || (n.profile === b.profile.name && n.project === b.project));
+    if (args[0] === 'save' && args[1]) {
+      const n = items.find((x) => x.id === args[1]);
+      if (!n || !b) {
+        io.err('找不到这条消息');
+        return 1;
+      }
+      try {
+        const { saveReturnedAsPersonal } = await import('./personal/store');
+        io.out(`已存为个人记忆：${saveReturnedAsPersonal(b.project, n).file}`);
+        return 0;
+      } catch (err) {
+        io.err(describeError(err));
+        return 1;
+      }
+    }
+    if (items.length === 0) io.out('没有消息。');
+    for (const n of items.slice(-30).reverse()) io.out(`${n.id}\t${n.createdAt.slice(0, 16)}\t${n.kind}\t${n.payload?.title ?? n.payload?.candidate?.title ?? n.payload?.command ?? ''}`);
     return 0;
   },
 

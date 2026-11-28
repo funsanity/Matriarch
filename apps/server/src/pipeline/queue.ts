@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import type { Id, Member } from '@matriarch/shared/types';
+import { isVerificationMissing } from '@matriarch/shared/verification';
 import type { AppDeps } from '../app';
 import { newId } from '../db';
 import { raiseEvent } from '../events/service';
@@ -29,9 +30,14 @@ export async function runCapture(deps: AppDeps, author: Member, input: CaptureIn
     if (queueIfPaused && isPaused(err)) return enqueue(deps.db, author, input, deps.now());
     throw err;
   }
-  if (!draft.worth) {
+  if (!draft.worth || !draft.candidate) {
     deleteDraft(deps.db, draft.id);
     return { kind: 'not-worth', reason: draft.reasonIfNot ?? '' };
+  }
+  // Agent 直接提交没有预览环节：验证结果缺失即不记录（人类在预览中可补充）
+  if (isVerificationMissing(draft.candidate.body.verification)) {
+    deleteDraft(deps.db, draft.id);
+    return { kind: 'not-worth', reason: 'NOT_VERIFIED' };
   }
   return shareDraft(deps, author, draft.id, {});
 }
