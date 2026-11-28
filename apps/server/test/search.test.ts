@@ -99,6 +99,20 @@ test('GET /search 需要读权限并返回命中', async () => {
   expect((await api(s, await s.login('X', 'pass-x')).get(`/search?project=${p.id}&q=abc`)).status).toBe(403);
 });
 
+test('GET /search 的 types / languages 接受名称或 id；未知名称不放宽过滤', async () => {
+  const { admin, p, add } = await setup();
+  const typeId = (name: string) => (s.db.query('select id from memory_types where name = ?').get(name) as any).id;
+  const langId = (name: string) => (s.db.query('select id from languages where name = ?').get(name) as any).id;
+  const k = add(p.id, '安全区 项目知识', '摘要', { languageIds: [langId('TypeScript')] });
+  const std = add(p.id, '安全区 团队标准', '摘要', { typeId: typeId('团队标准') });
+  const q = (extra: string) => admin.get(`/search?project=${p.id}&q=${encodeURIComponent('安全区')}${extra}`).then((r) => r.body.hits.map((h: any) => h.entry.id).sort());
+  expect(await q('')).toEqual([k.id, std.id].sort());
+  expect(await q(`&types=${encodeURIComponent('团队标准')}`)).toEqual([std.id]);
+  expect(await q(`&types=${typeId('项目知识')}`)).toEqual([k.id]);
+  expect(await q('&languages=typescript')).toEqual([k.id]);
+  expect(await q(`&types=${encodeURIComponent('不存在的类型')}`)).toEqual([]);
+});
+
 test('特殊字符查询不报错', async () => {
   const { p, me, add } = await setup();
   add(p.id, 'quote "test" AND OR NOT *');

@@ -107,6 +107,25 @@ test('search_memory 返回摘要并把读取记录放进队列；服务端停掉
   expect(text(off)).toContain(m.id);
 });
 
+test('search_memory 的 types / languages 过滤生效（按名称）', async () => {
+  const ctx = await serverWithAgent(t.repo);
+  s = ctx.s;
+  const id = (table: string, name: string) => (ctx.s.db.query(`select id from ${table} where name = ?`).get(name) as { id: string }).id;
+  const k = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId, { title: '刘海屏 项目知识', languageIds: [id('languages', 'TypeScript')] }), sys);
+  const std = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId, { title: '刘海屏 团队标准', typeId: id('memory_types', '团队标准') }), sys);
+  const c = await connect(ctx.binding);
+  const byType = text(await c.callTool({ name: 'search_memory', arguments: { query: '刘海屏', types: ['团队标准'] } }));
+  expect(byType).toContain(std.id);
+  expect(byType).not.toContain(k.id);
+  const byLang = text(await c.callTool({ name: 'search_memory', arguments: { query: '刘海屏', languages: ['TypeScript'] } }));
+  expect(byLang).toContain(k.id);
+  expect(byLang).not.toContain(std.id);
+  s.stop();
+  s = null;
+  const off = text(await c.callTool({ name: 'search_memory', arguments: { query: '刘海屏', types: ['团队标准'] } }));
+  expect(off).toContain('离线时未按类型 / 语言过滤');
+});
+
 test('get_memory：第 9 次返回额度提示；证据文件被删时返回标注并产生事件', async () => {
   const ctx = await serverWithAgent(t.repo);
   s = ctx.s;
