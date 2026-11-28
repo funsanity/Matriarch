@@ -10,6 +10,7 @@ import { getMemory } from '../memories/store';
 import { guardAgentWrite } from '../settings/ai-guard';
 import type { Database } from 'bun:sqlite';
 import { applyProposal, rejectProposal } from './apply';
+import { getBrief, lastWeekStart, listBriefs, publishBrief } from './brief';
 import { getProposal, listProposals } from './proposals';
 import { getRun, runFromRow } from './runs';
 import { estimateRun, startManualRun } from './scheduler';
@@ -145,5 +146,35 @@ export function registerCuratorRoutes(app: Hono<AppEnv>): void {
     const p = loadProposal(c);
     const body = z.object({ note: z.string().max(2000).optional() }).parse(await c.req.json().catch(() => ({})));
     return c.json({ proposal: withMemories(db, rejectProposal(db, p, actorOf(c.get('member')), body.note, now())) });
+  });
+
+  registerBriefRoutes(app);
+}
+
+/** 简报：管理员与任一项目的维护者可看。 */
+function assertCanSeeBriefs(db: Database, me: Member): void {
+  if (!me.isAdmin && !listProjects(db).some((p) => canResolve(db, me, p.id))) httpError(403, 'FORBIDDEN', '简报仅管理员与维护者可见');
+}
+
+function registerBriefRoutes(app: Hono<AppEnv>): void {
+  app.get('/api/v1/briefs', requireAuth, (c) => {
+    const { db } = c.get('deps');
+    assertCanSeeBriefs(db, c.get('member'));
+    const limit = Math.min(Math.max(Number(c.req.query('limit') ?? 52) || 52, 1), 200);
+    return c.json({ briefs: listBriefs(db, limit).map((b) => ({ ...b, text: [...b.text].length > 200 ? `${[...b.text].slice(0, 200).join('')}…` : b.text })) });
+  });
+
+  app.get('/api/v1/briefs/:id', requireAuth, (c) => {
+    const { db } = c.get('deps');
+    assertCanSeeBriefs(db, c.get('member'));
+    const brief = getBrief(db, c.req.param('id'));
+    if (!brief) httpError(404, 'NOT_FOUND');
+    return c.json({ brief });
+  });
+
+  app.post('/api/v1/briefs/run', requireAuth, guardAgentWrite, async (c) => {
+    const deps = c.get('deps');
+    assertCan(c, c.get('member'), 'admin.settings', null);
+    return c.json({ brief: await publishBrief(deps, lastWeekStart(deps.now())) });
   });
 }
