@@ -1,5 +1,6 @@
 import { realpathSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { repoRelative } from './portable';
 import type { RecallEntry } from './types';
 
 const KEY_LINE = /error|exception|failed|cannot|undefined|not found|错误|失败|异常/i;
@@ -69,11 +70,7 @@ function realpathLoose(p: string): string {
 
 /** 绝对路径 → 相对仓库根的 POSIX 路径；仓库外返回 null。 */
 export function toRepoPath(absPath: string, repoRoot: string): string | null {
-  const root = realpathLoose(repoRoot);
-  const file = realpathLoose(absPath);
-  const rel = relative(root, file);
-  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return null;
-  return rel.split(sep).join('/');
+  return repoRelative(realpathLoose(absPath), realpathLoose(repoRoot));
 }
 
 export function matchFiles(repoPath: string, entries: RecallEntry[]): { entry: RecallEntry; pattern: string }[] {
