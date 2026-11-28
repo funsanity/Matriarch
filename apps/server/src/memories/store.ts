@@ -67,7 +67,8 @@ function syncFts(db: Database, m: Memory): void {
     m.title,
     m.summary,
     [b.problem, b.cause, b.attempts, b.solution, b.verification, b.limits].join('\n'),
-    [...m.triggers.keywords, ...m.tags].join(' '),
+    // 触发条件里的报错特征和文件路径也要能检索到（Agent 常直接拿报错原文或文件名来搜）
+    [...m.triggers.keywords, ...m.tags, ...m.triggers.errorSignatures, ...m.triggers.files].join('\n'),
   ]);
 }
 

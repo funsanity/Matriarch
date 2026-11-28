@@ -31,6 +31,14 @@ test('两字查询"超时"命中含"超时"的记忆（短查询退回 LIKE）',
   expect(hits[0]!.reason).toContain('超时');
 });
 
+test('按报错特征或文件路径检索也能命中（只出现在触发条件里）', async () => {
+  const { p, me, add } = await setup();
+  add(p.id, '构建缓存导致运行旧代码', '构建前先清缓存', { triggers: { files: ['src/build/cache.ts'], errorSignatures: ['E_STALE_CACHE: build cache out of date'], keywords: [] } });
+  add(p.id, '刘海屏适配');
+  expect(search(s.db, { member: me, projectId: p.id, text: 'E_STALE_CACHE' }).map((h) => h.entry.title)).toEqual(['构建缓存导致运行旧代码']);
+  expect(search(s.db, { member: me, projectId: p.id, text: 'src/build/cache.ts' }).map((h) => h.entry.title)).toEqual(['构建缓存导致运行旧代码']);
+});
+
 test('三字以上走全文检索，只返回摘要级条目', async () => {
   const { p, me, add } = await setup();
   add(p.id, '横屏切换后安全区未刷新', '监听 canvas-resize 后调用 updateArea');

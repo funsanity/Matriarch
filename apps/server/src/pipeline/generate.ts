@@ -67,7 +67,8 @@ export function buildCandidate(db: Database, author: Member, input: CaptureInput
     .map((e) => ({ ...e, path: normalizePath(e.path) }))
     .filter((e) => e.path && (diffFiles.has(e.path) || context.includes(e.path)));
   if (evidence.length === 0) return { reject: 'NO_EVIDENCE' };
-  const normContext = normalizeError(context);
+  // 逐行规范化：normalizeError 对整段只保留含 error/失败 的关键行，会丢掉单独一行的错误码
+  const normContext = context.split('\n').map((l) => normalizeError(l)).join('\n');
   const errorSignatures = uniq(out.triggers.errorSignatures.map((s) => s.trim()).filter((s) => s && normContext.includes(normalizeError(s))));
   const allText = `${input.diff}\n${context}`;
   const appliesTo = out.appliesTo.filter((a) => a.pkg.trim() && allText.includes(a.pkg.trim()));

@@ -7,6 +7,7 @@ import { getProject } from '../catalog/projects';
 import { httpError } from '../http/errors';
 import { projectRoleOf } from '../members/repo';
 import { getMemory } from '../memories/store';
+import { guardAgentWrite } from '../settings/ai-guard';
 import { favorite, favoritesFor, unfavorite } from './favorites';
 import { recordFeedback } from './feedback';
 import { like, likeStats, unlike } from './likes';
@@ -28,25 +29,25 @@ function memoryFor(c: any, perm: 'memory.like' | 'memory.favorite' | 'memory.fee
 }
 
 export function registerSocialRoutes(app: Hono<AppEnv>): void {
-  app.post('/api/v1/memories/:id/like', requireAuth, (c) => {
+  app.post('/api/v1/memories/:id/like', requireAuth, guardAgentWrite, (c) => {
     const { db, now } = c.get('deps');
     const m = memoryFor(c, 'memory.like');
     like(db, c.get('member'), m.id, now());
     return c.json({ likes: likeStats(db, m.id) });
   });
-  app.delete('/api/v1/memories/:id/like', requireAuth, (c) => {
+  app.delete('/api/v1/memories/:id/like', requireAuth, guardAgentWrite, (c) => {
     const { db, now } = c.get('deps');
     const m = memoryFor(c, 'memory.like');
     unlike(db, c.get('member'), m.id, now());
     return c.json({ likes: likeStats(db, m.id) });
   });
 
-  app.post('/api/v1/memories/:id/favorite', requireAuth, (c) => {
+  app.post('/api/v1/memories/:id/favorite', requireAuth, guardAgentWrite, (c) => {
     const { db, now } = c.get('deps');
     favorite(db, c.get('member'), memoryFor(c, 'memory.favorite').id, now());
     return c.json({ favorite: true });
   });
-  app.delete('/api/v1/memories/:id/favorite', requireAuth, (c) => {
+  app.delete('/api/v1/memories/:id/favorite', requireAuth, guardAgentWrite, (c) => {
     unfavorite(c.get('deps').db, c.get('member'), memoryFor(c, 'memory.favorite').id);
     return c.json({ favorite: false });
   });
@@ -60,7 +61,7 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
     return c.json({ entries: favoritesFor(db, c.get('member'), project, limit) });
   });
 
-  app.post('/api/v1/memories/:id/feedback', requireAuth, async (c) => {
+  app.post('/api/v1/memories/:id/feedback', requireAuth, guardAgentWrite, async (c) => {
     const { db, now } = c.get('deps');
     const m = memoryFor(c, 'memory.feedback');
     const body = FeedbackBody.parse(await c.req.json());

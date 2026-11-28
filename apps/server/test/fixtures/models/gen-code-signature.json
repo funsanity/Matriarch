@@ -1,0 +1,10 @@
+[
+  { "response": {
+    "worth": true, "type": "项目知识", "languages": ["TS"], "tags": ["ui"],
+    "title": "刘海屏顶栏按钮被遮挡", "summary": "顶栏根节点挂 SafeArea 组件",
+    "body": { "problem": "按钮被遮挡", "cause": "未挂 SafeArea", "attempts": "① 调偏移 → 无效", "solution": "挂 SafeArea", "verification": "iPhone 14 真机通过", "limits": "" },
+    "triggers": { "errorSignatures": ["E_SAFE_INSETS", "E_NEVER_SEEN"], "keywords": ["SafeArea"] },
+    "appliesTo": [],
+    "evidence": [{ "path": "assets/ui/TopBar.ts" }]
+  } }
+]

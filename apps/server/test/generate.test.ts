@@ -93,6 +93,13 @@ test('引用 diff 中不存在的文件的证据被剔除；triggers.files 取�
   expect(Date.parse(stored.expires_at) - Date.parse(stored.created_at)).toBe(24 * 3600_000);
 });
 
+test('报错特征出现在不含 error 关键词的行上（如错误码）也能保留；上下文里没有的特征被剔除', async () => {
+  const { admin, project } = await setup('gen-code-signature');
+  const session = '用户：顶栏按钮被挡住\n助手：日志里出现 E_SAFE_INSETS，调偏移无效\n工具输出：build failed with exit 1';
+  const r = await admin.post('/drafts', { projectId: project.id, source: { kind: 'web', ref: '' }, tool: null, diff: DIFF, session });
+  expect(r.body.draft.candidate.triggers.errorSignatures).toEqual(['E_SAFE_INSETS']);
+});
+
 test('证据全被剔除 → worth=false 且 reasonIfNot=NO_EVIDENCE', async () => {
   const { admin, project } = await setup('gen-worth');
   const r = await admin.post('/drafts', { projectId: project.id, source: { kind: 'web', ref: '' }, tool: null, diff: DIFF, agentSummary: 'GHOST' });

@@ -37,6 +37,8 @@ test('暂停后 agent 写操作 → 423，人类写操作成功，检索正常',
   expect(r.status).toBe(423);
   expect(r.body.code).toBe('AI_PAUSED');
   expect((await botApi.post(`/memories/${m.id}/delete`)).status).toBe(423);
+  expect((await botApi.post(`/memories/${m.id}/feedback`, { value: 'useful' })).status).toBe(423);
+  expect((await botApi.post(`/memories/${m.id}/favorite`)).status).toBe(423);
   expect((await admin.patch(`/memories/${m.id}`, { baseVersion: 1, patch: { summary: '人改' } })).status).toBe(200);
   expect((await botApi.get(`/search?project=${p.id}&q=${encodeURIComponent('安全区')}`)).body.hits).toHaveLength(1);
   expect((await botApi.get(`/memories/${m.id}`)).status).toBe(200);
