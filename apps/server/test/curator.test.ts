@@ -177,3 +177,30 @@ test('I2 模型调用期间人类改了记忆 → 该建议丢弃（dropped）�
   expect(ps.map((p) => p.kind)).toEqual(['delete']);
   expect(ps[0]!.baseVersions).toEqual({ [b.id]: 1 });
 });
+
+test('I4 模型只给部分 body / triggers → 逐字段合并，原有字段不被清空', async () => {
+  const { db, a, b, run } = await setup();
+  patchSettings(db, { executionMode: 'direct' });
+  const before = getMemory(db, a.id)!;
+  const beforeB = getMemory(db, b.id)!;
+  installCurator((ids) => ({
+    assessments: assess(ids),
+    suggestions: [
+      { kind: 'update', ids: [a.id], reason: '补方案', content: { body: { solution: '新的解决办法', cause: '' }, triggers: { keywords: ['超时重试'] } } },
+    ],
+  }));
+  const sum = await reviewMemories(ctx.s.deps, [a.id], run());
+  expect(sum.applied).toBe(1);
+  const after = getMemory(db, a.id)!;
+  expect(after.body).toEqual({ ...before.body, solution: '新的解决办法' });
+  expect(after.triggers).toEqual({ ...before.triggers, keywords: ['超时重试'] });
+  // 合并时给的部分内容同样逐字段合并到目标
+  installCurator((ids) => ({
+    assessments: assess(ids),
+    suggestions: [{ kind: 'merge', ids: [b.id, a.id], reason: '重复', content: { body: { limits: '只适用于 HTTP' } } }],
+  }));
+  await reviewMemories(ctx.s.deps, [b.id, a.id], run());
+  const merged = getMemory(db, b.id)!;
+  expect(merged.body).toEqual({ ...beforeB.body, limits: '只适用于 HTTP' });
+  expect(merged.triggers).toEqual(beforeB.triggers);
+});
