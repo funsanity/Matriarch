@@ -1,0 +1,50 @@
+import type { Context, MiddlewareHandler } from 'hono';
+import { getCookie } from 'hono/cookie';
+import { can } from '@matriarch/shared/permissions';
+import type { Id, Member, Permission } from '@matriarch/shared/types';
+import type { AppEnv } from '../app';
+import { httpError } from '../http/errors';
+import { getMember, projectRoleOf } from '../members/repo';
+import { resolveToken } from './tokens';
+
+export const SESSION_COOKIE = 'mx_session';
+
+export function bearerOf(c: Context): string | null {
+  const h = c.req.header('authorization');
+  if (h?.startsWith('Bearer ')) return h.slice(7).trim();
+  return getCookie(c, SESSION_COOKIE) ?? null;
+}
+
+export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const token = bearerOf(c);
+  if (!token) httpError(401, 'UNAUTHENTICATED');
+  const { db, now } = c.get('deps');
+  const resolved = resolveToken(db, token, now(), ['agent', 'session']);
+  if (!resolved) httpError(401, 'UNAUTHENTICATED');
+  const member = getMember(db, resolved.memberId);
+  if (!member || member.disabled) httpError(401, 'UNAUTHENTICATED');
+  c.set('member', member);
+  c.set('token', token);
+  await next();
+};
+
+/** 校验权限；projectFrom 返回项目 ID（无项目语境时返回 null，只有管理员通过）。 */
+export function requirePerm(
+  perm: Permission,
+  projectFrom?: (c: Context<AppEnv>) => Id | null | Promise<Id | null>,
+): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const member = c.get('member');
+    const projectId = projectFrom ? await projectFrom(c) : null;
+    assertCan(c, member, perm, projectId);
+    await next();
+  };
+}
+
+export function assertCan(c: Context<AppEnv>, member: Member, perm: Permission, projectId: Id | null): void {
+  const role = projectId ? projectRoleOf(c.get('deps').db, member.id, projectId) : null;
+  if (!can(member, perm, role)) {
+    const humanOnly = member.kind === 'agent' && can({ ...member, kind: 'human' }, perm, role);
+    httpError(403, humanOnly ? 'HUMAN_ONLY' : 'FORBIDDEN');
+  }
+}
