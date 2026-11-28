@@ -71,6 +71,10 @@ test('周一 09:00 后生成上周简报并通知管理员与维护者，普通�
   expect(notified).not.toContain(u.id);
   const payload = JSON.parse((ctx.s.db.query("select payload from notifications where kind = 'weekly-brief'").get() as any).payload);
   expect(payload).toMatchObject({ briefId: brief!.id, week: '2026-W48' });
+  expect(typeof payload.summary).toBe('string');
+  expect(payload.summary.length).toBeGreaterThan(0);
+  expect(payload.summary.length).toBeLessThanOrEqual(121);
+  expect(brief!.text.replace(/\s+/g, ' ')).toContain(payload.summary.replace(/…$/, ''));
 
   const list = await m.client.get('/briefs');
   expect(list.status).toBe(200);

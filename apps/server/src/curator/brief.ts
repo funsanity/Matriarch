@@ -173,12 +173,18 @@ function allMaintainers(db: Database): Id[] {
   ).all() as { id: Id }[]).map((r) => r.id);
 }
 
+/** 通知里展示的摘要：简报正文去掉 Markdown 标记后的前 120 字。 */
+export function briefSummary(text: string, max = 120): string {
+  const flat = text.replace(/^#+\s*/gm, '').replace(/[*_`>]/g, '').replace(/\s+/g, ' ').trim();
+  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+}
+
 function notifyBrief(db: Database, brief: WeeklyBrief, now: Date): void {
   const cfg = getNotificationConfig(db)['weekly-brief'];
   const extra = cfg.recipients.includes('maintainers') ? allMaintainers(db) : [];
   const st = brief.stats as BriefStats;
   notify(db, 'weekly-brief', {
-    payload: { briefId: brief.id, week: brief.week, avoided: st.avoided, missed: st.missed, netReduction: st.netReduction },
+    payload: { briefId: brief.id, week: brief.week, avoided: st.avoided, missed: st.missed, netReduction: st.netReduction, summary: briefSummary(brief.text) },
     extraRecipients: extra,
   }, now);
 }
