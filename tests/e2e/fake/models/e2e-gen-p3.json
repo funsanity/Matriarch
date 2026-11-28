@@ -1,0 +1,64 @@
+[
+  { "match": "P3-RULE", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["money"],
+    "title": "金额不要用 toFixed 四舍五入", "summary": "金额用 toFixed 舍入会差一分，改用整数分计算",
+    "body": { "problem": "结算金额偶尔差一分", "cause": "toFixed 基于二进制浮点，1.005.toFixed(2) 得到 1.00", "attempts": "① Number(x.toFixed(2)) → 仍差一分", "solution": "金额以分为单位做整数运算，展示时再格式化", "verification": "对账 1000 单无差异", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["toFixed", "金额"] }, "appliesTo": [], "evidence": [{ "path": "src/money.ts" }],
+    "checkRule": { "kind": "regex", "pattern": "\\.toFixed\\(", "flags": "", "files": ["src/**/*.ts"], "message": "金额不要用 toFixed 舍入（浮点误差会差一分），改用整数分计算" }
+  } },
+  { "match": "P3-MIR-0", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["mirror"],
+    "title": "镜像基线条目", "summary": "开启镜像前已经生效的记忆",
+    "body": { "problem": "启动慢", "cause": "同步读配置", "attempts": "", "solution": "改为异步读取", "verification": "冷启动从 3 秒降到 1 秒", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["启动"] }, "appliesTo": [], "evidence": [{ "path": "src/mir0.ts" }]
+  } },
+  { "match": "P3-MIR-1", "response": {
+    "worth": true, "type": "项目知识", "languages": ["TypeScript"], "tags": ["mirror"],
+    "title": "镜像待批准条目", "summary": "需要维护者批准才生效",
+    "body": { "problem": "导出 CSV 乱码", "cause": "缺少 BOM，Excel 按 GBK 打开", "attempts": "① 改 Content-Type → 仍乱码", "solution": "CSV 开头写 UTF-8 BOM", "verification": "Excel 打开 3 份导出文件均正常", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["CSV"] }, "appliesTo": [], "evidence": [{ "path": "src/mir1.ts" }]
+  } },
+  { "match": "P3-MIR-PENDING", "response": {
+    "worth": true, "type": "项目知识", "languages": ["TypeScript"], "tags": ["mirror"],
+    "title": "永不批准的待审条目", "summary": "一直处于待审核",
+    "body": { "problem": "日志时间错乱", "cause": "未统一时区", "attempts": "", "solution": "统一用 UTC 记录", "verification": "两台机器日志时间一致", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["日志时区"] }, "appliesTo": [], "evidence": [{ "path": "src/mirp.ts" }]
+  } },
+  { "match": "P3-OPS-0", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["ops"],
+    "title": "部署后健康检查失败", "summary": "容器端口没有暴露",
+    "body": { "problem": "部署后健康检查失败", "cause": "端口没有暴露", "attempts": "", "solution": "暴露端口并等待就绪", "verification": "连续部署 5 次健康检查通过", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["健康检查"] }, "appliesTo": [], "evidence": [{ "path": "src/ops0.ts" }]
+  } },
+  { "match": "P3-OPS-1", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["ops"],
+    "title": "滚动发布时连接被重置", "summary": "下线前要先摘流量",
+    "body": { "problem": "滚动发布时客户端连接被重置", "cause": "实例下线前没有摘流量", "attempts": "", "solution": "preStop 先摘流量再等待 10 秒", "verification": "发布期间压测 0 错误", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["滚动发布"] }, "appliesTo": [], "evidence": [{ "path": "src/ops1.ts" }]
+  } },
+  { "match": "P3-OPS-2", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["ops"],
+    "title": "日志盘被写满", "summary": "日志要按大小轮转",
+    "body": { "problem": "服务因磁盘满而崩溃", "cause": "日志不轮转", "attempts": "", "solution": "按 100MB 轮转并保留 7 份", "verification": "压测 24 小时磁盘占用稳定", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["日志轮转"] }, "appliesTo": [], "evidence": [{ "path": "src/ops2.ts" }]
+  } },
+  { "match": "P3-OPS-3", "response": {
+    "worth": true, "type": "自动生效", "languages": ["TypeScript"], "tags": ["ops"],
+    "title": "定时任务在多实例上重复执行", "summary": "定时任务要加分布式锁",
+    "body": { "problem": "每天的报表发了三份", "cause": "三个实例各自跑了定时任务", "attempts": "", "solution": "执行前抢分布式锁", "verification": "三实例部署一周每天只发一份", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["定时任务"] }, "appliesTo": [], "evidence": [{ "path": "src/ops3.ts" }]
+  } },
+  { "match": "P3-WS-1", "response": {
+    "worth": true, "type": "项目知识", "languages": ["TypeScript"], "tags": ["ws"],
+    "title": "实时提示条目一", "summary": "批准后作者收到通知",
+    "body": { "problem": "推送延迟", "cause": "轮询间隔长", "attempts": "", "solution": "改为实时提示", "verification": "批准后 1 秒内收到通知", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["实时提示"] }, "appliesTo": [], "evidence": [{ "path": "src/ws1.ts" }]
+  } },
+  { "match": "P3-WS-2", "response": {
+    "worth": true, "type": "项目知识", "languages": ["TypeScript"], "tags": ["ws"],
+    "title": "实时提示条目二", "summary": "员工端收到提示后立即同步",
+    "body": { "problem": "通知要等很久", "cause": "30 秒轮询", "attempts": "", "solution": "收到提示立即同步", "verification": "批准后几秒内员工端收件箱出现通知", "limits": "" },
+    "triggers": { "errorSignatures": [], "keywords": ["收件箱"] }, "appliesTo": [], "evidence": [{ "path": "src/ws2.ts" }]
+  } },
+  { "response": { "worth": false, "reasonIfNot": "没有可复用的经验" } }
+]
