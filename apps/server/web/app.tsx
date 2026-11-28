@@ -1,0 +1,292 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { can } from '@matriarch/shared/permissions';
+import type { Id, Member, MemoryType, Permission, RoleName } from '@matriarch/shared/types';
+import { AppShell, Banner, I18nProvider, LangSwitch, ThemeToggle, useT, type Lang, type NavItem } from '@matriarch/shared/ui';
+import { HttpError, qs, type Api } from './api';
+import { Router, useRoute } from './router';
+import { Audit } from './pages/Audit';
+import { Events } from './pages/Events';
+import { Home } from './pages/Home';
+import { Login } from './pages/Login';
+import { Memories } from './pages/Memories';
+import { Ranking } from './pages/Ranking';
+import { Reads } from './pages/Reads';
+import { RecycleBin } from './pages/RecycleBin';
+
+export interface ProjectView { id: Id; code: string; name: string; builtin: boolean }
+export interface RoleView { projectId: Id; code: string; name: string; role: RoleName | null }
+
+export interface Session {
+  api: Api;
+  me: Member;
+  roles: RoleView[];
+  ownedAgents: Member[];
+  projects: ProjectView[];
+  projectId: Id;
+  setProjectId(id: Id): void;
+  aiPaused: boolean;
+  setAiPaused(v: boolean): void;
+  types: MemoryType[];
+  languages: { id: Id; name: string }[];
+  can(perm: Permission, projectId?: Id | null): boolean;
+  notify(message: string, tone?: 'success' | 'danger'): void;
+  logout(): void;
+}
+
+const SessionContext = createContext<Session | null>(null);
+
+export function useSession(): Session {
+  const s = useContext(SessionContext);
+  if (!s) throw new Error('useSession outside SessionContext');
+  return s;
+}
+
+/** 把接口错误翻译成一句人话。 */
+export function errorText(err: unknown): string {
+  if (err instanceof Error) return err.message || String(err);
+  return String(err);
+}
+
+const PROJECT_KEY = 'matriarch.admin.project';
+function storedProject(): string | null {
+  try {
+    return globalThis.localStorage?.getItem(PROJECT_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export type PageDef = { key: string; path: string; label: string; group?: string; visible(s: Session): boolean; render(): ReactNode };
+
+/** 页面注册表：T28 追加管理页。 */
+export const extraPages: PageDef[] = [];
+
+function pages(t: (k: string) => string): PageDef[] {
+  const always = () => true;
+  return [
+    { key: 'home', path: '/', label: t('nav.home'), visible: always, render: () => <Home /> },
+    { key: 'memories', path: '/memories', label: t('nav.memories'), visible: always, render: () => <Memories /> },
+    { key: 'ranking', path: '/ranking', label: t('nav.ranking'), visible: always, render: () => <Ranking /> },
+    { key: 'events', path: '/events', label: t('nav.events'), visible: (s) => s.can('event.resolve', s.projectId), render: () => <Events /> },
+    { key: 'reads', path: '/reads', label: t('nav.reads'), group: t('nav.group.team'), visible: always, render: () => <Reads /> },
+    ...extraPages,
+    { key: 'audit', path: '/audit', label: t('nav.audit'), group: t('nav.group.system'), visible: (s) => s.can('admin.settings'), render: () => <Audit /> },
+    { key: 'recycle', path: '/recycle', label: t('nav.recycle'), group: t('nav.group.system'), visible: (s) => s.can('memory.delete', s.projectId), render: () => <RecycleBin /> },
+  ];
+}
+
+function AiControl() {
+  const s = useSession();
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  if (!s.can('admin.settings')) {
+    return <span className={`mx-badge mx-tone-${s.aiPaused ? 'warning' : 'success'}`}>{s.aiPaused ? t('banner.aiPaused') : t('ai.running')}</span>;
+  }
+  if (s.aiPaused) return <span className="mx-badge mx-tone-warning">{t('banner.aiPaused')}</span>;
+  const pause = async () => {
+    setBusy(true);
+    try {
+      await s.api.post('/ai/pause');
+      s.setAiPaused(true);
+    } catch (err) {
+      s.notify(errorText(err), 'danger');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button type="button" className="mx-btn mx-btn-sm mx-btn-danger mx-ai-pause" disabled={busy} onClick={pause} title={t('ai.pausedHint')}>
+      <span className="mx-dot mx-dot-live" aria-hidden="true" />
+      {t('ai.pause')}
+    </button>
+  );
+}
+
+function PausedBanner() {
+  const s = useSession();
+  const t = useT();
+  if (!s.aiPaused) return null;
+  const unpause = async () => {
+    try {
+      await s.api.post('/ai/unpause');
+      s.setAiPaused(false);
+    } catch (err) {
+      s.notify(errorText(err), 'danger');
+    }
+  };
+  return (
+    <Banner
+      tone="danger"
+      action={s.can('ai.unpause') ? <button type="button" className="mx-btn mx-btn-sm" onClick={unpause}>{t('ai.unpause')}</button> : <span className="mx-muted">{t('ai.unpauseHumanOnly')}</span>}
+    >
+      {t('banner.aiPaused')} — {t('ai.pausedHint')}
+    </Banner>
+  );
+}
+
+function PasswordBanner() {
+  const s = useSession();
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [oldPassword, setOld] = useState('');
+  const [newPassword, setNew] = useState('');
+  const [done, setDone] = useState(false);
+  if (!s.me.usingDefaultPassword || done) return null;
+  const submit = async () => {
+    try {
+      await s.api.post('/auth/password', { oldPassword, newPassword });
+      setDone(true);
+      s.notify(t('password.done'));
+    } catch (err) {
+      s.notify(errorText(err), 'danger');
+    }
+  };
+  return (
+    <Banner tone="warning" action={!open && <button type="button" className="mx-btn mx-btn-sm" onClick={() => setOpen(true)}>{t('top.changePassword')}</button>}>
+      {t('password.banner')}
+      {open && (
+        <span className="mx-inline-form">
+          <input className="mx-input" type="password" placeholder={t('password.old')} value={oldPassword} onChange={(e) => setOld(e.target.value)} />
+          <input className="mx-input" type="password" placeholder={t('password.new')} value={newPassword} onChange={(e) => setNew(e.target.value)} />
+          <button type="button" className="mx-btn mx-btn-sm mx-btn-primary" onClick={submit} disabled={newPassword.length < 4}>{t('common.save')}</button>
+        </span>
+      )}
+    </Banner>
+  );
+}
+
+function TopRight() {
+  const s = useSession();
+  const t = useT();
+  const { navigate } = useRoute();
+  const [q, setQ] = useState('');
+  return (
+    <>
+      <select className="mx-select mx-top-project" aria-label={t('top.project')} value={s.projectId} onChange={(e) => s.setProjectId(e.target.value)}>
+        {s.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select>
+      <form className="mx-top-search" onSubmit={(e) => { e.preventDefault(); navigate(`/memories${qs({ q })}`); }}>
+        <input className="mx-input" type="search" placeholder={t('top.searchPlaceholder')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('common.search')} />
+      </form>
+      <AiControl />
+      <LangSwitch />
+      <ThemeToggle />
+      <span className="mx-account" title={s.me.kind === 'agent' ? 'Agent' : undefined}>
+        <span className="mx-avatar" aria-hidden="true">{s.me.name.slice(0, 1).toUpperCase()}</span>
+        {s.me.name}
+      </span>
+      <button type="button" className="mx-btn mx-btn-ghost mx-btn-sm" onClick={s.logout}>{t('top.logout')}</button>
+    </>
+  );
+}
+
+function Shell() {
+  const s = useSession();
+  const t = useT();
+  const { path, navigate } = useRoute();
+  const defs = pages(t).filter((p) => p.visible(s));
+  const current = defs.find((p) => p.path === path) ?? defs.find((p) => p.path !== '/' && path.startsWith(p.path)) ?? defs[0]!;
+  const [pending, setPending] = useState(0);
+  useEffect(() => {
+    if (!s.can('event.resolve', s.projectId)) return;
+    s.api.get<{ events: unknown[] }>(`/events${qs({ project: s.projectId })}`).then((r) => setPending(r.events.length)).catch(() => setPending(0));
+  }, [s.projectId, path]);
+  const nav: NavItem[] = defs.map((p) => ({
+    key: p.key, label: p.label, group: p.group, href: p.path, active: p === current, onClick: () => navigate(p.path), badge: p.key === 'events' ? pending : undefined,
+  }));
+  return (
+    <AppShell nav={nav} topRight={<TopRight />} banner={<><PausedBanner /><PasswordBanner /></>} subtitle={t('nav.admin')}>
+      {current.render()}
+    </AppShell>
+  );
+}
+
+function Toasts({ items }: { items: { id: number; message: string; tone: string }[] }) {
+  return (
+    <div className="mx-toasts" aria-live="polite">
+      {items.map((x) => <div key={x.id} className={`mx-toast mx-tone-${x.tone}`}>{x.message}</div>)}
+    </div>
+  );
+}
+
+function SessionLoader({ api }: { api: Api }) {
+  const [state, setState] = useState<{ kind: 'loading' } | { kind: 'login' } | { kind: 'error'; message: string } | { kind: 'ready'; data: Omit<Session, 'api' | 'setProjectId' | 'setAiPaused' | 'can' | 'notify' | 'logout' | 'projectId' | 'aiPaused'> & { aiPaused: boolean } }>({ kind: 'loading' });
+  const [projectId, setProjectIdState] = useState<Id>('');
+  const [aiPaused, setAiPaused] = useState(false);
+  const [toasts, setToasts] = useState<{ id: number; message: string; tone: string }[]>([]);
+  const t = useT();
+
+  const load = useCallback(async () => {
+    try {
+      const me = await api.get('/me');
+      const [projects, settings, types, languages] = await Promise.all([
+        api.get('/projects'), api.get('/settings').catch(() => ({ settings: { aiPaused: false } })), api.get('/types'), api.get('/languages'),
+      ]);
+      const list: ProjectView[] = projects.projects;
+      const stored = storedProject();
+      const firstOwn = list.find((p) => !p.builtin) ?? list[0];
+      setProjectIdState(list.some((p) => p.id === stored) ? stored! : firstOwn?.id ?? '');
+      setAiPaused(!!settings.settings.aiPaused);
+      setState({ kind: 'ready', data: { me: me.member, roles: me.roles, ownedAgents: me.ownedAgents, projects: list, types: types.types, languages: languages.languages, aiPaused: !!settings.settings.aiPaused } });
+    } catch (err) {
+      if (err instanceof HttpError ? err.status === 401 : (err as any)?.status === 401) setState({ kind: 'login' });
+      else setState({ kind: 'error', message: errorText(err) });
+    }
+  }, [api]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const notify = useCallback((message: string, tone: 'success' | 'danger' = 'success') => {
+    const id = Date.now() + Math.random();
+    setToasts((xs) => [...xs, { id, message, tone }]);
+    setTimeout(() => setToasts((xs) => xs.filter((x) => x.id !== id)), 4000);
+  }, []);
+
+  const session = useMemo<Session | null>(() => {
+    if (state.kind !== 'ready') return null;
+    const d = state.data;
+    return {
+      ...d,
+      api,
+      projectId,
+      aiPaused,
+      setAiPaused,
+      setProjectId: (id) => {
+        setProjectIdState(id);
+        try {
+          globalThis.localStorage?.setItem(PROJECT_KEY, id);
+        } catch {
+          // 忽略
+        }
+      },
+      can: (perm, pid) => can(d.me, perm, pid ? d.roles.find((r) => r.projectId === pid)?.role ?? null : null),
+      notify,
+      logout: () => {
+        api.post('/auth/logout').finally(() => setState({ kind: 'login' }));
+      },
+    };
+  }, [state, projectId, aiPaused, api, notify]);
+
+  if (state.kind === 'loading') return <div className="mx-center mx-muted">{t('common.loading')}</div>;
+  if (state.kind === 'login') return <Login api={api} onDone={load} />;
+  if (state.kind === 'error') return <div className="mx-center"><p>{t('common.error')}：{state.message}</p><button type="button" className="mx-btn" onClick={load}>{t('common.retry')}</button></div>;
+  return (
+    <SessionContext.Provider value={session}>
+      <Shell />
+      <Toasts items={toasts} />
+    </SessionContext.Provider>
+  );
+}
+
+/** 管理后台根组件。 */
+export function App({ api, lang }: { api: Api; lang?: Lang }) {
+  return (
+    <I18nProvider lang={lang}>
+      <Router>
+        <SessionLoader api={api} />
+      </Router>
+    </I18nProvider>
+  );
+}

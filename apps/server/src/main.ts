@@ -9,6 +9,7 @@ import { dbModelRegistry } from './models/registry';
 import { drainQueue } from './pipeline/queue';
 import { purgeOldReads } from './reads/retention';
 import { getSettings } from './settings/store';
+import { serveOptions } from './web';
 
 const config = loadServerConfig(process.env);
 mkdirSync(config.dataDir, { recursive: true });
@@ -24,5 +25,5 @@ const hourly = () => {
 };
 hourly();
 setInterval(hourly, 3600_000);
-const server = Bun.serve({ port: config.port, fetch: app.fetch });
+const server = Bun.serve({ port: config.port, ...serveOptions(app) });
 console.log(`Matriarch server listening on http://localhost:${server.port}`);

@@ -10,6 +10,13 @@ import { getMember, projectRoleOf } from '../members/repo';
 import { getMemory } from '../memories/store';
 import { readFromRow, ReadLogEntry, recordReads, recordSessionReport, Verdict } from './service';
 
+function titlesFor(db: import('bun:sqlite').Database, ids: Id[]): Record<Id, string> {
+  const uniq = [...new Set(ids)].slice(0, 500);
+  if (uniq.length === 0) return {};
+  const rows = db.query(`select id, title from memories where id in (${uniq.map(() => '?').join(',')})`).all(...uniq) as { id: Id; title: string }[];
+  return Object.fromEntries(rows.map((r) => [r.id, r.title]));
+}
+
 const ReadsBody = z.object({ projectId: z.string().optional(), entries: z.array(ReadLogEntry).max(500) });
 const ReportBody = z.object({ sessionKey: z.string().min(1).max(200), tool: z.string().min(1).max(50), projectId: z.string().min(1), verdict: Verdict });
 
@@ -54,7 +61,25 @@ export function registerReadRoutes(app: Hono<AppEnv>): void {
       if (!hasAny) httpError(403, 'FORBIDDEN');
       rows = rows.filter((r) => ok(r.project_id));
     }
-    return c.json({ reads: rows.map(readFromRow) });
+    const reads = rows.map(readFromRow);
+    return c.json({ reads, titles: titlesFor(db, reads.flatMap((r) => r.memoryIds)) });
+  });
+
+  /** 某条记忆被谁读过（含召回理由）与避坑次数；无项目读取记录权限时只含本人与本人 Agent 的。 */
+  app.get('/api/v1/memories/:id/reads', requireAuth, (c) => {
+    const { db } = c.get('deps');
+    const me = c.get('member');
+    const m = getMemory(db, c.req.param('id'));
+    if (!m) httpError(404, 'NOT_FOUND');
+    assertCan(c, me, 'memory.read', m.projectId);
+    const rows = db.query(
+      `select r.*, mb.name member_name, mb.owner_id from read_logs r join members mb on mb.id = r.member_id
+       where exists (select 1 from json_each(r.memory_ids) j where j.value = ?) order by r.at desc limit 200`,
+    ).all(m.id) as any[];
+    const full = me.isAdmin || can(me, 'readlog.viewProject', projectRoleOf(db, me.id, m.projectId));
+    const visible = full ? rows : rows.filter((r) => r.member_id === me.id || r.owner_id === me.id);
+    const avoided = (db.query('select avoided_total n from memories where id = ?').get(m.id) as { n: number } | null)?.n ?? 0;
+    return c.json({ reads: visible.map((r) => ({ ...readFromRow(r), memberName: r.member_name })), avoided });
   });
 
   app.post('/api/v1/sessions/report', requireAuth, async (c) => {

@@ -56,3 +56,31 @@ test('91 天前的明细被清理，汇总读取次数保留', async () => {
   const rank = (await b.client.get(`/ranking?scope=project&project=${ctx.project.id}&by=reads&range=all`)).body.items;
   expect(rank[0]).toMatchObject({ id: m.id, value: 3 });
 });
+
+test('GET /reads 附带记忆标题映射', async () => {
+  ctx = await pipelineServer();
+  const b = await ctx.human('B', 'member');
+  const m = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.project.id), sys);
+  await b.bot.post('/reads', { projectId: ctx.project.id, entries: [entry([m.id])] });
+  const r = await b.client.get(`/reads?member=${b.agentId}`);
+  expect(r.body.titles[m.id]).toBe(m.title);
+});
+
+test('GET /memories/:id/reads：谁读过、召回理由、避坑次数；普通成员只看到自己和自己 Agent 的', async () => {
+  ctx = await pipelineServer();
+  const a = await ctx.human('A', 'member');
+  const b = await ctx.human('B', 'member');
+  const m = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.project.id), sys);
+  await a.bot.post('/reads', { projectId: ctx.project.id, entries: [entry([m.id], { sessionKey: 'sa' })] });
+  await b.bot.post('/reads', { projectId: ctx.project.id, entries: [entry([m.id], { sessionKey: 'sb' })] });
+  await b.bot.post('/sessions/report', { projectId: ctx.project.id, sessionKey: 'sb', tool: 'claude-code', verdict: { avoided: [m.id], missed: [], failThenFix: null } });
+  const all = await ctx.admin.get(`/memories/${m.id}/reads`);
+  expect(all.status).toBe(200);
+  expect(all.body.reads).toHaveLength(2);
+  expect(all.body.reads[0]).toMatchObject({ reason: '改文件前召回', kind: 'get' });
+  expect(typeof all.body.reads[0].memberName).toBe('string');
+  expect(all.body.avoided).toBe(1);
+  const mine = await a.client.get(`/memories/${m.id}/reads`);
+  expect(mine.body.reads).toHaveLength(1);
+  expect(mine.body.reads[0].memberId).toBe(a.agentId);
+});
