@@ -1,0 +1,47 @@
+# ---- 系统 / 编辑器 ----
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# ---- 依赖与构建 ----
+node_modules/
+.bun/
+dist/
+build/
+*.tsbuildinfo
+coverage/
+
+# ---- 构建产物：全部放在 output/，只保留测试报告 ----
+output/*
+!output/reports/
+
+# ---- 临时文件与本机测试数据（服务端数据库、被测仓库、员工端本地配置）----
+temp/
+
+# ---- 规划文档（设计、实施计划），不上传 ----
+docs/
+
+# ---- 数据库 ----
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# ---- 密钥与本地配置 ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.claude/settings.local.json
+
+# ---- 日志 ----
+*.log
+npm-debug.log*
+
+# ---- 规划阶段的界面草图预览（临时）----
+.superpowers/
