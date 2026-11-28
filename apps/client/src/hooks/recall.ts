@@ -3,7 +3,7 @@ import type { Id, RecallEntry, RecallRecord } from '@matriarch/shared/types';
 import { matchErrors, matchFiles, toRepoPath } from '@matriarch/shared/triggers';
 import type { Binding } from '../config/binding';
 import type { RecallIndex } from '../local/recall-index';
-import { searchOffline } from '../local/sync';
+import { searchOffline, strictTerm } from '../local/sync';
 import type { SessionState } from './state';
 
 export type InternalEvent =
@@ -26,7 +26,7 @@ function promptMatches(text: string, entries: RecallEntry[]): Candidate[] {
   const at = new Date().toISOString();
   for (const e of entries) {
     const words = [...e.triggers.keywords, ...e.triggers.files.map((f) => basename(f, extname(f))).filter((w) => !w.includes('*'))];
-    const hit = words.find((w) => w.trim().length >= 2 && hay.includes(w.trim().toLowerCase()));
+    const hit = words.find((w) => strictTerm(w.trim().toLowerCase())?.(hay));
     if (hit) out.push({ id: e.id, score: 1 + e.quality, record: { memoryId: e.id, kind: 'prompt', reason: `提示词提到「${hit}」`, at } });
   }
   return out;
@@ -50,7 +50,7 @@ export function recallFor(event: InternalEvent, ctx: { binding: Binding; state: 
       const favs = new Set(index.favoriteIds);
       const byId = new Map<Id, Candidate>();
       for (const c of promptMatches(event.text, entries)) byId.set(c.id, c);
-      for (const h of searchOffline(binding.project, event.text, 10)) {
+      for (const h of searchOffline(binding.project, event.text, 10, { strict: true })) {
         if (!byId.has(h.entry.id)) byId.set(h.entry.id, { id: h.entry.id, score: h.score, record: { memoryId: h.entry.id, kind: 'prompt', reason: h.reason.replace(/^离线·/, ''), at } });
       }
       cands = [...byId.values()].map((c) => (favs.has(c.id) ? { ...c, score: c.score * 1.3 } : c));

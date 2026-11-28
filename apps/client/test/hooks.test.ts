@@ -83,6 +83,12 @@ test('prompt：提示文本提到关键词 → 召回；无关提示无输出', 
   expect(await run('UserPromptSubmit', { session_id: 'S9', prompt: '写一个排序函数' })).toBe('');
 });
 
+test('prompt：英文常用词（a / fix / the）不会因子串命中而召回无关记忆；真正提到的词仍能召回', async () => {
+  seedIndex([entry('c1', { title: 'Cart rounding', summary: 'Always round half up when totals are computed', triggers: { files: ['src/cart.ts'], errorSignatures: [], keywords: ['toFixed'] } })]);
+  expect(await run('UserPromptSubmit', { session_id: 'E1', prompt: 'please fix a typo in the README' })).toBe('');
+  expect(ctxOf(await run('UserPromptSubmit', { session_id: 'E2', prompt: 'the cart total looks off' }))).toContain('Cart rounding');
+});
+
 test('session-end：先失败后成功的会话 → 输出 capture 提示，队列中有 report 且 failThenFix 非空', async () => {
   seedIndex([]);
   const steps = JSON.parse(readFileSync(resolve('apps/client/test/fixtures/hooks/fail-then-fix.json'), 'utf8').replaceAll('__REPO__', t.repo));

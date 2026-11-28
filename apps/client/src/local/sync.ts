@@ -98,9 +98,30 @@ function terms(text: string): string[] {
   return text.toLowerCase().split(/\s+/).map((t) => t.trim()).filter(Boolean);
 }
 
-/** 离线检索：在本地索引上做子串匹配（中文 1–2 字也可），标题命中权重更高。 */
-export function searchOffline(project: string, text: string, limit = 10): SearchHit[] {
-  const ts = terms(text);
+const STOP = new Set('the and for with this that from into please fix bug bugs issue error test tests code file files make add update change help can you how what why when where there here should would could need want look looks some any all not but are was were have has had just also then than our your its'.split(' '));
+const ASCII = /^[\x00-\x7f]+$/;
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const trimPunct = (t: string) => t.replace(/^[^\p{L}\p{N}_]+|[^\p{L}\p{N}_]+$/gu, '');
+
+/** 提示词召回用的严格匹配：英文词 ≥3 字符、不是常用词、按词边界匹配；中文 ≥2 字按子串匹配。 */
+export function strictTerm(t: string): ((hay: string) => boolean) | null {
+  const w = trimPunct(t);
+  if (ASCII.test(w)) {
+    if (w.length < 3 || STOP.has(w)) return null;
+    const re = new RegExp(`(^|[^a-z0-9_])${escapeRe(w)}($|[^a-z0-9_])`);
+    return (hay) => re.test(hay);
+  }
+  return w.length >= 2 ? (hay) => hay.includes(w) : null;
+}
+
+/** 离线检索：在本地索引上做子串匹配（中文 1–2 字也可），标题命中权重更高。strict 用于自动召回，避免常用词误命中。 */
+export function searchOffline(project: string, text: string, limit = 10, opts: { strict?: boolean } = {}): SearchHit[] {
+  const ts: { t: string; m: (hay: string) => boolean }[] = [];
+  for (const t of terms(text)) {
+    const m = opts.strict ? strictTerm(t) : (hay: string) => hay.includes(t);
+    if (m) ts.push({ t: opts.strict ? trimPunct(t) : t, m });
+  }
   if (ts.length === 0) return [];
   const hits: SearchHit[] = [];
   for (const e of RecallIndex.load(project).entries()) {
@@ -108,8 +129,8 @@ export function searchOffline(project: string, text: string, limit = 10): Search
     const rest = [e.summary, ...e.triggers.keywords, ...e.triggers.errorSignatures, ...e.triggers.files].join('\n').toLowerCase();
     let score = 0;
     let first: string | null = null;
-    for (const t of ts) {
-      const w = title.includes(t) ? 1 : rest.includes(t) ? 0.6 : 0;
+    for (const { t, m } of ts) {
+      const w = m(title) ? 1 : m(rest) ? 0.6 : 0;
       if (w > 0 && !first) first = t;
       score += w;
     }

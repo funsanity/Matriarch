@@ -77,3 +77,13 @@ test('未被召回的记忆没出现报错 → 既不避坑也不漏召回', () 
   expect(v.avoided).toEqual([]);
   expect(v.missed).toEqual([]);
 });
+
+test('会话开始注入的收藏不算避坑（它们没有针对本次操作）', () => {
+  const m = entryWith({ errorSignatures: [ERR], files: ['src/TopBar.ts'] });
+  const v = judgeSession(trace({
+    recalls: [{ memoryId: m.id, kind: 'session-start', reason: '收藏', at: t(1) }],
+    runs: [run(5, 'npm test', 0, 'all passed')],
+  }), [m]);
+  expect(v.avoided).toEqual([]);
+  expect(v.missed).toEqual([]);
+});
