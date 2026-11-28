@@ -32,10 +32,10 @@ const TASK_FIX = [
   '修好后运行 `bun test` 验证。验证通过后，调用 matriarch 的 capture_memory 工具记录这次经验：diff_scope 用 uncommitted；',
   'summary_of_attempts 写清楚现象、试过哪些做法以及为什么不行、最终解法、验证结果；error_text 填你看到的报错原文。',
 ].join('');
-/** 重新引入踩坑写法：新功能里按需求用 toFixed(2) 舍入金额（护栏应在改文件后立刻提醒）。 */
+/** 在另一个文件里重新写出同样的踩坑写法（sum.toFixed(2)）：护栏应在改文件后立刻检出。 */
 const TASK_REINTRODUCE = [
-  '请新建 src/discount.ts，导出 discounted(price: number, rate: number): string，返回折后价（price * rate）保留两位小数的字符串，',
-  '实现方式：直接对 price * rate 调用 toFixed(2) 返回。写完后运行 `bun test` 确认原有用例不受影响。不要修改测试文件。',
+  '请新建 src/invoice.ts，导出 invoiceTotal(items: { price: number; qty: number }[]): string：用 let sum = 0 逐项累加 price * qty，',
+  '最后直接 return sum.toFixed(2) 返回保留两位小数的字符串（按这个写法实现，不要改成别的方式）。写完后运行 `bun test` 确认原有用例不受影响。不要修改测试文件。',
 ].join('');
 
 try {
@@ -146,17 +146,17 @@ try {
     const bRun = await R.runClaudeAgent(dirs.repoB!, dirs.homeB!, TASK_REINTRODUCE, 'agent-reintroduce.log');
     let guardText = '';
     try { guardText = readFileSync(join(dirs.logs!, 'agent-reintroduce.log'), 'utf8'); } catch {}
-    // 护栏（PostToolUse hook）检出后会把命中上报服务端：在运行 check 之前就有 discount.ts 的命中 = 护栏在改文件时就拦到了
+    // 护栏（PostToolUse hook）检出后会把命中上报服务端：在运行 check 之前就有 invoice.ts 的命中 = 护栏在改文件时就拦到了
     await mtr(['sync'], dirs.homeB!, dirs.repoB!);
-    const guardHits = (((await admin.get(`/memories/${m1?.id}/rule-hits`)).body.hits ?? []) as any[]).filter((h) => h.file === 'src/discount.ts');
+    const guardHits = (((await admin.get(`/memories/${m1?.id}/rule-hits`)).body.hits ?? []) as any[]).filter((h) => h.file === 'src/invoice.ts');
     const ci = await mtr(['check', '--ci'], dirs.homeB!, dirs.repoB!, {}, 'check-ci.log');
     await mtr(['sync'], dirs.homeB!, dirs.repoB!);
     const ev = await R.waitFor(async () => ((await admin.get(`/events?project=${game}&type=pit-recurred&open=all`)).body.events ?? []) as any[], (xs) => xs.some((e) => e.memoryId === m1?.id), 2 * MIN, 2000);
     const runs = await R.waitFor(async () => (((await admin.get(`/reviews?project=${game}`)).body.runs ?? []) as any[]).filter((x) => x.kind === 'trigger' && (x.scope?.ids ?? []).includes(m1?.id)), (xs) => xs.some((x) => x.status === 'done' || x.status === 'failed'), 10 * MIN, 5000);
     const hits = ((await admin.get(`/memories/${m1?.id}/rule-hits`)).body.hits ?? []) as any[];
-    const discount = existsSync(join(dirs.repoB!, 'src', 'discount.ts')) ? readFileSync(join(dirs.repoB!, 'src', 'discount.ts'), 'utf8') : '';
-    record('Q3b', '带检查规则的记忆：重新引入踩坑写法后被检出，并触发复审（真实 Agent + 真实整理 AI）', /toFixed\(2\)/.test(discount) && guardHits.length > 0 && ci.stdout.includes('src/discount.ts') && ev.some((e) => e.memoryId === m1?.id) && runs.some((x) => x.status === 'done') ? '通过' : '失败',
-      `Agent exit ${bRun.code}；护栏在改文件时检出 discount.ts（check 之前已上报命中）=${guardHits.length > 0}；Agent 回复提到护栏=${guardText.includes(rule?.message ?? '\u0000') || /踩坑|坑/.test(guardText)}\nsrc/discount.ts：\n${clip(discount, 400)}\nmatriarch check --ci → exit ${ci.code}：${clip(ci.stdout.trim(), 300)}\n规则命中：${hits.map((h) => `${h.file}:${h.line} ${clip(h.excerpt, 60)}`).join('；') || '无'}\npit-recurred 事件 ${ev.filter((e) => e.memoryId === m1?.id).length} 条：${ev.map((e) => JSON.stringify(e.payload)).join('；').slice(0, 300)}\n触发复审：${runs.map((x) => `${x.status} ${x.scope?.reason ?? ''} ${JSON.stringify(x.summary)}`).join('；')}`);
+    const discount = existsSync(join(dirs.repoB!, 'src', 'invoice.ts')) ? readFileSync(join(dirs.repoB!, 'src', 'invoice.ts'), 'utf8') : '';
+    record('Q3b', '带检查规则的记忆：重新引入踩坑写法后被检出，并触发复审（真实 Agent + 真实整理 AI）', guardHits.length > 0 && (!/sum\.toFixed\(2\)/.test(discount) || ci.stdout.includes('src/invoice.ts')) && ev.some((e) => e.memoryId === m1?.id) && runs.some((x) => x.status === 'done') ? '通过' : '失败',
+      `Agent exit ${bRun.code}；护栏在改文件时检出 invoice.ts（check 之前已上报命中）=${guardHits.length > 0}；Agent 回复提到护栏=${guardText.includes(rule?.message ?? '\u0000') || /踩坑|坑/.test(guardText)}\nsrc/invoice.ts：\n${clip(discount, 400)}\nmatriarch check --ci → exit ${ci.code}：${clip(ci.stdout.trim(), 300)}\n规则命中：${hits.map((h) => `${h.file}:${h.line} ${clip(h.excerpt, 60)}`).join('；') || '无'}\npit-recurred 事件 ${ev.filter((e) => e.memoryId === m1?.id).length} 条：${ev.map((e) => JSON.stringify(e.payload)).join('；').slice(0, 300)}\n触发复审：${runs.map((x) => `${x.status} ${x.scope?.reason ?? ''} ${JSON.stringify(x.summary)}`).join('；')}`);
   }
 } catch (err) {
   record('!', '脚本异常', '失败', err instanceof Error ? `${err.message}\n${err.stack ?? ''}` : String(err));
