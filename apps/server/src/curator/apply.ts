@@ -4,7 +4,7 @@ import { isVerificationMissing } from '@matriarch/shared/verification';
 import type { Actor } from '../audit/log';
 import { closeEventsFor } from '../events/service';
 import { httpError } from '../http/errors';
-import { deleteMemory, expireMemory, mergeMemories, promoteToStandard, updateContent } from '../memories/ops';
+import { deleteMemory, expireMemory, isTeamStandard, mergeMemories, promoteToStandard, updateContent } from '../memories/ops';
 import { getMemory } from '../memories/store';
 import { getProposal, setProposalStatus } from './proposals';
 
@@ -60,6 +60,9 @@ export function applyProposal(db: Database, proposal: Proposal, actor: Actor, no
   const p = getProposal(db, proposal.id) ?? proposal;
   if (p.status !== 'proposed') httpError(409, 'CONFLICT', `建议已${p.status === 'applied' ? '执行' : '处理'}`);
   if (p.kind === 'promote' && actor.kind !== 'human') httpError(403, 'HUMAN_ONLY', '升级为团队标准只能由人类确认');
+  if (actor.kind !== 'human' && p.memoryIds.some((id) => { const m = getMemory(db, id); return !!m && isTeamStandard(db, m); })) {
+    httpError(403, 'HUMAN_ONLY', '涉及团队标准的建议只能由人类确认');
+  }
   const stale = staleReason(db, p);
   if (stale) {
     setProposalStatus(db, p.id, 'stale', { decidedBy: decider(actor), now });
