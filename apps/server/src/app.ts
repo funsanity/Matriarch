@@ -20,6 +20,7 @@ import { onAiResumed } from './settings/ai-guard';
 import { registerModelRoutes } from './models/routes';
 import { registerSearchRoutes } from './search/routes';
 import { registerSettingsRoutes } from './settings/routes';
+import { registerSocialRoutes } from './social/routes';
 
 export interface AppDeps {
   db: Database;
@@ -79,6 +80,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   registerCiRoutes(app);
   registerApproveRoutes(app);
   registerEventRoutes(app);
+  registerSocialRoutes(app);
 
   // AI 恢复后处理暂停期间排队的提交
   onAiResumed(deps.db, () => {

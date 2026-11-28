@@ -8,7 +8,7 @@ import { newId } from '../db';
 import { httpError } from '../http/errors';
 import { projectRoleOf } from '../members/repo';
 import { getMemory, setStatus } from '../memories/store';
-import { approveMemory } from '../pipeline/approve-routes';
+import { approveMemory, rejectMemory } from '../pipeline/approve-routes';
 
 export interface RaiseEventInput {
   type: EventType;
@@ -104,12 +104,14 @@ export function resolveEvent(db: Database, id: Id, actor: Member, action: Resolv
   db.transaction(() => {
     if (action === 'approve') {
       approveMemory(db, actor, ev.memoryId!, now);
-    } else if (action === 'reject' || action === 'recycle') {
+    } else if (action === 'reject') {
+      rejectMemory(db, actor, ev.memoryId!, note, now);
+    } else if (action === 'recycle') {
       const m = getMemory(db, ev.memoryId!);
       if (!m) httpError(404, 'NOT_FOUND');
       assertCanIn(db, actor, 'memory.delete', m.projectId);
       if (getType(db, m.typeId)?.name === '团队标准' && actor.kind !== 'human') httpError(403, 'HUMAN_ONLY', '删除团队标准只能由人类执行');
-      if (m.status !== 'recycled') setStatus(db, m.id, 'recycled', actorOf(actor), now, { action: action === 'reject' ? 'reject' : 'delete' });
+      if (m.status !== 'recycled') setStatus(db, m.id, 'recycled', actorOf(actor), now, { action: 'delete' });
     }
     const resolution = note?.trim() ? `${action}: ${note.trim()}` : action;
     db.run("update events set status = 'resolved', resolution = ?, resolved_by = ?, resolved_at = ? where id = ? and status = 'open'", [resolution, actor.id, now.toISOString(), id]);

@@ -1,0 +1,86 @@
+import type { Hono } from 'hono';
+import { z } from 'zod';
+import { can } from '@matriarch/shared/permissions';
+import type { AppEnv } from '../app';
+import { assertCan, requireAuth } from '../auth/middleware';
+import { getProject } from '../catalog/projects';
+import { httpError } from '../http/errors';
+import { projectRoleOf } from '../members/repo';
+import { getMemory } from '../memories/store';
+import { favorite, favoritesFor, unfavorite } from './favorites';
+import { recordFeedback } from './feedback';
+import { like, likeStats, unlike } from './likes';
+import { ranking } from './ranking';
+
+const FeedbackBody = z.object({ value: z.enum(['useful', 'useless', 'wrong']), reason: z.string().max(2000).optional() });
+const RankingQuery = z.object({
+  scope: z.enum(['project', 'public', 'all']).default('project'),
+  project: z.string().optional(),
+  by: z.enum(['likes', 'useful', 'avoided', 'reads']).default('likes'),
+  range: z.enum(['week', 'month', 'all']).default('week'),
+});
+
+function memoryFor(c: any, perm: 'memory.like' | 'memory.favorite' | 'memory.feedback') {
+  const m = getMemory(c.get('deps').db, c.req.param('id'));
+  if (!m) httpError(404, 'NOT_FOUND');
+  assertCan(c, c.get('member'), perm, m.projectId);
+  return m;
+}
+
+export function registerSocialRoutes(app: Hono<AppEnv>): void {
+  app.post('/api/v1/memories/:id/like', requireAuth, (c) => {
+    const { db, now } = c.get('deps');
+    const m = memoryFor(c, 'memory.like');
+    like(db, c.get('member'), m.id, now());
+    return c.json({ likes: likeStats(db, m.id) });
+  });
+  app.delete('/api/v1/memories/:id/like', requireAuth, (c) => {
+    const { db, now } = c.get('deps');
+    const m = memoryFor(c, 'memory.like');
+    unlike(db, c.get('member'), m.id, now());
+    return c.json({ likes: likeStats(db, m.id) });
+  });
+
+  app.post('/api/v1/memories/:id/favorite', requireAuth, (c) => {
+    const { db, now } = c.get('deps');
+    favorite(db, c.get('member'), memoryFor(c, 'memory.favorite').id, now());
+    return c.json({ favorite: true });
+  });
+  app.delete('/api/v1/memories/:id/favorite', requireAuth, (c) => {
+    unfavorite(c.get('deps').db, c.get('member'), memoryFor(c, 'memory.favorite').id);
+    return c.json({ favorite: false });
+  });
+
+  app.get('/api/v1/favorites', requireAuth, (c) => {
+    const { db } = c.get('deps');
+    const project = c.req.query('project');
+    if (!project || !getProject(db, project)) httpError(422, 'VALIDATION', 'project 无效');
+    assertCan(c, c.get('member'), 'memory.read', project);
+    const limit = Math.min(Math.max(Number(c.req.query('limit') ?? 10) || 10, 1), 100);
+    return c.json({ entries: favoritesFor(db, c.get('member'), project, limit) });
+  });
+
+  app.post('/api/v1/memories/:id/feedback', requireAuth, async (c) => {
+    const { db, now } = c.get('deps');
+    const m = memoryFor(c, 'memory.feedback');
+    const body = FeedbackBody.parse(await c.req.json());
+    return c.json({ recorded: recordFeedback(db, c.get('member'), m.id, body.value, body.reason, now()) });
+  });
+
+  app.get('/api/v1/ranking', requireAuth, (c) => {
+    const { db, now } = c.get('deps');
+    const me = c.get('member');
+    const q = RankingQuery.parse(c.req.query());
+    if (q.scope === 'project') {
+      if (!q.project || !getProject(db, q.project)) httpError(422, 'VALIDATION', 'project 无效');
+      assertCan(c, me, 'memory.read', q.project);
+    }
+    const items = ranking(db, { scope: q.scope, projectId: q.project, by: q.by, range: q.range }, now());
+    const readable = new Map<string, boolean>();
+    const ok = (pid: string) => {
+      if (!readable.has(pid)) readable.set(pid, can(me, 'memory.read', projectRoleOf(db, me.id, pid)));
+      return readable.get(pid)!;
+    };
+    return c.json({ items: items.filter((i) => ok(i.projectId)) });
+  });
+}

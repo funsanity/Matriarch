@@ -10,6 +10,8 @@ import { getProject, publicProjectId } from '../catalog/projects';
 import { getType } from '../catalog/types';
 import { httpError } from '../http/errors';
 import { guardAgentWrite } from '../settings/ai-guard';
+import { favoriteIdsFor, feedbackCounts } from '../social/counts';
+import { likeStats } from '../social/likes';
 import { getMemory, listMemories, purgeRecycled, setStatus, threadMembers, updateMemory } from './store';
 
 const Body = z.object({
@@ -70,7 +72,13 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
     const m = loadOr404(c, c.req.param('id'));
     assertCan(c, c.get('member'), 'memory.read', m.projectId);
     const { db } = c.get('deps');
-    return c.json({ memory: m, thread: m.threadId ? threadMembers(db, m.threadId).map((x) => ({ id: x.id, title: x.title, createdAt: x.createdAt, status: x.status })) : [] });
+    return c.json({
+      memory: m,
+      thread: m.threadId ? threadMembers(db, m.threadId).map((x) => ({ id: x.id, title: x.title, createdAt: x.createdAt, status: x.status })) : [],
+      likes: likeStats(db, m.id),
+      feedback: feedbackCounts(db, m.id),
+      favorite: favoriteIdsFor(db, c.get('member')).has(m.id),
+    });
   });
 
   app.get('/api/v1/memories/:id/versions', requireAuth, (c) => {

@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import type { Hono } from 'hono';
+import { z } from 'zod';
 import { partyOf } from '@matriarch/shared/permissions';
 import type { Id, Member, Memory } from '@matriarch/shared/types';
 import type { AppEnv } from '../app';
@@ -28,7 +29,24 @@ export function approveMemory(db: Database, me: Member, memoryId: Id, now: Date)
   return memory;
 }
 
+/** 驳回待审核记忆：送进回收站（审计 action 'reject'，可撤销）并关闭待审核事件。 */
+export function rejectMemory(db: Database, me: Member, memoryId: Id, note: string | undefined, now: Date): Memory {
+  const m = getMemory(db, memoryId);
+  if (!m) httpError(404, 'NOT_FOUND');
+  assertCanIn(db, me, 'memory.approve', m.projectId);
+  if (m.status !== 'pending') httpError(409, 'CONFLICT', '只有待审核的记忆可以驳回');
+  const memory = setStatus(db, m.id, 'recycled', actorOf(me), now, { action: 'reject' });
+  closeEventsFor(db, m.id, 'pending-approval', note?.trim() ? `reject: ${note.trim()}` : 'reject', me.id, now);
+  return memory;
+}
+
 export function registerApproveRoutes(app: Hono<AppEnv>): void {
+  app.post('/api/v1/memories/:id/reject', requireAuth, guardAgentWrite, async (c) => {
+    const { db, now } = c.get('deps');
+    const body = z.object({ note: z.string().max(2000).optional() }).parse(await c.req.json().catch(() => ({})));
+    return c.json({ memory: rejectMemory(db, c.get('member'), c.req.param('id'), body.note, now()) });
+  });
+
   app.post('/api/v1/memories/:id/approve', requireAuth, guardAgentWrite, (c) => {
     const { db, now } = c.get('deps');
     return c.json({ memory: approveMemory(db, c.get('member'), c.req.param('id'), now()) });
