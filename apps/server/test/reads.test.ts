@@ -84,3 +84,20 @@ test('GET /memories/:id/reads：谁读过、召回理由、避坑次数；普通
   expect(mine.body.reads).toHaveLength(1);
   expect(mine.body.reads[0].memberId).toBe(a.agentId);
 });
+
+test('读取记录与会话报告只接受本项目或公共知识库里本人可读的记忆', async () => {
+  ctx = await pipelineServer();
+  const a = await ctx.human('A', 'member');
+  const own = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.project.id), sys);
+  const secretProject = (await ctx.admin.post('/projects', { code: 'secret', name: '机密' })).body.project.id;
+  const secret = insertMemory(ctx.s.db, newMemory(ctx.s, secretProject, { title: '机密' }), sys);
+  expect((await a.bot.post('/reads', { projectId: ctx.project.id, entries: [entry([own.id, secret.id])] })).status).toBe(200);
+  const row = ctx.s.db.query('select memory_ids from read_logs').get() as { memory_ids: string };
+  expect(JSON.parse(row.memory_ids)).toEqual([own.id]);
+  const verdict = { failThenFix: null, avoided: [own.id, secret.id], missed: [{ memoryId: secret.id, at: new Date().toISOString(), errorText: 'x' }] };
+  expect((await a.bot.post('/sessions/report', { sessionKey: 's', tool: 'claude-code', projectId: ctx.project.id, verdict })).status).toBe(200);
+  const avoided = (id: string) => (ctx.s.db.query('select avoided_total n from memories where id = ?').get(id) as { n: number }).n;
+  expect(avoided(own.id)).toBe(1);
+  expect(avoided(secret.id)).toBe(0);
+  expect(ctx.s.db.query("select count(*) n from events where type = 'missed-recall'").get()).toEqual({ n: 0 });
+});

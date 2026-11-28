@@ -1,9 +1,11 @@
 import type { Database } from 'bun:sqlite';
 import { z } from 'zod';
-import { partyOf } from '@matriarch/shared/permissions';
+import { can, partyOf } from '@matriarch/shared/permissions';
 import type { Id, Member } from '@matriarch/shared/types';
 import { newId } from '../db';
 import { raiseEvent } from '../events/service';
+import { publicProjectId } from '../catalog/projects';
+import { projectRoleOf } from '../members/repo';
 import { getMemory } from '../memories/store';
 import { notify } from '../notify/deliver';
 
@@ -26,7 +28,22 @@ export interface ReadLogRow extends ReadLogEntry {
   projectId: Id | null;
 }
 
+/** 上报里的记忆 id 只接受：存在、属于本项目或公共知识库、且调用方可读。 */
+export function readableFilter(db: Database, member: Member, projectId: Id | null): (id: Id) => boolean {
+  const pub = publicProjectId(db);
+  const cache = new Map<Id, boolean>();
+  return (id) => {
+    if (!cache.has(id)) {
+      const m = getMemory(db, id);
+      cache.set(id, !!m && (m.projectId === projectId || m.projectId === pub) && can(member, 'memory.read', projectRoleOf(db, member.id, m.projectId)));
+    }
+    return cache.get(id)!;
+  };
+}
+
 export function recordReads(db: Database, member: Member, projectId: Id | null, entries: ReadLogEntry[]): number {
+  const readable = readableFilter(db, member, projectId);
+  entries = entries.map((e) => ({ ...e, memoryIds: e.memoryIds.filter(readable) }));
   const insert = db.prepare(
     'insert into read_logs(id, member_id, project_id, session_key, tool, at, kind, query, memory_ids, reason, recall_kind, quota) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
@@ -74,7 +91,7 @@ export function recordSessionReport(
 ): void {
   const prev = db.query('select id, verdict from session_reports where member_id = ? and session_key = ?').get(member.id, r.sessionKey) as { id: Id; verdict: string } | null;
   const before: Verdict = prev ? JSON.parse(prev.verdict) : { failThenFix: null, avoided: [], missed: [] };
-  const valid = (id: Id) => !!getMemory(db, id);
+  const valid = readableFilter(db, member, r.projectId);
   const verdict: Verdict = { ...r.verdict, avoided: [...new Set(r.verdict.avoided)].filter(valid), missed: r.verdict.missed.filter((m) => valid(m.memoryId)) };
   db.transaction(() => {
     if (prev) db.run('update session_reports set verdict = ?, tool = ?, created_at = ? where id = ?', [JSON.stringify(verdict), r.tool, now.toISOString(), prev.id]);
