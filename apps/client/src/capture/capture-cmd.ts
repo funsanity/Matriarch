@@ -115,7 +115,15 @@ export async function captureCommand(args: string[], io: CaptureIo): Promise<num
     const canShare = !isVerificationMissing(draft.candidate.body.verification);
     if (!canShare) io.out('\n验证结果为空或"未验证"，不能共享；可先存为个人记忆，验证后再共享。');
     const options = canShare ? ['共享', '只存为个人记忆', '丢弃'] : ['只存为个人记忆', '丢弃'];
-    const choice = await (io.choose ?? ttyChoose)('要怎么处理？', options);
+    const ai = args.indexOf('--action');
+    const ACTIONS: Record<string, string> = { share: '共享', personal: '只存为个人记忆', discard: '丢弃' };
+    const scripted = ai === -1 ? undefined : ACTIONS[args[ai + 1] ?? ''];
+    if (ai !== -1 && (!scripted || !options.includes(scripted))) {
+      await api.post(`/drafts/${draft.id}/discard`).catch(() => undefined);
+      io.err(scripted ? `不能执行「${scripted}」：验证结果缺失` : '--action 只能是 share、personal 或 discard');
+      return 2;
+    }
+    const choice = scripted ?? (await (io.choose ?? ttyChoose)('要怎么处理？', options));
     if (choice === '共享') {
       const r = await api.post<any>(`/drafts/${draft.id}/share`, {});
       if (r.kind === 'pending') io.out(`已共享，待批准（${r.memoryId}）`);

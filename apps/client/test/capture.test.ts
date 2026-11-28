@@ -158,6 +158,13 @@ test('命令行 capture：预览后选择"共享"进入待审核；验证缺失�
   writeFileSync(join(t.repo, 'assets/ui/TopBar.ts'), 'bar.addComponent(SafeArea); // v2\n');
   await main(['capture', '--uncommitted'], io);
   expect(offered).not.toContain('共享');
+
+  // 脚本用 --action：验证缺失时 share 被拒（退出码 2），personal 可用
+  const noChoose = { cwd: t.repo, out: (x: string) => out.push(x), err: (x: string) => out.push(x), choose: async () => { throw new Error('不应询问'); } };
+  expect(await main(['capture', '--uncommitted', '--action', 'share'], noChoose)).toBe(2);
+  expect(out.at(-1)).toContain('验证结果缺失');
+  expect(await main(['capture', '--uncommitted', '--action', 'personal'], noChoose)).toBe(0);
+  expect(out.at(-1)).toContain('已存为个人记忆');
 });
 
 test('submit-diff：用环境变量档案提交 CI diff', async () => {

@@ -26,10 +26,12 @@ const HELP = `用法：matriarch <命令>
   profile list                                                列出档案
   bind --project <项目代码> --profile <档案名>                 绑定当前仓库
   status                                                      查看绑定与连接状态
-  capture --uncommitted|--commit [sha]|--range a..b [--session <id>]   从改动创建记忆（预览后选择）
+  capture --uncommitted|--commit [sha]|--range a..b [--session <id>] [--action share|personal|discard]
+                                                              从改动创建记忆（预览后选择；--action 用于脚本）
   sessions                                                    列出本仓库的 Agent 会话
   personal [share <文件>]                                     个人记忆（仅本机）
   inbox [save <消息ID>]                                       消息中心；退回的候选可存为个人记忆
+  sync                                                        立即同步（上传读取记录与会话报告，更新本地召回索引与消息）
   submit-diff --base <sha> --head <sha>                       CI 兜底提交（环境变量档案）
   install claude|codex [--as <档案名>] [--project <代码>]     在项目级配置中接入 Agent 工具（MCP、hook、入口规则）
   uninstall claude|codex                                      移除接入
@@ -262,6 +264,23 @@ const commands: Record<string, Command> = {
       return await new Promise<number>((resolve) => process.once('SIGINT', () => { ui.stop(); resolve(0); }));
     } catch (err) {
       io.err(describeError(err));
+      return 1;
+    }
+  },
+
+  async sync(_args, io) {
+    const b = resolveBinding(io.cwd);
+    if (!b) {
+      io.err('当前目录未绑定项目');
+      return 1;
+    }
+    try {
+      const { syncOnce } = await import('./local/sync');
+      const r = await syncOnce(b, { timeoutMs: 10_000 });
+      io.out(`已同步：${r.changed} 条索引变化，${r.notifications} 条新消息`);
+      return 0;
+    } catch (err) {
+      io.err(`同步失败：${describeError(err)}`);
       return 1;
     }
   },
