@@ -38,6 +38,12 @@ export function loadInbox(): InboxItem[] {
   return Array.isArray(raw) ? raw : [];
 }
 
+/** 从消息中心移除（只动本地文件）。 */
+export function removeFromInbox(ids: string[]): void {
+  const drop = new Set(ids);
+  writeJson(inboxFile(), loadInbox().filter((n) => !drop.has(n.id)));
+}
+
 function appendInbox(items: InboxItem[]): void {
   if (items.length === 0) return;
   const all = [...loadInbox(), ...items];

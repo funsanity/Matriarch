@@ -33,6 +33,7 @@ const HELP = `用法：matriarch <命令>
   submit-diff --base <sha> --head <sha>                       CI 兜底提交（环境变量档案）
   install claude|codex [--as <档案名>] [--project <代码>]     在项目级配置中接入 Agent 工具（MCP、hook、入口规则）
   uninstall claude|codex                                      移除接入
+  ui [--port <端口>] [--no-open]                              打开本地网页（仅本机 127.0.0.1）
   mcp                                                         启动 MCP 服务（stdio，供 Agent 工具调用）`;
 
 function opts(args: string[], spec: Record<string, { type: 'string' | 'boolean' }>) {
@@ -250,6 +251,19 @@ const commands: Record<string, Command> = {
     const { runMcp } = await import('./mcp/server');
     await runMcp(io.cwd);
     return await new Promise<number>(() => {}); // stdio 服务常驻，直到进程被关闭
+  },
+
+  async ui(args, io) {
+    const o = opts(args, { port: { type: 'string' }, 'no-open': { type: 'boolean' } });
+    const { startUi } = await import('./ui/server');
+    try {
+      const ui = await startUi({ cwd: io.cwd, port: o.port === undefined ? undefined : Number(o.port), open: !o['no-open'] });
+      io.out(`本地网页：${ui.url}\n（只监听 127.0.0.1；按 Ctrl+C 关闭）`);
+      return await new Promise<number>((resolve) => process.once('SIGINT', () => { ui.stop(); resolve(0); }));
+    } catch (err) {
+      io.err(describeError(err));
+      return 1;
+    }
   },
 
   async status(_args, io) {

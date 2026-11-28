@@ -62,3 +62,23 @@ test('created / netChange：新生效 2 条、删除 1 条 → created=2, netCha
   expect(st.created).toBe(2);
   expect(st.netChange).toBe(1);
 });
+
+test('mine=1：只统计本人与本人 Agent 的避坑、漏召回与被提醒次数', async () => {
+  ctx = await pipelineServer();
+  const a = await ctx.human('A', 'member');
+  const b = await ctx.human('B', 'member');
+  const m = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.project.id), sys);
+  const pid = ctx.project.id;
+  await a.bot.post('/sessions/report', { sessionKey: 'sa', tool: 'claude-code', projectId: pid, verdict: verdict({ avoided: [m.id] }) });
+  await b.bot.post('/sessions/report', { sessionKey: 'sb', tool: 'claude-code', projectId: pid, verdict: verdict({ avoided: [m.id] }) });
+  const inject = (key: string) => ({ projectId: pid, entries: [{ sessionKey: key, tool: 'claude-code', at: new Date().toISOString(), kind: 'inject', memoryIds: [m.id], reason: '改文件前召回', recallKind: 'pre-edit' }] });
+  await a.bot.post('/reads', inject('sa'));
+  await a.bot.post('/reads', inject('sa2'));
+  await b.bot.post('/reads', inject('sb'));
+  const mine = (await a.client.get(`/stats?project=${pid}&mine=1`)).body;
+  expect(mine.avoided).toBe(1);
+  expect(mine.reminded).toBe(2);
+  const all = (await a.client.get(`/stats?project=${pid}`)).body;
+  expect(all.avoided).toBe(2);
+  expect(all.reminded).toBe(3);
+});
