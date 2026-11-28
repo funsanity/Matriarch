@@ -1,9 +1,11 @@
 import type { Database } from 'bun:sqlite';
-import type { Id, Member, RecallEntry } from '@matriarch/shared/types';
+import type { Id, Member, Memory, RecallEntry } from '@matriarch/shared/types';
 import { publicProjectId } from '../catalog/projects';
 import { memoryFromRow } from '../memories/store';
 import { favoriteIdsFor } from '../social/counts';
+import type { Embedder } from './embed';
 import { layerFactor, toRecallEntry } from './ranking';
+import { vectorSearch } from './vectors';
 
 export interface SearchQuery {
   member: Member;
@@ -57,13 +59,15 @@ function reasonFor(text: string, title: string, summary: string, keywords: strin
   return `关键词：${hit ?? terms(text)[0] ?? ''}`;
 }
 
-/** 摘要检索：范围 = 项目 + 公共知识库，只含已生效记忆。 */
-export function search(db: Database, q: SearchQuery): SearchHit[] {
-  const projectIds = [...new Set([q.projectId, publicProjectId(db)])];
-  const rel = relevance(db, projectIds, q.text);
-  if (rel.size === 0) return [];
+function scopeOf(db: Database, q: SearchQuery): Id[] {
+  return [...new Set([q.projectId, publicProjectId(db)])];
+}
+
+/** 对候选打分（相关度 × 质量 × 收藏 × 层次），应用类型 / 语言过滤，排序截断。 */
+function rank(db: Database, q: SearchQuery, scored: Map<Id, { rel: number; reason: (m: Memory) => string }>): SearchHit[] {
+  if (scored.size === 0) return [];
   const favs = favoriteIdsFor(db, q.member);
-  const ids = [...rel.keys()];
+  const ids = [...scored.keys()];
   const rows = db.query(`select * from memories where id in (${ids.map(() => '?').join(',')})`).all(...ids) as any[];
   const hits: SearchHit[] = [];
   for (const row of rows) {
@@ -72,9 +76,69 @@ export function search(db: Database, q: SearchQuery): SearchHit[] {
     if (q.languageIds?.length && !m.languageIds.some((l) => q.languageIds!.includes(l))) continue;
     const entry = toRecallEntry(db, m, row.avoided_total ?? 0);
     const favorite = favs.has(m.id);
-    const score = rel.get(m.id)! * (1 + entry.quality) * (favorite ? FAVORITE_FACTOR : 1) * layerFactor(db, m);
-    hits.push({ entry, score, favorite, reason: reasonFor(q.text, m.title, m.summary, m.triggers.keywords) });
+    const s = scored.get(m.id)!;
+    const score = s.rel * (1 + entry.quality) * (favorite ? FAVORITE_FACTOR : 1) * layerFactor(db, m);
+    hits.push({ entry, score, favorite, reason: s.reason(m) });
   }
   hits.sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id));
   return hits.slice(0, q.limit ?? 10);
+}
+
+/** 摘要检索（纯关键词）：范围 = 项目 + 公共知识库，只含已生效记忆。 */
+export function search(db: Database, q: SearchQuery): SearchHit[] {
+  const rel = relevance(db, scopeOf(db, q), q.text);
+  const keywordReason = (m: Memory) => reasonFor(q.text, m.title, m.summary, m.triggers.keywords);
+  return rank(db, q, new Map([...rel].map(([id, r]) => [id, { rel: r, reason: keywordReason }])));
+}
+
+export const RRF_K = 60;
+const SIDE_LIMIT = 50;
+
+/** Reciprocal Rank Fusion：score(d) = Σ 1 / (k + rank)，rank 从 1 起；按融合分降序。 */
+export function rrfFuse(lists: Id[][], k = RRF_K): [Id, number][] {
+  const fused = new Map<Id, number>();
+  for (const list of lists) list.forEach((id, i) => fused.set(id, (fused.get(id) ?? 0) + 1 / (k + i + 1)));
+  return [...fused].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
+
+export type SearchMode = 'hybrid' | 'keyword';
+export interface HybridResult { hits: SearchHit[]; mode: SearchMode }
+
+/**
+ * 混合检索：关键词与向量各取前 50，RRF（k = 60）融合后再乘质量 / 收藏 / 层次系数。
+ * 没有 embedder、查询向量失败或维度不符、可见范围内没有当前模型的向量时，退回纯关键词（mode = keyword），永不报错。
+ */
+export async function hybridSearch(db: Database, q: SearchQuery, embedder: Embedder | null | undefined): Promise<HybridResult> {
+  const keyword = (): HybridResult => ({ hits: search(db, q), mode: 'keyword' });
+  if (!embedder || terms(q.text).length === 0) return keyword();
+  const projectIds = scopeOf(db, q);
+  let vec: { ranked: { id: Id; similarity: number }[]; count: number };
+  try {
+    const [qv] = await embedder.embed([q.text], 'query');
+    if (!qv || qv.length !== embedder.dim) throw new Error(`查询向量维度 ${qv?.length} 与模型声明 ${embedder.dim} 不符`);
+    vec = vectorSearch(db, embedder, projectIds, qv, SIDE_LIMIT);
+  } catch (err) {
+    console.warn(`[embed] 向量检索失败，退回关键词：${(err as Error)?.message ?? err}`);
+    return keyword();
+  }
+  if (vec.count === 0) return keyword();
+
+  const rel = relevance(db, projectIds, q.text);
+  const kwList = [...rel].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, SIDE_LIMIT).map(([id]) => id);
+  const similarity = new Map(vec.ranked.map((r) => [r.id, r.similarity]));
+  const kwSet = new Set(kwList);
+  const maxFused = 2 / (RRF_K + 1); // 两路都排第一时的融合分，用于归一到 (0, 1]
+  const scored = new Map<Id, { rel: number; reason: (m: Memory) => string }>();
+  for (const [id, f] of rrfFuse([kwList, vec.ranked.map((r) => r.id)])) {
+    scored.set(id, {
+      rel: f / maxFused,
+      reason: (m) => {
+        const parts: string[] = [];
+        if (kwSet.has(id)) parts.push(reasonFor(q.text, m.title, m.summary, m.triggers.keywords));
+        if (similarity.has(id)) parts.push(`语义：相似度 ${similarity.get(id)!.toFixed(2)}`);
+        return parts.join('；');
+      },
+    });
+  }
+  return { hits: rank(db, q, scored), mode: 'hybrid' };
 }

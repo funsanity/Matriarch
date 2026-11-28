@@ -23,7 +23,9 @@ import { registerShareRoutes } from './pipeline/share-routes';
 import { onAiResumed } from './settings/ai-guard';
 import { registerModelRoutes } from './models/routes';
 import { registerReadRoutes } from './reads/routes';
+import type { Embedder } from './search/embed';
 import { registerSearchRoutes } from './search/routes';
+import { wireVectorIndex } from './search/vectors';
 import { registerSettingsRoutes } from './settings/routes';
 import { registerSocialRoutes } from './social/routes';
 import { registerStatsRoutes } from './stats/routes';
@@ -36,6 +38,8 @@ export interface AppDeps {
   models?: ModelRegistry;
   /** 抽查抽样用的随机数（测试注入）；默认 Math.random。 */
   random?: () => number;
+  /** 本地向量模型（混合检索）；未提供或加载失败时检索为纯关键词。可在启动后异步赋值。 */
+  embedder?: Embedder | null;
 }
 
 export type AppEnv = {
@@ -96,6 +100,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   registerSyncRoutes(app);
   wireMemoryNotifications(deps.db, deps.now);
   wireSpotChecks(deps.db, () => (deps.random ?? Math.random)());
+  wireVectorIndex(deps.db, () => deps.embedder);
 
   // AI 恢复后处理暂停期间排队的提交
   onAiResumed(deps.db, () => {

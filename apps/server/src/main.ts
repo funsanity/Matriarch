@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { createApp } from './app';
+import { createApp, type AppDeps } from './app';
 import { loadServerConfig } from './config';
 import { openDb } from './db/index';
 import { seed } from './db/seed';
@@ -13,6 +13,8 @@ import { tickScheduler } from './curator/scheduler';
 import { drainTriggers, onTriggerQueued } from './curator/triggers';
 import { drainQueue, resumeQueue } from './pipeline/queue';
 import { purgeOldReads } from './reads/retention';
+import { localEmbedder } from './search/embed';
+import { backfill } from './search/vectors';
 import { getSettings } from './settings/store';
 import { serveOptions } from './web';
 
@@ -21,9 +23,34 @@ mkdirSync(config.dataDir, { recursive: true });
 const db = openDb(join(config.dataDir, 'matriarch.sqlite'));
 seed(db);
 const models = dbModelRegistry(db, { tmpBase: join(config.dataDir, 'tmp'), fakeDir: process.env.MATRIARCH_FAKE_MODELS });
-const deps = { db, now: () => new Date(), publicUrl: config.publicUrl, models };
+const deps: AppDeps = { db, now: () => new Date(), publicUrl: config.publicUrl, models, embedder: null };
 const app = createApp(deps);
 drainQueue(deps).catch((err) => console.error('drain capture queue failed', err));
+// 混合检索：向量模型在后台加载（首次约十几秒），加载前与失败时检索为纯关键词
+let backfilling = false;
+const backfillAll = async () => {
+  if (!deps.embedder || backfilling) return;
+  backfilling = true;
+  try {
+    let n = 0;
+    for (;;) {
+      const k = await backfill(db, deps.embedder);
+      if (k === 0) break;
+      n += k;
+    }
+    if (n > 0) console.log(`[embed] 已补建 ${n} 条记忆向量`);
+  } finally {
+    backfilling = false;
+  }
+};
+if (config.embed.enabled) {
+  localEmbedder({ modelDir: config.embed.modelDir, allowDownload: config.embed.allowDownload })
+    .then((e) => {
+      deps.embedder = e;
+      return backfillAll();
+    })
+    .catch((err) => console.error('[embed] backfill failed', err));
+}
 const hourly = () => {
   expireDue(db);
   purgeOldReads(db, getSettings(db).readLogRetentionDays);
@@ -33,6 +60,7 @@ const hourly = () => {
   drainTriggers(deps).catch((err) => console.error('drain review triggers failed', err));
   resumeQueue(deps).catch((err) => console.error('resume capture queue failed', err));
   tickBrief(deps).catch((err) => console.error('weekly brief failed', err));
+  backfillAll().catch((err) => console.error('[embed] backfill failed', err));
 };
 onTriggerQueued(db, () => setTimeout(() => drainTriggers(deps).catch((err) => console.error('drain review triggers failed', err)), 0));
 hourly();
