@@ -255,8 +255,10 @@ test('简报：列表显示各周，默认显示最新一期，点开旧一期�
       { id: 'B1', week: '2026-W47', stats, text: '上周避坑 3 次。', createdAt: '2026-11-23T01:00:00Z' },
     ] },
     'GET /briefs/B1': { brief: { id: 'B1', week: '2026-W47', stats: { ...stats, avoided: 3 }, text: '上周避坑 3 次。', createdAt: '2026-11-23T01:00:00Z' } },
+    'GET /briefs/B2': { brief: { id: 'B2', week: '2026-W48', stats, text: '本周避坑 7 次，净减少 2 条。完整正文在这里', createdAt: '2026-11-30T01:00:00Z' } },
   });
-  expect(await screen().findByText('本周避坑 7 次，净减少 2 条。')).toBeTruthy();
+  // 列表里的正文是截断的摘要；默认打开最新一期时加载完整正文
+  expect(await screen().findByText('本周避坑 7 次，净减少 2 条。完整正文在这里')).toBeTruthy();
   fireEvent.click(screen().getByRole('button', { name: /2026-W47/ }));
   expect(await screen().findByText('上周避坑 3 次。')).toBeTruthy();
   expect(calls).toContain('GET /briefs/B1');
@@ -299,4 +301,18 @@ test('对整理 AI 说：确认时执行失败 → 状态显示失败并展示�
   fireEvent.click(screen().getByRole('button', { name: '发送' }));
   fireEvent.click(await screen().findByRole('button', { name: '确认执行' }));
   expect(await screen().findByText('记忆在预览后已被修改')).toBeTruthy();
+});
+
+test('简报：从通知深链 /briefs/<id> 打开 → 直接显示该期完整正文', async () => {
+  const stats = { avoided: 1, missed: 0, created: 1, netChange: 0 };
+  const { calls } = renderAt('/briefs/B1', {
+    'GET /briefs': { briefs: [
+      { id: 'B2', week: '2026-W48', stats, text: '新一期', createdAt: '2026-11-30T01:00:00Z' },
+      { id: 'B1', week: '2026-W47', stats, text: '旧一期摘要…', createdAt: '2026-11-23T01:00:00Z' },
+    ] },
+    'GET /briefs/B1': { brief: { id: 'B1', week: '2026-W47', stats, text: '旧一期完整正文', createdAt: '2026-11-23T01:00:00Z' } },
+    'GET /briefs/B2': { brief: { id: 'B2', week: '2026-W48', stats, text: '新一期', createdAt: '2026-11-30T01:00:00Z' } },
+  });
+  expect(await screen().findByText('旧一期完整正文')).toBeTruthy();
+  expect(calls).not.toContain('GET /briefs/B2');
 });

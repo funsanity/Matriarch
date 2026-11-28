@@ -3,8 +3,9 @@ import type { WeeklyBrief } from '@matriarch/shared/types';
 import { EmptyState, StatTiles, useT } from '@matriarch/shared/ui';
 import { errorText, useSession } from '../app';
 import { fmtTime } from '../proposals';
+import { useRoute } from '../router';
 
-interface BriefStats { avoided?: number; missed?: number; created?: number; netChange?: number }
+interface BriefStats { avoided?: number; missed?: number; created?: number; netChange?: number; netReduction?: number }
 
 /** 每周简报：左侧按周列出，右侧显示统计与正文。 */
 export function Briefs() {
@@ -12,10 +13,16 @@ export function Briefs() {
   const t = useT();
   const [list, setList] = useState<WeeklyBrief[] | null>(null);
   const [current, setCurrent] = useState<WeeklyBrief | null>(null);
+  const { path } = useRoute();
+  // 通知深链 /briefs/<id> 直接打开该期；否则打开最新一期。列表里的正文是截断摘要，详情另取完整正文。
+  const linked = decodeURIComponent(path.match(/^\/briefs\/([^/?#]+)/)?.[1] ?? '');
   useEffect(() => {
-    s.api.get<{ briefs: WeeklyBrief[] }>('/briefs').then((r) => { setList(r.briefs); setCurrent(r.briefs[0] ?? null); })
-      .catch((e) => { s.notify(errorText(e), 'danger'); setList([]); });
-  }, []);
+    s.api.get<{ briefs: WeeklyBrief[] }>('/briefs').then((r) => {
+      setList(r.briefs);
+      const first = linked || r.briefs[0]?.id;
+      if (first) void open(first);
+    }).catch((e) => { s.notify(errorText(e), 'danger'); setList([]); });
+  }, [linked]);
   const open = async (id: string) => {
     try {
       const r = await s.api.get<{ brief: WeeklyBrief }>(`/briefs/${id}`);
@@ -43,7 +50,7 @@ export function Briefs() {
             {!current ? <div className="mx-panel"><EmptyState title={t('brief.select')} /></div> : (
               <article className="mx-panel mx-brief">
                 <div className="mx-page-head"><h2 className="mx-detail-title">{current.week}</h2><span className="mx-spacer" /><span className="mx-muted">{t('brief.generatedAt', { at: fmtTime(current.createdAt) })}</span></div>
-                {typeof st.avoided === 'number' && <StatTiles avoided={st.avoided} missed={st.missed ?? 0} added={st.created ?? 0} netReduced={-(st.netChange ?? 0)} />}
+                {typeof st.avoided === 'number' && <StatTiles avoided={st.avoided} missed={st.missed ?? 0} added={st.created ?? 0} netReduced={st.netReduction ?? -(st.netChange ?? 0)} />}
                 <p className="mx-pre">{current.text}</p>
               </article>
             )}
