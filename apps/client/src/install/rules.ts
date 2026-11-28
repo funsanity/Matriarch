@@ -24,7 +24,7 @@ export function shellQuote(s: string): string {
   return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-export function hookCommand(tool: 'claude' | 'codex', event: string): string {
+export function hookCommand(tool: string, event: string): string {
   return [...matriarchCommand(), 'hook', tool, event].map(shellQuote).join(' ');
 }
 

@@ -5,21 +5,38 @@ import { RecallIndex } from '../local/recall-index';
 import { safeName } from '../local/fs';
 import * as claude from './claude';
 import * as codex from './codex';
+import * as cursor from './cursor';
+import * as gemini from './gemini';
 import { formatInjection, recallFor } from './recall';
 import { toRepoPath } from '@matriarch/shared/triggers';
 import { loadState, notePrompt, noteFiles, saveState, sessionContext } from './state';
 import { toolRunFrom, type HookInput } from './transcript';
 
-export type HookTool = 'claude' | 'codex';
+export type HookTool = 'claude' | 'codex' | 'gemini' | 'cursor';
+export const HOOK_TOOLS: HookTool[] = ['claude', 'codex', 'gemini', 'cursor'];
+
+interface HookAdapter {
+  toInternal(eventName: string, input: HookInput, cwd: string): ReturnType<typeof claude.toInternal>;
+  contextOutput(eventName: string, text: string): string;
+  stopOutput(eventName: string, reason: string): string;
+  /** 把工具特有的输入字段规范成 Claude 形状（session_id、cwd、tool_input…）。 */
+  normalize?(eventName: string, input: HookInput): HookInput;
+  /** 该事件能否把文本注入 Agent 上下文；不能时只记录，不召回、不登记注入。 */
+  canInject?(eventName: string): boolean;
+}
+const ADAPTERS: Record<HookTool, HookAdapter> = { claude, codex, gemini, cursor };
+/** 读取记录与会话报告里的工具名。 */
+const TOOL_NAMES: Record<HookTool, string> = { claude: 'claude-code', codex: 'codex', gemini: 'gemini-cli', cursor: 'cursor' };
 export const HOOK_BUDGET_MS = 1200;
 
 const INTRO = '[Matriarch] 本项目已接入团队记忆：遇到不熟悉的代码或报错时可用 search_memory 检索；问题解决并验证后用 capture_memory 记录。';
 
 /** 处理一次 hook 调用，返回要写到 stdout 的内容（可能为空）。只读本地，不访问服务端。 */
-export async function handleHook(tool: HookTool, eventName: string, input: HookInput): Promise<string> {
+export async function handleHook(tool: HookTool, eventName: string, rawInput: HookInput): Promise<string> {
   try {
-    const adapter = tool === 'codex' ? codex : claude;
-    const event = eventName || String(input?.hook_event_name ?? '');
+    const adapter = ADAPTERS[tool] ?? claude;
+    const event = eventName || String(rawInput?.hook_event_name ?? '');
+    const input = rawInput && typeof rawInput === 'object' && adapter.normalize ? adapter.normalize(event, rawInput) : rawInput;
     if (!input || typeof input !== 'object' || typeof input.session_id !== 'string' || !input.session_id) return '';
     const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
     const binding = resolveBinding(cwd);
@@ -29,7 +46,7 @@ export async function handleHook(tool: HookTool, eventName: string, input: HookI
     const sessionKey = `${tool}-${safeName(input.session_id)}`;
     const index = RecallIndex.load(binding.project);
     const state = loadState(sessionKey);
-    const toolName = tool === 'claude' ? 'claude-code' : 'codex';
+    const toolName = TOOL_NAMES[tool] ?? tool;
 
     if (internal.kind === 'post-tool') {
       const run = toolRunFrom({ ...input, hook_event_name: event });
@@ -58,7 +75,7 @@ export async function handleHook(tool: HookTool, eventName: string, input: HookI
       return out;
     }
 
-    const records = recallFor(internal, { binding, state, index });
+    const records = adapter.canInject?.(event) === false ? [] : recallFor(internal, { binding, state, index });
     let text = formatInjection(records, index.entries());
     if (records.length) {
       state.recalls.push(...records);
@@ -80,7 +97,7 @@ export async function handleHook(tool: HookTool, eventName: string, input: HookI
 export async function runHookProcess(tool: string, eventName: string): Promise<never> {
   const timer = setTimeout(() => process.exit(0), HOOK_BUDGET_MS);
   try {
-    if (tool !== 'claude' && tool !== 'codex') process.exit(0);
+    if (!HOOK_TOOLS.includes(tool as HookTool)) process.exit(0);
     const raw = await Bun.stdin.text();
     const delay = Number(process.env.MATRIARCH_HOOK_TEST_DELAY_MS ?? 0);
     if (delay > 0) await Bun.sleep(delay);
@@ -90,7 +107,7 @@ export async function runHookProcess(tool: string, eventName: string): Promise<n
     } catch {
       process.exit(0);
     }
-    const out = await handleHook(tool, eventName, input);
+    const out = await handleHook(tool as HookTool, eventName, input);
     clearTimeout(timer);
     if (out) process.stdout.write(`${out}\n`);
   } catch {
