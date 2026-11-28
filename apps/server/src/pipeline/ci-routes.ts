@@ -24,8 +24,17 @@ const SubmitBody = z.object({
   commits: z.array(z.object({ sha: z.string(), authorEmail: z.string(), message: z.string(), changedLines: z.number().int().min(0) })).max(1000),
 });
 
-/** 作者 = 改动行数最多的提交作者邮箱对应成员；匹配不到 → 项目第一个（人类）维护者；再不行 → 调用方的责任方。 */
+/** 提交邮箱可自行填写：只有管理员或管理员负责的 Agent（如 CI 机器人）提交时才按邮箱/维护者归属。 */
+function trustedCiCaller(deps: AppDeps, caller: Member): boolean {
+  if (caller.isAdmin) return true;
+  if (caller.kind !== 'agent' || !caller.ownerId) return false;
+  const owner = getMember(deps.db, caller.ownerId);
+  return !!owner && owner.isAdmin && !owner.disabled;
+}
+
+/** 作者 = 改动行数最多的提交作者邮箱对应成员；匹配不到 → 项目第一个（人类）维护者；再不行 → 调用方的责任方。不受信任的调用方 → 调用方自己。 */
 export function ciAuthor(deps: AppDeps, projectId: Id, commits: z.infer<typeof SubmitBody>['commits'], caller: Member): Member {
+  if (!trustedCiCaller(deps, caller)) return caller;
   const byEmail = new Map<string, number>();
   for (const c of commits) {
     const e = c.authorEmail.trim().toLowerCase();
