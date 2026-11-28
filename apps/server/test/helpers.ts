@@ -50,3 +50,22 @@ export async function startTestServer(extra: Partial<AppDeps> = {}): Promise<Tes
     },
   };
 }
+
+export function api(s: TestServer, token: string) {
+  const call = async (method: string, path: string, body?: unknown) => {
+    const r = await fetch(`${s.url}/api/v1${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await r.text();
+    return { status: r.status, body: text ? JSON.parse(text) : null };
+  };
+  return {
+    get: (p: string) => call('GET', p),
+    post: (p: string, b?: unknown) => call('POST', p, b ?? {}),
+    patch: (p: string, b: unknown) => call('PATCH', p, b),
+    put: (p: string, b: unknown) => call('PUT', p, b),
+    del: (p: string) => call('DELETE', p),
+  };
+}

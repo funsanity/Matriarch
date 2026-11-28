@@ -2,9 +2,9 @@ import type { Database } from 'bun:sqlite';
 import { Hono } from 'hono';
 import { ZodError } from 'zod';
 import type { Member } from '@matriarch/shared/types';
-import { requireAuth } from './auth/middleware';
 import { registerAuthRoutes } from './auth/routes';
 import { HttpError } from './http/errors';
+import { registerMemberRoutes } from './members/routes';
 
 export interface AppDeps {
   db: Database;
@@ -43,8 +43,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   });
 
   registerAuthRoutes(app);
-
-  app.get('/api/v1/me', requireAuth, (c) => c.json({ member: c.get('member') }));
+  registerMemberRoutes(app);
 
   app.notFound((c) => c.json({ code: 'NOT_FOUND', message: 'not found' }, 404));
   return app;
