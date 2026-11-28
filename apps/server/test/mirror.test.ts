@@ -266,3 +266,15 @@ test('enqueueMirror 对未开启镜像的项目不入队', () => {
   enableMirror(db, projectId, { mode: 'local', url: null, branch: 'main' }, admin);
   expect(enqueueMirror(db, m.id, 'upsert', admin)).toBe(true);
 });
+
+test('工作区里被人手放的文件不会被提交进镜像（只提交记忆文件）', async () => {
+  enableMirror(db, projectId, { mode: 'local', url: null, branch: 'main' }, admin);
+  insertMemory(db, mem(), admin);
+  await drainMirror(deps);
+  writeFileSync(join(ws(), 'hack.txt'), 'x\n');
+  writeFileSync(join(ws(), 'hack.md'), 'x\n');
+  const m = insertMemory(db, mem({ title: '另一条' }), admin);
+  expect(await drainMirror(deps)).toBe(1);
+  expect((await files(ws())).filter((f) => f.startsWith('hack'))).toEqual([]);
+  expect(await files(ws())).toContain(`${typeDir()}/${m.id}.md`);
+});

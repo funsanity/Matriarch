@@ -233,8 +233,13 @@ async function ensureRepo(ws: string, branch: string, env: Record<string, string
 
 /** 有变化时提交一次（作者 = 操作者），返回是否产生了提交。 */
 async function commitIfChanged(db: Database, ws: string, item: MirrorItem, message: string, env: Record<string, string>): Promise<boolean> {
-  await git(ws, ['add', '-A'], env);
-  if (!(await git(ws, ['status', '--porcelain'], env))) return false;
+  // 只暂存记忆文件（`<类型>/<id>.md`）：工作区里别人手放的文件永远不会被提交进镜像
+  const add = await runGit(ws, ['add', '-A', '--', ':(glob)*/*.md'], env);
+  if (add.code !== 0) {
+    if (/did not match any files/.test(add.stderr)) return false; // 工作区与索引里都没有记忆文件
+    throw new Error(`git add 失败：${add.stderr.trim().slice(0, 500)}`);
+  }
+  if ((await runGit(ws, ['diff', '--cached', '--quiet'], env)).code === 0) return false;
   const who = identOf(db, item.actor);
   await git(ws, ['commit', '-q', '--no-verify', '-m', message], {
     ...env,

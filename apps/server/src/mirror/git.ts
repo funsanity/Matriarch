@@ -17,6 +17,9 @@ export function gitEnv(home: string, opts: { useHostConfig?: boolean } = {}): Re
   }
   env.GIT_CONFIG_NOSYSTEM = '1';
   env.GIT_TERMINAL_PROMPT = '0';
+  // 错误信息固定为英文，便于识别"非快进"等情况（提交内容仍按 UTF-8 保存）
+  env.LC_ALL = 'C';
+  env.LANGUAGE = 'C';
   if (!opts.useHostConfig) {
     env.HOME = home;
     env.XDG_CONFIG_HOME = home;
