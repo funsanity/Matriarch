@@ -11,6 +11,9 @@ import { guardAgentWrite } from '../settings/ai-guard';
 import type { Database } from 'bun:sqlite';
 import { applyProposal, rejectProposal } from './apply';
 import { getProposal, listProposals } from './proposals';
+import { getRun, runFromRow } from './runs';
+import { estimateRun, startManualRun } from './scheduler';
+import type { ReviewScope } from '@matriarch/shared/types';
 
 const STATUSES = ['proposed', 'applied', 'rejected', 'undone', 'stale'] as const;
 
@@ -42,7 +45,78 @@ function loadProposal(c: any): Proposal {
   return p;
 }
 
+const ScopeBody = z.object({
+  projectId: z.string().optional(),
+  typeId: z.string().optional(),
+  healthBelow: z.number().int().min(0).max(101).optional(),
+  ids: z.array(z.string()).max(500).optional(),
+}).strict();
+
+/** 复审范围的权限：圈定的记忆所在项目都需要 event.resolve；不限项目时需要管理员。返回补全了 projectId 的范围。 */
+function authorizeScope(c: any, scope: ReviewScope): ReviewScope {
+  const { db } = c.get('deps');
+  const me = c.get('member') as Member;
+  if (scope.ids?.length) {
+    const projects = new Set<Id>();
+    for (const id of scope.ids) {
+      const m = getMemory(db, id);
+      if (!m) httpError(404, 'NOT_FOUND', `记忆不存在：${id}`);
+      projects.add(m.projectId);
+    }
+    for (const p of projects) assertCan(c, me, 'event.resolve', p);
+    return { ...scope, projectId: scope.projectId ?? [...projects][0] };
+  }
+  if (scope.projectId) assertCan(c, me, 'event.resolve', scope.projectId);
+  else assertCan(c, me, 'admin.settings', null);
+  return scope;
+}
+
+function queryScope(c: any): ReviewScope {
+  const q = (k: string) => c.req.query(k) || undefined;
+  return ScopeBody.parse({
+    projectId: q('project'),
+    typeId: q('type'),
+    healthBelow: q('healthBelow') !== undefined ? Number(q('healthBelow')) : undefined,
+    ids: q('ids')?.split(',').filter(Boolean),
+  });
+}
+
+function canSeeRun(db: Database, me: Member, projectId: Id | undefined): boolean {
+  return projectId ? canResolve(db, me, projectId) : me.isAdmin;
+}
+
 export function registerCuratorRoutes(app: Hono<AppEnv>): void {
+  app.get('/api/v1/reviews/estimate', requireAuth, (c) => {
+    const scope = authorizeScope(c, queryScope(c));
+    return c.json(estimateRun(c.get('deps').db, scope));
+  });
+
+  app.post('/api/v1/reviews', requireAuth, guardAgentWrite, async (c) => {
+    const body = z.object({ scope: ScopeBody }).parse(await c.req.json());
+    const scope = authorizeScope(c, body.scope);
+    const { run, done } = startManualRun(c.get('deps'), c.get('member'), scope);
+    if (c.req.query('wait') === '1') return c.json({ run: await done });
+    done.catch((err) => console.error('review run failed', err));
+    return c.json({ run });
+  });
+
+  app.get('/api/v1/reviews', requireAuth, (c) => {
+    const { db } = c.get('deps');
+    const me = c.get('member');
+    const project = c.req.query('project');
+    if (project) assertCan(c, me, 'event.resolve', project);
+    const rows = (db.query('select * from review_runs order by started_at desc, id desc limit 200').all() as any[]).map(runFromRow);
+    const runs = rows.filter((r) => (project ? r.scope.projectId === project : canSeeRun(db, me, r.scope.projectId)));
+    return c.json({ runs: runs.slice(0, Math.min(Number(c.req.query('limit') ?? 50), 200)) });
+  });
+
+  app.get('/api/v1/reviews/:id', requireAuth, (c) => {
+    const { db } = c.get('deps');
+    const run = getRun(db, c.req.param('id'));
+    if (!run || !canSeeRun(db, c.get('member'), run.scope.projectId)) httpError(404, 'NOT_FOUND');
+    return c.json({ run, proposals: listProposals(db, { runId: run.id }).map((p) => withMemories(db, p)) });
+  });
+
   app.get('/api/v1/proposals', requireAuth, (c) => {
     const { db } = c.get('deps');
     const me = c.get('member');

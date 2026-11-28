@@ -174,7 +174,12 @@ test('维护者 merge_memories 与 start_review', async () => {
   const c = await connect(ctx.binding);
   expect(text(await c.callTool({ name: 'merge_memories', arguments: { toId: to.id, fromIds: [from.id] } }))).toContain('已合并');
   expect((ctx.s.db.query('select status from memories where id = ?').get(from.id) as any).status).toBe('merged');
-  expect(text(await c.callTool({ name: 'start_review', arguments: {} }))).toContain('二期');
+  const { installCurator } = await import('../../server/test/curator-helpers');
+  installCurator(ctx.s);
+  const out = text(await c.callTool({ name: 'start_review', arguments: { ids: [to.id] } }));
+  expect(out).toContain('预计模型调用 1 次');
+  expect(out).toContain('审查 1 条');
+  expect(out).toContain('净减少');
 });
 
 test('维护者 list_proposals / decide_proposal；涉及团队标准时 Agent 确认 → HUMAN_ONLY', async () => {

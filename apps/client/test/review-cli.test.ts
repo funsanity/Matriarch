@@ -37,3 +37,21 @@ test('matriarch review proposals 列出建议；review apply / reject 处理；�
   expect((ctx.s.db.query('select status from memories where id = ?').get(b.id) as any).status).toBe('merged');
   expect(await main(['review', 'explode'], io)).toBe(2);
 });
+
+test('matriarch review start --ids：先打印预计调用次数，等运行结束打印汇总', async () => {
+  const ctx = await serverWithAgent(t.repo);
+  s = ctx.s;
+  await ctx.admin.put(`/projects/${ctx.projectId}/roles`, { roles: [{ memberId: ctx.humanId, role: 'maintainer' }] });
+  const { installCurator } = await import('../../server/test/curator-helpers');
+  const a = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId, { title: '重试 A' }), sys);
+  const b = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId, { title: '重试 B' }), sys);
+  installCurator(ctx.s, (ids) => ({ assessments: [], suggestions: [{ kind: 'merge', ids: [a.id, b.id], reason: '重复' }].filter(() => ids.length === 2) }));
+  const out: string[] = [];
+  const io = { cwd: t.repo, out: (x: string) => out.push(x), err: (x: string) => out.push(x) };
+  expect(await main(['review', 'start', '--ids', `${a.id},${b.id}`], io)).toBe(0);
+  const all = out.join('\n');
+  expect(all).toContain('共 2 条，预计模型调用 1 次');
+  expect(all).toContain('审查 2 条');
+  expect(all).toContain('合并 1');
+  expect(all).toContain('待确认的建议全部执行后还可减少 1 条');
+});

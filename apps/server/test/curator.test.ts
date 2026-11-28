@@ -4,9 +4,9 @@ import { reviewMemories } from '../src/curator/review';
 import { createRun } from '../src/curator/runs';
 import { listProposals } from '../src/curator/proposals';
 import { getMemory, insertMemory } from '../src/memories/store';
-import { FakeAdapter } from '../src/models/fake';
 import type { ModelRequest } from '../src/models/types';
 import { patchSettings, setAiPaused, setAiRolePaused } from '../src/settings/store';
+import { assess, batchIds, installCurator as install } from './curator-helpers';
 import { newMemory } from './helpers';
 import { pipelineServer } from './pipeline-helpers';
 
@@ -14,17 +14,7 @@ let ctx: Awaited<ReturnType<typeof pipelineServer>>;
 afterEach(() => ctx?.s.stop());
 const sys = { kind: 'system-ai', role: 'reviewer' } as const;
 
-/** 本批记忆的 id（提示里每条以 "### 记忆 <id>" 开头）。 */
-export const batchIds = (req: ModelRequest) => [...req.user.matchAll(/^### 记忆 (\S+)/gm)].map((m) => m[1]!);
-
-function installCurator(respond: (ids: string[], req: ModelRequest) => unknown) {
-  const cur = new FakeAdapter([(req: ModelRequest) => JSON.stringify(respond(batchIds(req), req))]);
-  const prev = ctx.s.deps.models!;
-  ctx.s.deps.models = { has: () => true, get: (role) => (role === 'curator' ? cur : prev.get(role)) };
-  return cur;
-}
-
-const assess = (ids: string[], health = 70) => ids.map((id) => ({ id, health, purpose: '说明用途', stillValid: true, notes: '' }));
+const installCurator = (respond: (ids: string[], req: ModelRequest) => unknown) => install(ctx.s, respond);
 
 async function setup() {
   ctx = await pipelineServer();

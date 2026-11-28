@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { describeRun, runReview } from '../api/reviews';
 import { explain, fail, ok, type McpSession } from './session';
 
 const json = (v: unknown) => ok(JSON.stringify(v, null, 2));
@@ -60,7 +61,22 @@ export function registerMaintainerTools(server: McpServer, s: McpSession): void 
     }
   });
 
-  server.registerTool('start_review', { description: '复审中心（二期提供）。', inputSchema: {} }, async () => ok('复审中心将在二期提供。'));
+  server.registerTool('start_review', {
+    description: '让整理 AI 复审本项目记忆（选中几条，或按健康分 / 类型圈定），返回汇总：审查多少条、各类建议、净减少多少条。按执行模式直接执行或产生待确认建议。',
+    inputSchema: { ids: z.array(z.string().min(1)).max(200).optional(), healthBelow: z.number().int().min(0).max(101).optional(), typeId: z.string().optional() },
+  }, async ({ ids, healthBelow, typeId }) => {
+    try {
+      const scope = { projectId: s.projectId ?? undefined, ids, healthBelow, typeId };
+      let est = '';
+      const { run } = await runReview(s.api, scope, (e) => {
+        est = `共 ${e.count} 条，预计模型调用 ${e.modelCalls} 次。`;
+        return true;
+      });
+      return ok(`${est}${est ? '\n' : ''}${describeRun(run)}`);
+    } catch (err) {
+      return fail(explain(err));
+    }
+  });
 
   server.registerTool('list_proposals', {
     description: '列出本项目整理 AI 的待确认建议（合并、删除、更新、过期、升级为团队标准）。',

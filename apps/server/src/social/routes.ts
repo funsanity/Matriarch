@@ -1,4 +1,5 @@
 import type { Hono } from 'hono';
+import { enqueueTrigger } from '../curator/triggers';
 import { z } from 'zod';
 import { can } from '@matriarch/shared/permissions';
 import type { AppEnv } from '../app';
@@ -65,7 +66,10 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
     const { db, now } = c.get('deps');
     const m = memoryFor(c, 'memory.feedback');
     const body = FeedbackBody.parse(await c.req.json());
-    return c.json({ recorded: recordFeedback(db, c.get('member'), m.id, body.value, body.reason, now()) });
+    const recorded = recordFeedback(db, c.get('member'), m.id, body.value, body.reason, now());
+    // "错误"反馈 → 立即触发一次复审
+    if (body.value === 'wrong') enqueueTrigger(db, m.id, `收到"错误"反馈${body.reason?.trim() ? `：${body.reason.trim()}` : ''}`, now());
+    return c.json({ recorded });
   });
 
   app.get('/api/v1/ranking', requireAuth, (c) => {

@@ -33,6 +33,7 @@ const HELP = `用法：matriarch <命令>
   inbox [save <消息ID>]                                       消息中心；退回的候选可存为个人记忆
   events [--type <类型>] [--all]                              列出本项目待处理事件（维护者）
   events resolve <事件ID> approve|reject|dismiss|recycle|note [--note <说明>]
+  review start [--ids a,b] [--health-below N]                 让整理 AI 复审（先显示预计模型调用次数）
   review proposals [--all]                                    列出整理 AI 的待确认建议（维护者）
   review apply|reject <建议ID> [--note <说明>]                 确认执行或拒绝一条建议
                                                               处理事件
@@ -322,15 +323,32 @@ const commands: Record<string, Command> = {
       io.err('当前目录未绑定项目');
       return 1;
     }
-    const o = opts(args, { all: { type: 'boolean' }, note: { type: 'string' } });
-    const pos = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && ['--note'].includes(args[i - 1]!)));
-    const api = new Api(b.profile, { timeoutMs: 10_000 });
+    const o = opts(args, { all: { type: 'boolean' }, note: { type: 'string' }, ids: { type: 'string' }, 'health-below': { type: 'string' } });
+    const pos = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && ['--note', '--ids', '--health-below'].includes(args[i - 1]!)));
+    const api = new Api(b.profile, { timeoutMs: 30_000 });
     const usage = () => {
-      io.err('用法：matriarch review proposals [--all] | review apply|reject <建议ID> [--note <说明>]');
+      io.err('用法：matriarch review start [--ids a,b] [--health-below N] | review proposals [--all] | review apply|reject <建议ID> [--note <说明>]');
       return 2;
     };
     try {
       const [sub, id] = pos;
+      if (sub === 'start') {
+        const { RecallIndex } = await import('./local/recall-index');
+        const { resolveProjectId } = await import('./local/sync');
+        const { runReview, describeRun } = await import('./api/reviews');
+        const index = RecallIndex.load(b.project);
+        const projectId = await resolveProjectId(api, index);
+        index.save();
+        const ids = typeof o.ids === 'string' ? o.ids.split(',').map((x) => x.trim()).filter(Boolean) : undefined;
+        const hb = typeof o['health-below'] === 'string' ? Number(o['health-below']) : undefined;
+        if (hb !== undefined && !Number.isFinite(hb)) return usage();
+        const { run } = await runReview(api, { projectId, ids, healthBelow: hb }, (e) => {
+          io.out(`共 ${e.count} 条，预计模型调用 ${e.modelCalls} 次。`);
+          return true;
+        });
+        io.out(describeRun(run));
+        return run?.status === 'failed' ? 1 : 0;
+      }
       if (sub === 'apply' || sub === 'reject') {
         if (!id) return usage();
         await api.post(`/proposals/${encodeURIComponent(id)}/${sub}`, sub === 'reject' && typeof o.note === 'string' ? { note: o.note } : {});

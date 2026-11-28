@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { applyProposal, rejectProposal } from '../curator/apply';
 import { getProposal } from '../curator/proposals';
+import { enqueueTrigger, triggerReason } from '../curator/triggers';
 import { can } from '@matriarch/shared/permissions';
 import type { EventType, Id, Member } from '@matriarch/shared/types';
 import { actorOf } from '../audit/log';
@@ -30,6 +31,9 @@ export function raiseEvent(db: Database, e: RaiseEventInput, now: Date = new Dat
   db.run('insert into events(id, type, project_id, memory_id, payload, dedupe_key, created_at) values (?, ?, ?, ?, ?, ?, ?)', [
     id, e.type, e.projectId, e.memoryId ?? null, JSON.stringify(e.payload ?? {}), e.dedupeKey ?? null, now.toISOString(),
   ]);
+  // 证据失效、依赖版本不符 → 立即触发一次复审（同一记忆去重）
+  const reason = e.memoryId ? triggerReason(e.type, e.payload) : null;
+  if (reason) enqueueTrigger(db, e.memoryId!, reason, now);
   return id;
 }
 
