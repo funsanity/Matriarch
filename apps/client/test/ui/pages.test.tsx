@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { screen, setupDom } from '../../../shared/test/dom';
 import { memory, stubApi } from '../../../server/test/web/stub';
 import type { LocalClient } from '../../web/api';
@@ -50,16 +50,16 @@ function stubClient(o: { kind?: 'human' | 'agent'; local?: Record<string, unknow
     },
     ...o.local,
   };
-  const call = async (method: string, path: string): Promise<any> => {
+  const call = async (method: string, path: string, body?: unknown): Promise<any> => {
     calls.push(`local ${method} ${path}`);
     const key = `${method} ${path.split('?')[0]}`;
     if (!(key in data)) throw Object.assign(new Error(`no local stub for ${key}`), { status: 404, code: 'NOT_FOUND' });
     const v = data[key];
-    return structuredClone(typeof v === 'function' ? (v as () => unknown)() : v);
+    return structuredClone(typeof v === 'function' ? (v as (b?: unknown) => unknown)(body) : v);
   };
   const client: LocalClient = {
     server: server.api,
-    local: { get: (p) => call('GET', p), post: (p) => call('POST', p), put: (p) => call('PUT', p), patch: (p) => call('PATCH', p), del: (p) => call('DELETE', p) },
+    local: { get: (p) => call('GET', p), post: (p, b) => call('POST', p, b), put: (p) => call('PUT', p), patch: (p) => call('PATCH', p), del: (p) => call('DELETE', p) },
   };
   return { client, localCalls: calls, serverCalls: server.calls };
 }
@@ -130,4 +130,60 @@ test('会话提醒"去创建"跳到创建页并预选该会话', async () => {
   const box = (await screen().findByRole('checkbox', { name: '修构建缓存' })) as HTMLInputElement;
   await waitFor(() => expect(box.checked).toBe(true));
   expect((screen().getByRole('checkbox', { name: '修首页' }) as HTMLInputElement).checked).toBe(false);
+});
+
+const longSummary = '上周新增 12 条记忆，合并 3 组重复，删除 2 条过时记忆；抽查 5 张，推翻 1 张。漏召回 2 次已改写触发词。整理 AI 本周共调用模型 9 次。下周建议复审"构建缓存"相关的 4 条低分记忆。';
+const phase2Inbox = [
+  { id: 'N7', kind: 'weekly-brief', payload: { briefId: 'B1', week: '2026-W48', summary: longSummary, extra: { ignored: true } }, createdAt: '2026-11-30T09:00:00Z' },
+  { id: 'N8', kind: 'weekly-brief', payload: { briefId: 'B0', week: '2026-W47' }, createdAt: '2026-11-23T09:00:00Z' },
+  { id: 'N5', kind: 'promoted', payload: { memoryId: 'M1', title: '团队标准：TopBar 订阅规范', fromId: 'M0', fromTitle: 'TopBar 刷新闪烁', projectId: 'P1' }, createdAt: '2026-11-28T11:00:00Z' },
+  { id: 'N6', kind: 'overturned', payload: { spotCheckId: 'SC1', memoryId: 'M1', title: 'TopBar 刷新闪烁', projectId: 'P1', action: 'delete', role: 'curator', note: '这条还有用' }, createdAt: '2026-11-28T12:00:00Z' },
+];
+
+test('收件箱显示每周简报摘要并可展开；可到后台查看完整简报', async () => {
+  const opened: string[] = [];
+  const prevOpen = window.open;
+  window.open = ((url: string) => (opened.push(url), null)) as typeof window.open;
+  let sent: any = null;
+  try {
+    renderAt('/inbox', { local: { 'GET /inbox': { items: phase2Inbox }, 'POST /handoff': (b: any) => ((sent = b), { url: 'http://s/briefs/B1?handoff=x' }) } });
+    expect(await screen().findByText(/2026-W48/)).toBeTruthy();
+    expect(screen().getByText(/上周新增 12 条记忆/)).toBeTruthy();
+    expect(screen().queryByText(longSummary)).toBeNull();
+    expect(screen().getAllByRole('button', { name: '展开' })).toHaveLength(1);
+    fireEvent.click(screen().getByRole('button', { name: '展开' }));
+    expect(await screen().findByText(longSummary)).toBeTruthy();
+    fireEvent.click(screen().getByRole('button', { name: '收起' }));
+    await waitFor(() => expect(screen().queryByText(longSummary)).toBeNull());
+
+    expect(screen().getAllByRole('button', { name: /在后台查看/ })).toHaveLength(2);
+    fireEvent.click(screen().getAllByRole('button', { name: /在后台查看/ })[0]!);
+    await waitFor(() => expect(opened).toEqual(['http://s/briefs/B1?handoff=x']));
+    expect(sent).toEqual({ to: '/briefs/B1' });
+  } finally {
+    window.open = prevOpen;
+  }
+});
+
+test('收件箱：升级为团队标准显示来源并跳到新标准；被推翻显示角色、动作与说明', async () => {
+  renderAt('/inbox', { local: { 'GET /inbox': { items: phase2Inbox } } });
+  expect(await screen().findByText(/「TopBar 刷新闪烁」已升级为团队标准/)).toBeTruthy();
+  expect(screen().getByText(/整理 AI 的「删除」被人工抽查推翻/)).toBeTruthy();
+  expect(screen().getByText(/这条还有用/)).toBeTruthy();
+  fireEvent.click(screen().getByRole('link', { name: '团队标准：TopBar 订阅规范' }));
+  await waitFor(() => expect(window.location.pathname).toBe('/project'));
+  expect(window.location.search).toBe('?id=M1');
+});
+
+const detail = (m: unknown) => ({ memory: m, thread: [], likes: { total: 0, inherited: 0, likers: [] }, feedback: { useful: 0, useless: 0, wrong: 0 }, favorite: false });
+
+test('记忆详情显示健康分与分项；健康分为空时不显示', async () => {
+  const healthy = { ...memory, health: 72, healthParts: { review: 80, usage: 60, evidence: 100, freshness: 50 } };
+  renderAt('/project?id=M1', { server: { 'GET /memories/M1': detail(healthy) } });
+  expect(await screen().findByText('健康分 72')).toBeTruthy();
+  expect(screen().getByText(/复审 80 · 使用 60 · 证据 100 · 新鲜度 50/)).toBeTruthy();
+  cleanup();
+  renderAt('/project?id=M1', { server: { 'GET /memories/M1': detail({ ...memory, health: null, healthParts: null }) } });
+  expect(await screen().findByRole('button', { name: /收藏/ })).toBeTruthy();
+  expect(screen().queryByText(/健康分/)).toBeNull();
 });

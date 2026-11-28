@@ -6,6 +6,8 @@ import { useLocal } from '../app';
 
 interface DetailData { memory: Memory; thread?: MemoryExtras['thread']; likes?: MemoryExtras['likes']; feedback?: MemoryExtras['feedback']; favorite?: boolean }
 interface EvidenceCheck { status: 'ok' | 'pending-merge' | 'invalid'; missing: { path: string }[] }
+/** 颜色按默认阈值（低于 30 建议删除、低于 60 建议复审）；员工端不读服务端设置。 */
+const healthTone = (n: number) => (n < 30 ? 'danger' : n < 60 ? 'warning' : 'success');
 
 /** 员工端记忆详情：点赞仅人类、收藏、本机证据核对。 */
 export function LocalDetail({ id, onChanged }: { id: string; onChanged?(): void }) {
@@ -63,6 +65,16 @@ export function LocalDetail({ id, onChanged }: { id: string; onChanged?(): void 
         </button>
       )}
       <span className="mx-spacer" />
+      {typeof m.health === 'number' && (
+        <>
+          <Badge tone={healthTone(m.health)}>{t('mem.health', { n: Math.round(m.health) })}</Badge>
+          {m.healthParts && (
+            <span className="mx-muted">
+              {t('mem.healthParts', { review: Math.round(m.healthParts.review), usage: Math.round(m.healthParts.usage), evidence: Math.round(m.healthParts.evidence), freshness: Math.round(m.healthParts.freshness) })}
+            </span>
+          )}
+        </>
+      )}
       {evidence && evidence.status !== 'ok' && (
         <Badge tone={evidence.status === 'invalid' ? 'danger' : 'warning'}>{t(`local.evidence.${evidence.status}`, { files: evidence.missing.map((e) => e.path).join(', ') })}</Badge>
       )}
