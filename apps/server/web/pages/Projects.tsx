@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { RoleName } from '@matriarch/shared/types';
+import type { MirrorConfig, MirrorMode, MirrorStatus, RoleName } from '@matriarch/shared/types';
 import { Badge, ConfirmButton, DataTable, useT } from '@matriarch/shared/ui';
 import { errorText, useSession } from '../app';
 import { Field } from '../components';
@@ -49,6 +49,65 @@ function Roles({ project }: { project: Project }) {
         <button type="button" className="mx-btn mx-btn-sm" disabled={!adding} onClick={() => { const m = members.find((x) => x.id === adding)!; setRoles([...roles, { memberId: m.id, name: m.name, kind: m.kind, role: 'member' }]); setAdding(''); }}>{t('common.add')}</button>
         <span className="mx-spacer" />
         <button type="button" className="mx-btn mx-btn-sm mx-btn-primary" onClick={save}>{t('proj.saveRoles')}</button>
+      </div>
+    </section>
+  );
+}
+
+/** 三期：记忆 Git 镜像（严格单向）的设置与状态。 */
+function Mirror({ project }: { project: Project }) {
+  const s = useSession();
+  const t = useT();
+  const [cfg, setCfg] = useState<MirrorConfig | null>(null);
+  const [status, setStatus] = useState<MirrorStatus | null>(null);
+  const load = () => s.api.get<{ mirror: MirrorConfig; status: MirrorStatus }>(`/projects/${project.id}/mirror`)
+    .then((r) => { setCfg(r.mirror); setStatus(r.status); })
+    .catch(() => { setCfg({ mode: 'off', url: null, branch: 'main' }); setStatus(null); });
+  useEffect(() => { load(); }, [project.id]);
+  const run = async (fn: () => Promise<{ status?: MirrorStatus }>) => {
+    try {
+      const r = await fn();
+      if (r?.status) setStatus(r.status);
+      s.notify(t('common.saved'));
+    } catch (err) {
+      s.notify(errorText(err), 'danger');
+    }
+  };
+  if (!cfg) return <p className="mx-muted">{t('common.loading')}</p>;
+  const save = () => run(() => s.api.put(`/projects/${project.id}/mirror`, { mode: cfg.mode, url: cfg.mode === 'remote' ? (cfg.url ?? '') : null, branch: cfg.branch || 'main' }));
+  return (
+    <section className="mx-panel">
+      <h3 className="mx-panel-title">{t('proj.mirror')} · {project.name}</h3>
+      <p className="mx-muted">{t('proj.mirror.hint')}</p>
+      <div className="mx-form-grid">
+        <Field label={t('proj.mirror.mode')}>
+          <select className="mx-select" aria-label={t('proj.mirror.mode')} value={cfg.mode} onChange={(e) => setCfg({ ...cfg, mode: e.target.value as MirrorMode })}>
+            {(['off', 'local', 'remote'] as const).map((m) => <option key={m} value={m}>{t(`proj.mirror.mode.${m}`)}</option>)}
+          </select>
+        </Field>
+        {cfg.mode === 'remote' && (
+          <Field label={t('proj.mirror.url')}>
+            <input className="mx-input" aria-label={t('proj.mirror.url')} value={cfg.url ?? ''} placeholder="git@git.example.com:team/memories.git" onChange={(e) => setCfg({ ...cfg, url: e.target.value })} />
+          </Field>
+        )}
+        {cfg.mode !== 'off' && (
+          <Field label={t('proj.mirror.branch')}>
+            <input className="mx-input" aria-label={t('proj.mirror.branch')} value={cfg.branch} onChange={(e) => setCfg({ ...cfg, branch: e.target.value })} />
+          </Field>
+        )}
+      </div>
+      {status && status.mode !== 'off' && (
+        <dl className="mx-kv">
+          <dt>{t('proj.mirror.lastCommit')}</dt><dd>{status.lastCommit ? <code>{status.lastCommit.slice(0, 7)}</code> : <span className="mx-muted">{t('proj.mirror.never')}</span>}</dd>
+          {status.mode === 'remote' && <><dt>{t('proj.mirror.lastPush')}</dt><dd>{status.lastPushAt ? status.lastPushAt.replace('T', ' ').slice(0, 16) : <span className="mx-muted">{t('proj.mirror.never')}</span>}</dd></>}
+          <dt>{t('proj.mirror.queue')}</dt><dd>{t('proj.mirror.pending', { n: status.pending })}</dd>
+          {status.lastError && <><dt>{t('proj.mirror.lastError')}</dt><dd><Badge tone="danger">{t('ev.type.mirror-failed')}</Badge> <span className="mx-pre">{status.lastError}</span></dd></>}
+        </dl>
+      )}
+      <div className="mx-inline-form">
+        <span className="mx-spacer" />
+        {status && status.mode !== 'off' && <button type="button" className="mx-btn mx-btn-sm" onClick={() => run(() => s.api.post(`/projects/${project.id}/mirror/resync`))}>{t('proj.mirror.resync')}</button>}
+        <button type="button" className="mx-btn mx-btn-sm mx-btn-primary" onClick={() => save()}>{t('proj.mirror.save')}</button>
       </div>
     </section>
   );
@@ -110,6 +169,7 @@ export function Projects() {
       )}
       <p className="mx-muted">ℹ️ {t('proj.deleteHint')}</p>
       {selected && <Roles project={selected} />}
+      {selected && <Mirror project={selected} />}
       <section className="mx-panel">
         <h3 className="mx-panel-title">{t('proj.new')}</h3>
         <div className="mx-form-grid">

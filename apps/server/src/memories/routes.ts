@@ -209,7 +209,14 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
     const me = c.get('member');
     assertCan(c, me, 'recycle.purge', null);
     const body = c.req.query('project');
-    return c.json({ purged: purgeRecycled(c.get('deps').db, body ?? undefined) });
+    const { db } = c.get('deps');
+    // 三期：彻底删除只删数据库与镜像工作区文件，已推送的内容仍在 Git 历史里（系统从不改写历史）
+    const mirrored = (db.query(
+      `select distinct p.code from memories m join projects p on p.id = m.project_id
+       where m.status = 'recycled' ${body ? 'and m.project_id = ?' : ''} and json_extract(p.mirror, '$.mode') in ('local', 'remote') order by p.code`,
+    ).all(...(body ? [body] : [])) as { code: string }[]).map((r) => r.code);
+    const purged = purgeRecycled(db, body ?? undefined);
+    return c.json({ purged, ...(mirrored.length > 0 ? { mirrorWarning: { projects: mirrored } } : {}) });
   });
 
   app.get('/api/v1/recycle', requireAuth, (c) => {

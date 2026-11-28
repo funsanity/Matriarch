@@ -658,5 +658,22 @@
   "ev.type.pit-recurred": "Pit recurred",
   "ev.type.mirror-failed": "Mirror push failed",
   "notif.kind.pit-recurred": "Pit recurred",
-  "inbox.kind.pit-recurred": "Pit recurred"
+  "inbox.kind.pit-recurred": "Pit recurred",
+  "proj.mirror": "Memory Git repository (mirror)",
+  "proj.mirror.hint": "Strictly one-way: the server only commits and pushes, never accepts changes back. Only active and expired memories are mirrored, one commit per change. Remote auth uses the server host's own git credentials; the system never stores passwords or tokens, and URLs must not contain credentials.",
+  "proj.mirror.mode": "Mirror mode",
+  "proj.mirror.mode.off": "Off",
+  "proj.mirror.mode.local": "Local repository on the server",
+  "proj.mirror.mode.remote": "Remote repository",
+  "proj.mirror.url": "Mirror repository URL",
+  "proj.mirror.branch": "Mirror branch",
+  "proj.mirror.save": "Save mirror settings",
+  "proj.mirror.resync": "Full resync",
+  "proj.mirror.lastCommit": "Last commit",
+  "proj.mirror.lastPush": "Last push",
+  "proj.mirror.queue": "Queue",
+  "proj.mirror.pending": "{n} pending",
+  "proj.mirror.lastError": "Last error",
+  "proj.mirror.never": "None yet",
+  "recycle.mirrorWarning": "Deleted from the system and the mirror working tree, but the Git history of mirrored projects ({projects}) still contains it. Only a human can rewrite history in the repository."
 }

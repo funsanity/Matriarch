@@ -10,6 +10,7 @@ export function RecycleBin() {
   const s = useSession();
   const t = useT();
   const [rows, setRows] = useState<Row[] | null>(null);
+  const [mirrorWarning, setMirrorWarning] = useState<string[] | null>(null);
   const load = () => s.api.get<{ memories: Row[] }>('/recycle').then((r) => setRows(r.memories)).catch((e) => { s.notify(errorText(e), 'danger'); setRows([]); });
   useEffect(() => { load(); }, []);
   const act = async (fn: () => Promise<unknown>) => {
@@ -27,9 +28,18 @@ export function RecycleBin() {
         <h1 className="mx-page-title">{t('recycle.title')}</h1>
         <span className="mx-spacer" />
         {s.can('recycle.purge') ? (
-          rows && rows.length > 0 && <ConfirmButton onConfirm={() => act(() => s.api.post(`/recycle/purge${qs({ project: s.projectId })}`))}>{t('recycle.purge')}</ConfirmButton>
+          rows && rows.length > 0 && <ConfirmButton onConfirm={() => act(async () => {
+            const r = await s.api.post<{ purged: number; mirrorWarning?: { projects: string[] } }>(`/recycle/purge${qs({ project: s.projectId })}`);
+            setMirrorWarning(r?.mirrorWarning?.projects ?? null);
+          })}>{t('recycle.purge')}</ConfirmButton>
         ) : <span className="mx-muted">{t('recycle.humanOnly')}</span>}
       </div>
+      {mirrorWarning && (
+        <div className="mx-banner mx-tone-warning" role="alert">
+          <span>⚠️ {t('recycle.mirrorWarning', { projects: mirrorWarning.join(', ') })}</span>
+          <button type="button" className="mx-btn mx-btn-ghost mx-btn-sm" onClick={() => setMirrorWarning(null)}>×</button>
+        </div>
+      )}
       {rows === null ? <p className="mx-muted">{t('common.loading')}</p> : (
         <DataTable<Row>
           rows={rows}
