@@ -6,7 +6,7 @@ import { fmtTime, ProposalCard, type ProposalView } from '../proposals';
 
 type CommandStatus = 'preview' | 'confirmed' | 'cancelled' | 'failed';
 interface Command { id: Id; projectId: Id | null; text: string; status: CommandStatus; proposalIds: Id[]; reply: string; createdBy: Id; createdAt: string; decidedAt: string | null }
-interface Entry { command: Command; proposals: ProposalView[]; reply: string }
+interface Entry { command: Command; proposals: ProposalView[]; reply: string; error?: string }
 
 const STATUS_TONE: Record<CommandStatus, Tone> = { preview: 'warning', confirmed: 'success', cancelled: 'neutral', failed: 'danger' };
 
@@ -35,8 +35,8 @@ export function CuratorCommand() {
   };
   const decide = async (e: Entry, action: 'confirm' | 'cancel') => {
     try {
-      const r = await s.api.post<{ command: Command; proposals?: ProposalView[] }>(`/curator/commands/${e.command.id}/${action}`);
-      replace(e.command.id, { command: r.command, ...(r.proposals ? { proposals: r.proposals } : {}) });
+      const r = await s.api.post<{ command: Command; proposals?: ProposalView[]; error?: string }>(`/curator/commands/${e.command.id}/${action}`);
+      replace(e.command.id, { command: r.command, ...(r.proposals ? { proposals: r.proposals } : {}), ...(r.error ? { error: r.error } : {}) });
     } catch (err) {
       s.notify((err as { status?: number }).status === 409 ? t('rc.stale') : errorText(err), 'danger');
     }
@@ -59,6 +59,7 @@ export function CuratorCommand() {
               <b>{t('ai.role.curator')}</b>
               <p className="mx-pre">{e.reply}</p>
             </div>
+            {e.error && <p className="mx-field-error" role="alert">{e.error}</p>}
             {e.proposals.length === 0 ? <p className="mx-muted">{t('cmd.noProposals')}</p> : e.proposals.map((p) => <ProposalCard key={p.id} p={p} />)}
             {e.command.status === 'preview' && (
               <div className="mx-detail-actions">

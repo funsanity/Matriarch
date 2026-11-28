@@ -288,3 +288,15 @@ test('对整理 AI 说：输入后显示预览建议列表，确认 / 取消调�
   await waitFor(() => expect(calls).toContain('POST /curator/commands/C2/cancel'));
   expect(await screen().findByText('已取消')).toBeTruthy();
 });
+
+test('对整理 AI 说：确认时执行失败 → 状态显示失败并展示原因', async () => {
+  const cmd = { id: 'C9', projectId: 'P1', text: '合并', status: 'preview', proposalIds: ['PR1'], reply: '建议合并', createdBy: 'U1', createdAt: '2026-11-28T03:00:00Z', decidedAt: null };
+  renderAt('/curator', {
+    'POST /curator/commands': { command: cmd, proposals: [proposals[0]], reply: '建议合并' },
+    'POST /curator/commands/C9/confirm': { command: { ...cmd, status: 'failed' }, proposals: [], error: '记忆在预览后已被修改' },
+  });
+  typeInto(await screen().findByLabelText('对整理 AI 说'), '合并');
+  fireEvent.click(screen().getByRole('button', { name: '发送' }));
+  fireEvent.click(await screen().findByRole('button', { name: '确认执行' }));
+  expect(await screen().findByText('记忆在预览后已被修改')).toBeTruthy();
+});
