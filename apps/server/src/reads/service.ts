@@ -75,13 +75,20 @@ export function readFromRow(r: any): ReadLogRow {
 export const Verdict = z.object({
   failThenFix: z.object({ command: z.string().max(2000), errorText: z.string().max(8000) }).nullable(),
   avoided: z.array(z.string()).max(200),
-  missed: z.array(z.object({ memoryId: z.string(), at: z.string(), errorText: z.string().max(8000) })).max(200),
+  missed: z.array(z.object({
+    memoryId: z.string(),
+    at: z.string(),
+    errorText: z.string().max(8000),
+    /** 会话里改过的文件（仓库相对路径）与任务描述：漏召回自学习的线索。 */
+    files: z.array(z.string().max(500)).max(50).optional(),
+    task: z.string().max(4000).optional(),
+  })).max(200),
 });
 export type Verdict = z.infer<typeof Verdict>;
 
 /**
  * 记录会话报告（同一成员同一会话重复上报时以最新为准，计数只增量累加）：
- * avoided → memories.avoided_total；missed → missed-recall 事件；failThenFix → 给责任方发 capture-reminder。
+ * avoided → memories.avoided_total；missed → missed-recall 事件（随之排一次漏召回改写）；failThenFix → 给责任方发 capture-reminder。
  */
 export function recordSessionReport(
   db: Database,
@@ -99,7 +106,7 @@ export function recordSessionReport(
     for (const id of verdict.avoided.filter((x) => !before.avoided.includes(x))) db.run('update memories set avoided_total = avoided_total + 1 where id = ?', [id]);
     for (const m of verdict.missed) {
       const mem = getMemory(db, m.memoryId)!;
-      raiseEvent(db, { type: 'missed-recall', projectId: mem.projectId, memoryId: mem.id, payload: { at: m.at, errorText: m.errorText, sessionKey: r.sessionKey, tool: r.tool, reportedBy: member.id }, dedupeKey: `missed-recall:${mem.id}` }, now);
+      raiseEvent(db, { type: 'missed-recall', projectId: mem.projectId, memoryId: mem.id, payload: { at: m.at, errorText: m.errorText, files: m.files ?? [], task: m.task ?? '', sessionKey: r.sessionKey, tool: r.tool, reportedBy: member.id }, dedupeKey: `missed-recall:${mem.id}` }, now);
     }
     if (verdict.failThenFix && verdict.failThenFix.command !== before.failThenFix?.command) {
       notify(db, 'capture-reminder', { extraRecipients: [partyOf(member)], payload: { sessionKey: r.sessionKey, projectId: r.projectId, tool: r.tool, reportedBy: member.id, ...verdict.failThenFix } }, now);

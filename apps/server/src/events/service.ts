@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { applyProposal, rejectProposal } from '../curator/apply';
 import { getProposal } from '../curator/proposals';
-import { enqueueTrigger, triggerReason } from '../curator/triggers';
+import { enqueueTrigger, relearnReason, triggerReason } from '../curator/triggers';
 import { can } from '@matriarch/shared/permissions';
 import type { EventType, Id, Member } from '@matriarch/shared/types';
 import { actorOf } from '../audit/log';
@@ -34,6 +34,8 @@ export function raiseEvent(db: Database, e: RaiseEventInput, now: Date = new Dat
   // 证据失效、依赖版本不符 → 立即触发一次复审（同一记忆去重）
   const reason = e.memoryId ? triggerReason(e.type, e.payload) : null;
   if (reason) enqueueTrigger(db, e.memoryId!, reason, now);
+  // 漏召回 → 排一次漏召回改写（整理 AI 补全召回线索）
+  if (e.type === 'missed-recall' && e.memoryId) enqueueTrigger(db, e.memoryId, relearnReason(e.payload), now, { relearnEventId: id });
   return id;
 }
 

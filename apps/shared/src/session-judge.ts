@@ -7,11 +7,13 @@ export interface SessionTrace {
   recalls: RecallRecord[];
   feedback: { memoryId: Id; value: FeedbackValue }[];
   endedNormally: boolean;
+  /** 会话上下文（漏召回自学习用）：任务描述（前几条提示词）与改过的仓库相对路径。 */
+  context?: { task: string; files: string[] };
 }
 export interface SessionVerdict {
   failThenFix: { command: string; errorText: string } | null;
   avoided: Id[];
-  missed: { memoryId: Id; at: string; errorText: string }[];
+  missed: { memoryId: Id; at: string; errorText: string; files?: string[]; task?: string }[];
 }
 
 const KEY_LINE = /error|exception|failed|cannot|not found|错误|失败|异常/i;
@@ -73,7 +75,7 @@ export function judgeSession(trace: SessionTrace, entries: RecallEntry[]): Sessi
   for (const [id, run] of firstHit) {
     const recalledAt = firstRecall.get(id);
     if (recalledAt === undefined || recalledAt >= ts(run.at)) {
-      missed.push({ memoryId: id, at: run.at, errorText: run.output.slice(0, 2000) });
+      missed.push({ memoryId: id, at: run.at, errorText: run.output.slice(0, 2000), ...(trace.context ? { files: trace.context.files, task: trace.context.task } : {}) });
     }
   }
 
