@@ -48,7 +48,12 @@ export function listFiles(dir: string): string[] {
   return out.sort();
 }
 
-export async function startE2E(): Promise<E2E> {
+export interface StartOpts {
+  /** 额外传给服务端进程的环境变量（如 MATRIARCH_EMBED=fake、MATRIARCH_MAINTENANCE_INTERVAL_MS）。 */
+  serverEnv?: Record<string, string>;
+}
+
+export async function startE2E(opts: StartOpts = {}): Promise<E2E> {
   for (const bin of [SERVER_BIN, CLIENT_BIN]) if (!existsSync(bin)) throw new Error(`缺少构建产物 ${bin}，先运行 bun run build`);
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const root = join(ROOT, 'temp', 'e2e', stamp);
@@ -69,6 +74,8 @@ export async function startE2E(): Promise<E2E> {
     PATH: process.env.PATH ?? '/usr/bin:/bin',
     HOME: dirs.home,
     LANG: 'en_US.UTF-8',
+    // 与测试进程（bun test 固定 UTC）同一时区：到点判断（定时复审的小时、简报的星期与小时）按服务端本地时间
+    TZ: process.env.TZ ?? 'UTC',
     TMPDIR: join(root, 'tmp'),
     GIT_CONFIG_NOSYSTEM: '1',
     // 防止 git 在未初始化的目录里向上找到本项目自己的仓库
@@ -84,9 +91,10 @@ export async function startE2E(): Promise<E2E> {
   const procs: Subprocess[] = [];
   const serverProc = Bun.spawn([SERVER_BIN], {
     cwd: root,
-    env: { ...baseEnv, MATRIARCH_DATA: dirs.data, MATRIARCH_PORT: String(port), MATRIARCH_PUBLIC_URL: server, MATRIARCH_FAKE_MODELS: FAKE_MODELS },
-    stdout: 'pipe',
-    stderr: 'pipe',
+    env: { ...baseEnv, MATRIARCH_DATA: dirs.data, MATRIARCH_PORT: String(port), MATRIARCH_PUBLIC_URL: server, MATRIARCH_FAKE_MODELS: FAKE_MODELS, ...opts.serverEnv },
+    // 写到文件而不是不读的管道：管道写满（约 64 KB）会让服务端阻塞；日志留在 temp/e2e/<时间戳>/ 便于排查
+    stdout: Bun.file(join(root, 'server.log')),
+    stderr: Bun.file(join(root, 'server.err.log')),
   });
   procs.push(serverProc);
   for (let i = 0; ; i++) {
