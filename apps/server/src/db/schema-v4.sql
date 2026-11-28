@@ -3,6 +3,8 @@ alter table memories add column check_rule text;
 alter table projects add column mirror text not null default '{"mode":"off","url":null,"branch":"main"}';
 
 -- 镜像队列：每条变更一个提交；op = upsert / remove / full
+-- version / status：入队时（变更之后）该记忆的版本与状态，drain 时按这个版本渲染（作者与内容一一对应）
+-- manifest：full 项入队时项目里所有 active / expired 记忆的 [{id, version, status}]
 create table if not exists mirror_queue (
   id text primary key,
   project_id text not null,
@@ -11,7 +13,10 @@ create table if not exists mirror_queue (
   actor text not null,
   created_at text not null,
   done_at text,
-  error text
+  error text,
+  version integer,
+  status text,
+  manifest text
 );
 create index if not exists mirror_queue_pending on mirror_queue(project_id, done_at, created_at);
 

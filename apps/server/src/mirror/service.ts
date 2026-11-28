@@ -8,18 +8,27 @@ import { getType } from '../catalog/types';
 import { raiseEvent } from '../events/service';
 import { httpError } from '../http/errors';
 import { getMember } from '../members/repo';
-import { getMemory, memoryFromRow } from '../memories/store';
+import { getMemory, getSnapshot, memoryFromRow } from '../memories/store';
 import { gitEnv, runGit } from './git';
 import { mirrorPath, renderMemory } from './render';
-import { enqueueFor, markDone, markFailed, pendingCount, pendingItems, readMirrorConfig, type MirrorItem } from './queue';
+import { enqueueFor, markDone, markFailed, pendingCount, pendingItems, readMirrorConfig, type MirrorAt, type MirrorItem } from './queue';
 
 export interface MirrorDeps {
   db: Database;
   now: () => Date;
-  /** 镜像根目录（`<数据目录>/mirrors`）；每项目一个工作区 `<项目代码>.git`。 */
+  /** 镜像根目录（`<数据目录>/mirrors`）；每项目一个工作区，见 mirrorWorkspaceDir。 */
   dir: string;
   /** 远程推送使用主机 HOME 与全局 git 配置（凭据助手）；默认隔离。 */
   useHostGitConfig?: boolean;
+}
+
+/**
+ * 项目的镜像工作区：`<镜像根目录>/<项目 id>.git`。按 id 而不是项目代码命名：
+ * 代码区分大小写（Game 与 game 是两个项目），而 macOS / Windows 默认文件系统不区分大小写，
+ * 用代码会让两个项目共用一个工作区（互删文件、把一个项目的记忆推到另一个项目的远程）。
+ */
+export function mirrorWorkspaceDir(dir: string, project: { id: Id }): string {
+  return join(dir, `${project.id}.git`);
 }
 
 /** 只有这两种状态的记忆会出现在镜像里。 */
@@ -196,10 +205,28 @@ function writeFile(ws: string, rel: string, content: string): void {
   writeFileSync(full, content);
 }
 
-/** 把一项写进工作区，返回提交说明。 */
+/**
+ * 记忆在入队那一刻的样子：内容取该版本的快照（没有快照但当前就是该版本时用当前行），状态取入队时记录的
+ * （状态变更不升版本）。快照与当前行都没有该版本时返回 null。
+ */
+function memoryAt(db: Database, id: Id, at: MirrorAt, cur: Memory | null): Memory | null {
+  const snap = getSnapshot(db, id, at.version) ?? (cur && cur.version === at.version ? cur : null);
+  if (!snap) return null;
+  // 删除类型并迁移时直接改 type_id、不升版本：快照里的类型已不存在时用当前类型
+  const typeId = !cur || getType(db, snap.typeId) ? snap.typeId : cur.typeId;
+  return { ...snap, typeId, status: at.status };
+}
+
+/**
+ * 把一项写进工作区，返回提交说明。每项按入队时记录的版本与状态渲染（不是当前状态）：
+ * 人改了 X、紧接着整理 AI 又改了 X，两项各自产生一个提交，作者与内容一一对应。
+ * 没有记录（旧队列项）时按当前状态。
+ */
 function applyItem(db: Database, ws: string, projectId: Id, item: MirrorItem): string {
   if (item.op === 'full') {
-    const rows = (db.query("select * from memories where project_id = ? and status in ('active', 'expired') order by created_at, id").all(projectId) as any[]).map(memoryFromRow);
+    const rows = item.manifest
+      ? item.manifest.map((e) => memoryAt(db, e.id, e, getMemory(db, e.id))).filter((m): m is Memory => !!m && m.projectId === projectId)
+      : (db.query("select * from memories where project_id = ? and status in ('active', 'expired') order by created_at, id").all(projectId) as any[]).map(memoryFromRow);
     const want = new Map(rows.map((m) => {
       const r = renderFor(db, m);
       return [r.path, r.content] as const;
@@ -209,13 +236,19 @@ function applyItem(db: Database, ws: string, projectId: Id, item: MirrorItem): s
     return `sync: full export (${want.size} memories)`;
   }
   const id = item.memoryId!;
-  const m = getMemory(db, id);
+  const cur = getMemory(db, id);
+  const at = item.at;
+  const m = at ? memoryAt(db, id, at, cur) : cur;
+  // 该版本已不存在（记忆已被彻底删除）：不动工作区；文件由之后的删除项移除
+  if (at && !m && MIRRORED.has(at.status)) return `skip: ${id} v${at.version}`;
   const existing = listMd(ws).filter((rel) => rel.endsWith(`/${id}.md`));
   const want = m && m.projectId === projectId && MIRRORED.has(m.status) ? renderFor(db, m) : null;
   for (const rel of existing) if (rel !== want?.path) removeFile(ws, rel);
   if (want) writeFile(ws, want.path, want.content);
-  const title = m ? `${m.title} (${id})` : id;
-  if (!want) return `remove: ${title}${m ? ` [${m.status}]` : ' [purged]'}`;
+  const label = m ?? cur;
+  const title = label ? `${label.title} (${id})` : id;
+  const status = at?.status ?? label?.status;
+  if (!want) return `remove: ${title}${status ? ` [${status}]` : ' [purged]'}`;
   return `${existing.includes(want.path) ? 'update' : 'add'}: ${title} [${m!.status} v${m!.version}]`;
 }
 
@@ -298,7 +331,7 @@ async function drainProject(deps: MirrorDeps, projectId: Id): Promise<number> {
   const home = join(deps.dir, '.home');
   mkdirSync(home, { recursive: true });
   const env = gitEnv(home, { useHostConfig: deps.useHostGitConfig });
-  const ws = join(deps.dir, `${p.code}.git`);
+  const ws = mirrorWorkspaceDir(deps.dir, p);
   let commits = 0;
   try {
     await ensureRepo(ws, cfg.branch, env);

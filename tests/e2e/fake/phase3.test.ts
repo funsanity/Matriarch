@@ -88,9 +88,9 @@ const memory = async (id: string) => (await admin.get(`/memories/${id}`)).body.m
 const runs = async () => (await admin.get('/reviews?limit=200')).body.runs as any[];
 const events = async (projectId: string, type: string) => (await admin.get(`/events?project=${projectId}&type=${type}&open=all`)).body.events as any[];
 
-// ---- 镜像工作区（<数据目录>/mirrors/<项目代码>.git）----
+// ---- 镜像工作区（<数据目录>/mirrors/<项目 id>.git）----
 
-const wsOf = (code: string) => join(e.dirs.data, 'mirrors', `${code}.git`);
+const wsOf = (code: string) => join(e.dirs.data, 'mirrors', `${ids[code]}.git`);
 const mirrorStatus = async (projectId: string) => (await admin.get(`/projects/${projectId}/mirror`)).body.status;
 /** 等镜像队列清空（drain 异步执行）。 */
 const mirrorIdle = (projectId: string) => waitFor(`镜像队列清空 ${projectId}`, async () => {

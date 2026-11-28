@@ -4,14 +4,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import type { Actor } from '../src/audit/log';
 import { createProject } from '../src/catalog/projects';
-import { getTypeByName } from '../src/catalog/types';
+import { createType, deleteType, getTypeByName } from '../src/catalog/types';
 import { openDb } from '../src/db/index';
 import { seed } from '../src/db/seed';
-import { insertMemory, setStatus, updateMemory, type NewMemory } from '../src/memories/store';
+import { insertMemory, purgeRecycled, setStatus, updateMemory, type NewMemory } from '../src/memories/store';
 import { mirrorPath, renderMemory } from '../src/mirror/render';
 import { gitEnv, runGit } from '../src/mirror/git';
 import { enqueueMirror } from '../src/mirror/queue';
-import { drainMirror, enableMirror, mirrorStatus, validateMirrorConfig, wireMirror, type MirrorDeps } from '../src/mirror/service';
+import { drainMirror, enableMirror, mirrorStatus, mirrorWorkspaceDir, resyncMirror, validateMirrorConfig, wireMirror, type MirrorDeps } from '../src/mirror/service';
 
 const TEMP = join(import.meta.dir, '../../../temp');
 let dir: string;
@@ -66,7 +66,7 @@ function mem(o: Partial<NewMemory> = {}): NewMemory {
   };
 }
 
-const ws = () => join(deps.dir, 'game.git');
+const ws = () => join(deps.dir, `${projectId}.git`);
 const env = () => gitEnv(join(dir, 'home'));
 async function git(cwd: string, ...args: string[]): Promise<string> {
   const r = await runGit(cwd, args, env());
@@ -277,4 +277,125 @@ test('工作区里被人手放的文件不会被提交进镜像（只提交记�
   expect(await drainMirror(deps)).toBe(1);
   expect((await files(ws())).filter((f) => f.startsWith('hack'))).toEqual([]);
   expect(await files(ws())).toContain(`${typeDir()}/${m.id}.md`);
+});
+
+// ---------- F5：每个队列项按入队时的版本渲染，作者与内容一一对应 ----------
+
+async function show(cwd: string, ref: string, rel: string): Promise<string> {
+  return git(cwd, 'show', `${ref}:${rel}`);
+}
+const authors = async (cwd: string) => (await log(cwd)).map((x) => x.split('|')[0]);
+
+test('F5：人改 → AI 改 → 一次 drain：两个提交，作者分别是人和 AI，第一个提交只含人的改动', async () => {
+  enableMirror(db, projectId, { mode: 'local', url: null, branch: 'main' }, admin);
+  const m = insertMemory(db, mem({ summary: '原摘要' }), admin);
+  expect(await drainMirror(deps)).toBe(1);
+  const rel = `${typeDir()}/${m.id}.md`;
+
+  updateMemory(db, m.id, { summary: '人改的摘要' }, 1, alice.actor);
+  updateMemory(db, m.id, { title: 'AI 改的标题' }, 2, { kind: 'system-ai', role: 'curator' });
+  expect(await drainMirror(deps)).toBe(2);
+  const l = await log(ws());
+  expect(l.length).toBe(3);
+  expect(l[1]).toMatch(/^Alice\|alice-id@matriarch\.local\|/);
+  expect(l[0]).toMatch(/^Matriarch curator AI\|curator@matriarch\.local\|/);
+  const human = await show(ws(), 'HEAD~1', rel);
+  expect(human).toContain('人改的摘要');
+  expect(human).not.toContain('AI 改的标题');
+  expect(human).toContain('version: 2');
+  const ai = await show(ws(), 'HEAD', rel);
+  expect(ai).toContain('AI 改的标题');
+  expect(ai).toContain('version: 3');
+});
+
+test('F5：人改 → AI 设为过期 / 合并：人的提交仍是 active 且含改动，状态变更各自单独提交', async () => {
+  enableMirror(db, projectId, { mode: 'local', url: null, branch: 'main' }, admin);
+  const a = insertMemory(db, mem({ title: 'A' }), admin);
+  const b = insertMemory(db, mem({ title: 'B' }), admin);
+  await drainMirror(deps);
+  updateMemory(db, a.id, { summary: '人改 A' }, 1, alice.actor);
+  setStatus(db, a.id, 'expired', { kind: 'system-ai', role: 'type-policy' }, new Date(), { action: 'expire' });
+  updateMemory(db, b.id, { summary: '人改 B' }, 1, alice.actor);
+  setStatus(db, b.id, 'merged', { kind: 'system-ai', role: 'curator' }, new Date(), { mergedInto: a.id });
+  expect(await drainMirror(deps)).toBe(4);
+  expect((await authors(ws())).slice(0, 4)).toEqual(['Matriarch curator AI', 'Alice', 'Matriarch type-policy AI', 'Alice']);
+  const relA = `${typeDir()}/${a.id}.md`;
+  const relB = `${typeDir()}/${b.id}.md`;
+  const aHuman = await show(ws(), 'HEAD~3', relA);
+  expect(aHuman).toContain('人改 A');
+  expect(aHuman).toContain('status: "active"');
+  expect(await show(ws(), 'HEAD~2', relA)).toContain('status: "expired"');
+  expect(await show(ws(), 'HEAD~1', relB)).toContain('人改 B');
+  expect(await files(ws())).toEqual([relA]);
+});
+
+test('F5：全量导出排在人改之前时，全量提交按入队时状态，不提前包含之后的改动', async () => {
+  const m = insertMemory(db, mem({ summary: '原摘要' }), admin);
+  enableMirror(db, projectId, { mode: 'local', url: null, branch: 'main' }, admin);
+  updateMemory(db, m.id, { summary: '人改的摘要' }, 1, alice.actor);
+  expect(await drainMirror(deps)).toBe(2);
+  expect(await authors(ws())).toEqual(['Alice', 'admin']);
+  const rel = `${typeDir()}/${m.id}.md`;
+  expect(await show(ws(), 'HEAD~1', rel)).toContain('原摘要');
+  expect(await show(ws(), 'HEAD', rel)).toContain('人改的摘要');
+});
+
+test('F5：按版本渲染时，类型已删除迁移（不升版本）用当前类型；版本已被彻底删除的项跳过，由删除项移除文件', async () => {
+  enableMirror(db, projectId, { mode: 'local', url: null, branch: 'main' }, admin);
+  const old = createType(db, { name: '临时类型', approval: 'auto' });
+  const a = insertMemory(db, mem({ title: 'A', typeId: old.id }), admin);
+  const b = insertMemory(db, mem({ title: 'B' }), admin);
+  updateMemory(db, a.id, { summary: '人改 A' }, 1, alice.actor);
+  deleteType(db, old.id, getTypeByName(db, '项目知识')!.id);
+  updateMemory(db, b.id, { summary: '人改 B' }, 1, alice.actor);
+  setStatus(db, b.id, 'recycled', admin, new Date(), { action: 'delete' });
+  purgeRecycled(db, projectId);
+  await drainMirror(deps);
+  expect(await files(ws())).toEqual([`${typeDir()}/${a.id}.md`]);
+  expect(readFileSync(join(ws(), `${typeDir()}/${a.id}.md`), 'utf8')).toContain('人改 A');
+  expect([...(await git(ws(), 'log', '--format=', '--name-only')).split('\n')].some((p) => p.startsWith(old.id))).toBe(false);
+  expect(mirrorStatus(db, projectId)).toMatchObject({ pending: 0, lastError: null });
+});
+
+// ---------- F6：工作区按项目 id，大小写不同的项目代码互不影响 ----------
+
+test('F6：项目 Game 与 game 各自镜像，工作区按项目 id 命名，互不覆盖', async () => {
+  const bigId = createProject(db, { code: 'Game', name: '大写游戏' }, new Date()).id;
+  expect(mirrorWorkspaceDir(deps.dir, { id: projectId })).toBe(join(deps.dir, `${projectId}.git`));
+  expect(mirrorWorkspaceDir(deps.dir, { id: bigId })).toBe(join(deps.dir, `${bigId}.git`));
+  const small = insertMemory(db, mem({ title: 'small' }), admin);
+  const big = insertMemory(db, mem({ title: 'big', projectId: bigId }), admin);
+  enableMirror(db, projectId, { mode: 'local', url: null, branch: 'main' }, admin);
+  enableMirror(db, bigId, { mode: 'local', url: null, branch: 'main' }, admin);
+  expect(await drainMirror(deps)).toBe(2);
+  resyncMirror(db, projectId, admin);
+  resyncMirror(db, bigId, admin);
+  expect(await drainMirror(deps)).toBe(0);
+  const bigWs = mirrorWorkspaceDir(deps.dir, { id: bigId });
+  expect(await files(ws())).toEqual([`${typeDir()}/${small.id}.md`]);
+  expect(await files(bigWs)).toEqual([`${typeDir()}/${big.id}.md`]);
+  expect((await log(ws())).length).toBe(1);
+  expect((await log(bigWs)).length).toBe(1);
+});
+
+// ---------- M4：Windows 保留名 ----------
+
+test('M4：类型名是 Windows 保留名（CON、nul.txt、COM1、LPT9 等）时目录名加前缀', () => {
+  const m = { id: 'X' };
+  for (const n of ['CON', 'con', 'PRN', 'AUX', 'NUL', 'nul.txt', 'COM1', 'com9.md', 'LPT1', 'lpt9', 'Aux.tar.gz']) {
+    expect(mirrorPath(m, n)).toBe(`_${n}/X.md`);
+  }
+  for (const n of ['CONSOLE', 'COM10', 'COM0', 'LPT', '项目知识', 'Con1']) expect(mirrorPath(m, n)).toBe(`${n}/X.md`);
+  // 结尾的点和空格在 Windows 上会被吞掉（abc. 与 abc 会撞到同一目录）
+  expect(mirrorPath(m, 'abc.')).toBe('abc_/X.md');
+});
+
+test('M4：类型名为 CON 的记忆照常写入镜像，不卡住队列', async () => {
+  const m = insertMemory(db, mem(), admin);
+  db.run("update memory_types set name = 'CON' where id = ?", [m.typeId]);
+  enableMirror(db, projectId, { mode: 'local', url: null, branch: 'main' }, admin);
+  updateMemory(db, m.id, { summary: '第二版' }, 1, admin);
+  expect(await drainMirror(deps)).toBe(2);
+  expect(await files(ws())).toEqual([`_CON/${m.id}.md`]);
+  expect(mirrorStatus(db, projectId)).toMatchObject({ pending: 0, lastError: null });
 });

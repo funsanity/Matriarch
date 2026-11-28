@@ -5,10 +5,17 @@ export interface RenderCtx {
   authorName: string;
 }
 
-/** 目录名：类型名去掉路径分隔与开头的点，避免写出工作区之外。 */
+/** Windows 保留设备名（不分大小写，带扩展名也算，如 `nul.txt`）：建不出同名目录。 */
+const WIN_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+
+/**
+ * 目录名：类型名去掉路径分隔与开头的点，避免写出工作区之外；结尾的点 / 空格换成 `_`、
+ * Windows 保留名加 `_` 前缀，否则在 Windows 上写不出来（该项永远失败并卡住整个队列）。
+ */
 function safeDir(name: string): string {
-  const s = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '_').trim();
-  return s || '_';
+  const s = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '_').trim().replace(/[. ]+$/, '_');
+  if (!s) return '_';
+  return WIN_RESERVED.test(s) ? `_${s}` : s;
 }
 
 /** 记忆在镜像仓库里的路径：`<类型>/<id>.md`。 */
