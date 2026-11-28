@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { resolveBinding, type Binding } from '../config/binding';
+import { startBackgroundSync } from '../local/realtime';
 import { syncOnce } from '../local/sync';
 import { McpSession, ok, type SessionOptions } from './session';
 import { registerMemberTools } from './tools-member';
@@ -45,26 +46,24 @@ function setupServer(message: string): McpServer {
 
 const unboundServer = (cwd: string) => setupServer(`当前目录（${cwd}）没有绑定团队记忆项目。请在终端运行：matriarch bind --project <项目代码> --profile <Agent 档案名>`);
 
-/** stdio 入口：后台按 pollSeconds 同步（上传队列、更新索引）。 */
+/** stdio 入口：后台按 pollSeconds 同步（上传队列、更新索引）；服务端开启 WebSocket 时收到提示立即同步、断开回到轮询。 */
 export async function runMcp(cwd: string): Promise<void> {
   const binding = resolveBinding(cwd);
   const server = binding ? await createMcpServer(binding) : unboundServer(cwd);
   if (binding && binding.profile.kind === 'agent') {
-    const loop = async () => {
-      let next = 30;
+    const { RecallIndex } = await import('../local/recall-index');
+    const pollSeconds = () => {
       try {
-        await syncOnce(binding);
+        return Math.max(5, RecallIndex.load(binding.project).pollSeconds);
       } catch {
-        // 离线时下次再试
+        return 30;
       }
-      try {
-        next = (await import('../local/recall-index')).RecallIndex.load(binding.project).pollSeconds;
-      } catch {
-        next = 30;
-      }
-      setTimeout(loop, Math.max(5, next) * 1000).unref();
     };
-    setTimeout(loop, 1000).unref();
+    const bg = startBackgroundSync(binding, { pollSeconds });
+    // WebSocket 连接会让进程常驻：Agent 关闭 stdin 时一并停止
+    const stop = () => bg.stop();
+    process.stdin.once('end', stop);
+    process.stdin.once('close', stop);
   }
   await server.connect(new StdioServerTransport());
 }

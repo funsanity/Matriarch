@@ -658,5 +658,7 @@
   "ev.type.pit-recurred": "坑复发",
   "ev.type.mirror-failed": "镜像推送失败",
   "notif.kind.pit-recurred": "坑复发",
-  "inbox.kind.pit-recurred": "坑复发"
+  "inbox.kind.pit-recurred": "坑复发",
+  "set.realtime.poll": "定时轮询",
+  "set.realtime.websocket": "WebSocket 实时提示（断开时自动回到轮询）"
 }

@@ -16,18 +16,25 @@ export function bearerOf(c: Context): string | null {
   return getCookie(c, SESSION_COOKIE) ?? null;
 }
 
+/** 令牌 → 有效成员（agent / session 令牌；成员或其负责人被停用时无效）。 */
+export function authenticateToken(db: Database, token: string, now: Date): { member: Member; tokenId: Id } | null {
+  const resolved = resolveToken(db, token, now, ['agent', 'session']);
+  if (!resolved) return null;
+  const member = getMember(db, resolved.memberId);
+  if (!member || member.disabled) return null;
+  // 负责人被停用时其 Agent 一并失效
+  if (member.kind === 'agent' && member.ownerId && getMember(db, member.ownerId)?.disabled !== false) return null;
+  return { member, tokenId: resolved.id };
+}
+
 export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const token = bearerOf(c);
   if (!token) httpError(401, 'UNAUTHENTICATED');
   const { db, now } = c.get('deps');
-  const resolved = resolveToken(db, token, now(), ['agent', 'session']);
-  if (!resolved) httpError(401, 'UNAUTHENTICATED');
-  const member = getMember(db, resolved.memberId);
-  if (!member || member.disabled) httpError(401, 'UNAUTHENTICATED');
-  // 负责人被停用时其 Agent 一并失效
-  if (member.kind === 'agent' && member.ownerId && getMember(db, member.ownerId)?.disabled !== false) httpError(401, 'UNAUTHENTICATED');
-  touchToken(db, resolved.id, now());
-  c.set('member', member);
+  const auth = authenticateToken(db, token, now());
+  if (!auth) httpError(401, 'UNAUTHENTICATED');
+  touchToken(db, auth.tokenId, now());
+  c.set('member', auth.member);
   c.set('token', token);
   await next();
 };

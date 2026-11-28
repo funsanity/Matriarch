@@ -658,5 +658,7 @@
   "ev.type.pit-recurred": "Pit recurred",
   "ev.type.mirror-failed": "Mirror push failed",
   "notif.kind.pit-recurred": "Pit recurred",
-  "inbox.kind.pit-recurred": "Pit recurred"
+  "inbox.kind.pit-recurred": "Pit recurred",
+  "set.realtime.poll": "Polling",
+  "set.realtime.websocket": "WebSocket hints (falls back to polling when disconnected)"
 }
