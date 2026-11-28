@@ -7,6 +7,8 @@ import { seed } from './db/seed';
 import { expireDue } from './memories/store';
 import { dbModelRegistry } from './models/registry';
 import { drainQueue } from './pipeline/queue';
+import { purgeOldReads } from './reads/retention';
+import { getSettings } from './settings/store';
 
 const config = loadServerConfig(process.env);
 mkdirSync(config.dataDir, { recursive: true });
@@ -15,8 +17,12 @@ seed(db);
 const models = dbModelRegistry(db, { tmpBase: join(config.dataDir, 'tmp'), fakeDir: process.env.MATRIARCH_FAKE_MODELS });
 const deps = { db, now: () => new Date(), publicUrl: config.publicUrl, models };
 const app = createApp(deps);
-expireDue(db);
 drainQueue(deps).catch((err) => console.error('drain capture queue failed', err));
-setInterval(() => expireDue(db), 3600_000);
+const hourly = () => {
+  expireDue(db);
+  purgeOldReads(db, getSettings(db).readLogRetentionDays);
+};
+hourly();
+setInterval(hourly, 3600_000);
 const server = Bun.serve({ port: config.port, fetch: app.fetch });
 console.log(`Matriarch server listening on http://localhost:${server.port}`);

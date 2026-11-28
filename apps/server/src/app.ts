@@ -18,9 +18,11 @@ import { drainQueue } from './pipeline/queue';
 import { registerShareRoutes } from './pipeline/share-routes';
 import { onAiResumed } from './settings/ai-guard';
 import { registerModelRoutes } from './models/routes';
+import { registerReadRoutes } from './reads/routes';
 import { registerSearchRoutes } from './search/routes';
 import { registerSettingsRoutes } from './settings/routes';
 import { registerSocialRoutes } from './social/routes';
+import { registerStatsRoutes } from './stats/routes';
 
 export interface AppDeps {
   db: Database;
@@ -81,6 +83,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   registerApproveRoutes(app);
   registerEventRoutes(app);
   registerSocialRoutes(app);
+  registerReadRoutes(app);
+  registerStatsRoutes(app);
 
   // AI 恢复后处理暂停期间排队的提交
   onAiResumed(deps.db, () => {
