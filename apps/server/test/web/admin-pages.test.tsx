@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { screen, setupDom } from '../../../shared/test/dom';
 import { App } from '../../web/app';
-import { stubApi } from './stub';
+import { memory, stubApi, typeInto } from './stub';
 
 setupDom();
 
@@ -75,4 +75,80 @@ test('设置页：分组显示执行模式、召回预算、CI 兜底、保留�
     'GET /settings': { settings: { executionMode: 'confirm', recall: { perInjectMax: 3, perSessionMax: 12, getMemoryPerSession: 8, bodyMaxChars: 4000 }, ciFallback: {}, captureDailyLimit: 20, readLogRetentionDays: 90, pollSeconds: 30, aiPaused: false, aiLimits: { perRun: 50, perDay: 200 } } },
   });
   for (const label of ['执行模式', '召回预算', 'CI 兜底', '保留期', '轮询间隔', 'AI 上限']) expect(await screen().findByText(label)).toBeTruthy();
+});
+
+// ── 二期：复审中心与健康分（Task 14） ──
+
+const runSummary = { reviewed: 12, suggestions: { merge: 2, delete: 1 }, applied: 0, dropped: 0, netReduction: 3, potentialReduction: 3, modelCalls: 2 };
+const run = { id: 'R1', kind: 'manual', scope: { projectId: 'P1', healthBelow: 60 }, status: 'done', estimate: 2, summary: runSummary, startedBy: 'U1', startedAt: '2026-11-28T03:00:00Z', finishedAt: '2026-11-28T03:01:00Z', error: null };
+const proposalBase = { runId: 'R1', projectId: 'P1', content: null, status: 'proposed', auditId: null, baseVersions: {}, createdAt: '2026-11-28T03:01:00Z', decidedBy: null, decidedAt: null };
+const proposals = [
+  { ...proposalBase, id: 'PR1', kind: 'merge', memoryIds: ['M1', 'M2'], reason: '两条讲同一件事', mustConfirm: true, mustReason: '热门记忆（点赞 ≥ 3）', memories: [{ id: 'M1', title: 'TopBar 刷新闪烁', status: 'active', version: 1 }, { id: 'M2', title: 'TopBar 闪烁（旧）', status: 'active', version: 2 }] },
+  { ...proposalBase, id: 'PR2', kind: 'delete', memoryIds: ['M3'], reason: '依赖已移除，不再适用', mustConfirm: false, mustReason: null, memories: [{ id: 'M3', title: '旧 SDK 初始化', status: 'active', version: 1 }] },
+];
+
+test('复审中心：选健康分 < 60 显示预计调用次数，点开始调用 POST /reviews；运行列表显示净减少', async () => {
+  const { bodyOf } = renderAt('/reviews', {
+    'GET /reviews/estimate': (_b: unknown, p: string) => (p.includes('healthBelow=60') ? { count: 12, modelCalls: 3 } : { count: 40, modelCalls: 8 }),
+    'GET /reviews': { runs: [run] },
+    'GET /proposals': { proposals: [] },
+    'POST /reviews': { run: { ...run, id: 'R2', status: 'running' } },
+  });
+  fireEvent.click(await screen().findByRole('button', { name: '低于 60' }));
+  expect(await screen().findByText('预计复审 12 条，模型调用 3 次')).toBeTruthy();
+  fireEvent.click(screen().getByRole('button', { name: '开始复审' }));
+  await waitFor(() => expect(bodyOf('POST /reviews')).toEqual({ scope: { projectId: 'P1', healthBelow: 60 } }));
+  expect((await screen().findAllByText(/净减少 3 条/)).length).toBeGreaterThan(0);
+});
+
+test('复审中心：建议确认 / 拒绝调用对应接口；mustReason 以醒目标签显示；过时建议提示', async () => {
+  const { calls } = renderAt('/reviews', {
+    'GET /reviews/estimate': { count: 0, modelCalls: 0 },
+    'GET /reviews': { runs: [run] },
+    'GET /proposals': { proposals },
+    'POST /proposals/PR1/apply': { proposal: { ...proposals[0], status: 'applied' } },
+    'POST /proposals/PR2/reject': () => { throw Object.assign(new Error('建议已过时'), { status: 409, code: 'STALE' }); },
+  });
+  const must = await screen().findByText('必须人工确认：热门记忆（点赞 ≥ 3）');
+  expect(must.className).toContain('mx-tone-danger');
+  expect(screen().getByText('两条讲同一件事')).toBeTruthy();
+  fireEvent.click(screen().getAllByRole('button', { name: '确认执行' })[0]!);
+  await waitFor(() => expect(calls).toContain('POST /proposals/PR1/apply'));
+  fireEvent.click(screen().getAllByRole('button', { name: '拒绝' })[1]!);
+  await waitFor(() => expect(calls).toContain('POST /proposals/PR2/reject'));
+  expect((await screen().findAllByText(/已过时/)).length).toBeGreaterThan(0);
+});
+
+const fullSettings = {
+  executionMode: 'confirm', recall: { perInjectMax: 3, perSessionMax: 12, getMemoryPerSession: 8, bodyMaxChars: 4000 }, ciFallback: {}, captureDailyLimit: 20,
+  readLogRetentionDays: 90, pollSeconds: 30, aiPaused: false, aiLimits: { perRun: 50, perDay: 200 },
+  health: { weights: { review: 0.4, usage: 0.3, evidence: 0.15, freshness: 0.15 }, deleteBelow: 30, reviewBelow: 60, readHalfLifeDays: 30, staleDays: 180 },
+  reviewSchedule: { enabled: false, hour: 3, dailyQuota: 30, projectIds: [] },
+  spotCheck: { rates: { 'review-pass': 0.1, 'auto-activate': 0.1, update: 0.2, expire: 0.2, merge: 0.3, delete: 0.5, promote: 0.5, relearn: 1 }, nearThreshold: 3, popular: 3, flips: 2, pauseRate: 0.3, minDecided: 5, windowDays: 30 },
+  aiRolePaused: { reviewer: false, 'type-policy': false, curator: false },
+  brief: { enabled: true, weekday: 1, hour: 9 },
+};
+
+test('设置页：修改删除阈值后 PATCH 只含该字段；分组显示健康分、复审计划、抽查、简报', async () => {
+  const { bodyOf } = renderAt('/settings', { 'GET /settings': { settings: fullSettings } });
+  for (const label of ['健康分', '复审计划', '抽查与护栏', '每周简报']) expect(await screen().findByText(label)).toBeTruthy();
+  typeInto(screen().getByLabelText('删除阈值'), '25');
+  fireEvent.click(screen().getByRole('button', { name: '保存设置' }));
+  await waitFor(() => expect(bodyOf('PATCH /settings')).toEqual({ health: { deleteBelow: 25 } }));
+});
+
+test('记忆页：显示健康分并可按健康分排序；详情"复审记录"显示整理评价与建议历史', async () => {
+  const { calls } = renderAt('/memories?id=M1', {
+    'GET /memories': { memories: [{ ...memory, health: 42, healthParts: { review: 40, usage: 30, evidence: 100, freshness: 50 }, reviewedAt: '2026-11-27T03:00:00Z' }], total: 1 },
+    'GET /memories/M1': { memory: { ...memory, health: 42, reviewedAt: '2026-11-27T03:00:00Z' }, thread: [], likes: { total: 2, inherited: 0, likers: [] }, feedback: { useful: 3, useless: 0, wrong: 0 }, favorite: false,
+      curatorVerdict: { health: 45, purpose: '解释闪烁原因', stillValid: true, notes: '与 M2 重复，建议合并', kinds: ['merge'], at: '2026-11-27T03:00:00Z' } },
+    'GET /proposals': { proposals: [{ ...proposals[0], status: 'rejected', decidedAt: '2026-11-27T05:00:00Z' }] },
+  });
+  expect((await screen().findAllByText('健康 42')).length).toBeGreaterThan(0);
+  fireEvent.click(screen().getByRole('button', { name: '健康分从低到高' }));
+  await waitFor(() => expect(calls.some((c) => c.startsWith('GET /memories?') && c.includes('sort=health'))).toBe(true));
+  fireEvent.click(await screen().findByRole('tab', { name: '复审记录' }));
+  expect(await screen().findByText('与 M2 重复，建议合并')).toBeTruthy();
+  expect(await screen().findByText('两条讲同一件事')).toBeTruthy();
+  expect(calls.some((c) => c.startsWith('GET /proposals?') && c.includes('memory=M1'))).toBe(true);
 });

@@ -131,7 +131,9 @@ export function registerCuratorRoutes(app: Hono<AppEnv>): void {
       projectIds = listProjects(db).map((p) => p.id).filter((id) => canResolve(db, me, id));
     }
     const runId = c.req.query('run') || undefined;
-    return c.json({ proposals: listProposals(db, { projectIds, status, runId }).map((p) => withMemories(db, p)) });
+    const memoryId = c.req.query('memory') || undefined;
+    const list = listProposals(db, { projectIds, status, runId }).filter((p) => !memoryId || p.memoryIds.includes(memoryId));
+    return c.json({ proposals: list.map((p) => withMemories(db, p)) });
   });
 
   app.post('/api/v1/proposals/:id/apply', requireAuth, guardAgentWrite, (c) => {

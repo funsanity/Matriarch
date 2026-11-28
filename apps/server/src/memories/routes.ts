@@ -1,3 +1,4 @@
+import type { Database } from 'bun:sqlite';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { isVerificationMissing } from '@matriarch/shared/verification';
@@ -42,6 +43,16 @@ function loadOr404(c: any, id: string): Memory {
   return m;
 }
 
+/** 整理 AI 最近一次评价（复审记录用）。 */
+function curatorVerdictOf(db: Database, id: string): unknown {
+  const r = db.query('select curator_verdict from memories where id = ?').get(id) as { curator_verdict: string | null } | null;
+  try {
+    return r?.curator_verdict ? JSON.parse(r.curator_verdict) : null;
+  } catch {
+    return null;
+  }
+}
+
 function isTeamStandard(c: any, m: Memory): boolean {
   return getType(c.get('deps').db, m.typeId)?.name === '团队标准';
 }
@@ -81,6 +92,7 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
       likes: likeStats(db, m.id),
       feedback: feedbackCounts(db, m.id),
       favorite: favoriteIdsFor(db, c.get('member')).has(m.id),
+      curatorVerdict: curatorVerdictOf(db, m.id),
     });
   });
 

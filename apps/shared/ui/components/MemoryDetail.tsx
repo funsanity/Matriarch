@@ -6,7 +6,7 @@ import { Badge, STATUS_TONE } from './Badge';
 import { EmptyState } from './EmptyState';
 import { Tabs } from './Tabs';
 
-export type DetailTab = 'body' | 'source' | 'versions' | 'thread' | 'reads' | 'social';
+export type DetailTab = 'body' | 'source' | 'versions' | 'thread' | 'reads' | 'social' | 'review';
 
 export interface MemoryExtras {
   authorName?: string;
@@ -37,13 +37,15 @@ function Para({ text }: { text: string }) {
   return <p className="mx-pre">{text}</p>;
 }
 
-/** 记忆详情：正文（试错时间线）、来源与审查、版本、问题线、读取与反馈、点赞与收藏。 */
-export function MemoryDetail({ memory: m, extras = {}, actions, onTabChange, initialTab = 'body' }: {
+/** 记忆详情：正文（试错时间线）、来源与审查、版本、问题线、读取与反馈、点赞与收藏。
+ *  panels：按标签替换内容（如后台的版本对比与回滚）；提供 panels.review 时才显示"复审记录"标签。 */
+export function MemoryDetail({ memory: m, extras = {}, actions, onTabChange, initialTab = 'body', panels = {} }: {
   memory: Memory;
   extras?: MemoryExtras;
   actions?: ReactNode;
   onTabChange?(tab: DetailTab): void;
   initialTab?: DetailTab;
+  panels?: Partial<Record<DetailTab, ReactNode>>;
 }) {
   const t = useT();
   const [tab, setTab] = useState<DetailTab>(initialTab);
@@ -78,10 +80,12 @@ export function MemoryDetail({ memory: m, extras = {}, actions, onTabChange, ini
           { key: 'thread', label: t('detail.tab.thread'), count: extras.thread?.length },
           { key: 'reads', label: t('detail.tab.reads'), count: extras.reads?.length },
           { key: 'social', label: t('detail.tab.social'), count: extras.likes?.total },
+          ...(panels.review !== undefined ? [{ key: 'review' as const, label: t('detail.tab.review') }] : []),
         ]}
       />
 
       <div className="mx-detail-panel" role="tabpanel">
+        {panels[tab] !== undefined ? panels[tab] : <>
         {tab === 'body' && (
           <>
             {m.body.problem && <Section title={t('body.problem')}><Para text={m.body.problem} /></Section>}
@@ -170,6 +174,7 @@ export function MemoryDetail({ memory: m, extras = {}, actions, onTabChange, ini
             ) : <EmptyState title={t('detail.noLikes')} />}
           </>
         )}
+        </>}
       </div>
     </article>
   );
