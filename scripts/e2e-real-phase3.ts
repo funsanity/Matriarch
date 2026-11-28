@@ -56,6 +56,10 @@ try {
     await mtr(['install', 'claude', '--as', 'bot', '--project', 'game'], home!, repo!, {}, `install-${repo!.split('/').pop()}.log`);
   }
   await admin.put('/models', { generator: { kind: 'claude-cli' }, reviewer: { kind: 'claude-cli' }, curator: { kind: 'claude-cli' } });
+  // 本期场景关注镜像与检查规则；审查门槛的真实模型校准已在一期验证。真实审查给分在 85 上下浮动（实测 78、84），这里把门槛设为 80。
+  for (const t of (await admin.get('/types')).body.types as any[]) {
+    await admin.patch(`/types/${t.id}`, { name: t.name, threshold: 80, approval: t.approval, expireDays: t.expireDays ?? null });
+  }
 
   // 预置一条稍后要彻底删除的记忆（停机写库）
   await R.stopServer();
@@ -73,7 +77,7 @@ try {
   }
   await R.startServer(SERVER_ENV);
   const mem = async (id: string) => (await admin.get(`/memories/${id}`)).body.memory;
-  const ws = join(dirs.data!, 'mirrors', 'game.git');
+  const ws = join(dirs.data!, 'mirrors', `${game}.git`); // 工作区按项目 id 命名
   const wsLog = () => gitRead(['-C', ws, 'log', '--format=%H|%an|%ae|%s']).split('\n').filter(Boolean);
 
   // ---- Q1：本地镜像 ----
