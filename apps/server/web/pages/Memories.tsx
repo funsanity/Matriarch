@@ -6,7 +6,7 @@ import { errorText, useSession } from '../app';
 import { useRoute } from '../router';
 
 const STATUSES: MemoryStatus[] = ['active', 'pending', 'expired', 'merged'];
-const SOURCES: SourceKind[] = ['agent', 'web', 'cli', 'ci'];
+const SOURCES: SourceKind[] = ['agent', 'web', 'cli', 'ci', 'import'];
 const BODY_KEYS: (keyof MemoryBody)[] = ['problem', 'cause', 'attempts', 'solution', 'verification', 'limits'];
 const UNDOABLE = new Set(['approve', 'auto-activate', 'delete', 'reject']);
 

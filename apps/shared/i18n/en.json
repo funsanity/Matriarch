@@ -479,5 +479,6 @@
   "inbox.action.promote": "promote to standard",
   "inbox.action.relearn": "missed-recall rewrite",
   "mem.health": "Health {n}",
-  "mem.healthParts": "Review {review} · Usage {usage} · Evidence {evidence} · Freshness {freshness}"
+  "mem.healthParts": "Review {review} · Usage {usage} · Evidence {evidence} · Freshness {freshness}",
+  "source.import": "Cold-start import"
 }

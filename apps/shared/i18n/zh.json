@@ -479,5 +479,6 @@
   "inbox.action.promote": "升级为标准",
   "inbox.action.relearn": "漏召回改写",
   "mem.health": "健康分 {n}",
-  "mem.healthParts": "复审 {review} · 使用 {usage} · 证据 {evidence} · 新鲜度 {freshness}"
+  "mem.healthParts": "复审 {review} · 使用 {usage} · 证据 {evidence} · 新鲜度 {freshness}",
+  "source.import": "冷启动导入"
 }
