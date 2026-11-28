@@ -11,6 +11,7 @@ import { ModelOutputError } from '../models/types';
 import { notify } from '../notify/deliver';
 import { assertAiAllowed } from '../settings/ai-guard';
 import { getSettings } from '../settings/store';
+import { gateRule } from '../rules/selftest';
 import { deleteDraft, loadDraft, type Candidate } from './generate';
 import { reviewCandidate, type ReviewResult } from './review';
 
@@ -19,7 +20,7 @@ export type ShareOutcome =
   | { kind: 'pending'; memoryId: Id }
   | { kind: 'active'; memoryId: Id };
 
-export type CandidateEdits = Partial<Pick<Candidate, 'typeId' | 'languageIds' | 'tags' | 'title' | 'summary' | 'body' | 'triggers' | 'appliesTo' | 'evidence'>>;
+export type CandidateEdits = Partial<Pick<Candidate, 'typeId' | 'languageIds' | 'tags' | 'title' | 'summary' | 'body' | 'triggers' | 'appliesTo' | 'evidence' | 'checkRule'>>;
 
 const STRICTNESS: Record<ApprovalMode, number> = { human: 3, approver: 2, auto: 1 };
 
@@ -52,6 +53,9 @@ export async function shareDraft(deps: AppDeps, actor: Member, draftId: Id, edit
   const generatedType = getType(db, draft.candidate.typeId);
   if (!authorType || authorType.personal) httpError(422, 'VALIDATION', '不能以该类型共享');
 
+  // 检查规则：先校验与自检（不通过的不交给审查），审查认为不合格也去掉；记忆本身照常走流程
+  const gated = await gateRule(candidate.checkRule, input.diff);
+  candidate.checkRule = gated.rule;
   const similar = draft.similar.map((s) => getMemory(db, s.id)).filter((m): m is Memory => !!m);
   let review: ReviewResult;
   try {
@@ -62,6 +66,12 @@ export async function shareDraft(deps: AppDeps, actor: Member, draftId: Id, edit
     }
     throw err;
   }
+  const ruleNotes = gated.dropped ? [gated.dropped] : [];
+  if (candidate.checkRule && !review.ruleOk) {
+    ruleNotes.push(`审查认为规则不合格${review.ruleComments.trim() ? `：${review.ruleComments.trim()}` : ''}`);
+    candidate.checkRule = null;
+  }
+  if (ruleNotes.length) review = { ...review, comments: `${review.comments}${review.comments ? '\n' : ''}检查规则已丢弃：${ruleNotes.join('；')}` };
   const reviewType = getType(db, review.typeId) ?? authorType;
   const final = strictestType([authorType, generatedType ?? authorType, reviewType]);
 
