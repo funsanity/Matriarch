@@ -1,0 +1,67 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { resolveBinding, type Binding } from '../config/binding';
+import { syncOnce } from '../local/sync';
+import { McpSession, ok, type SessionOptions } from './session';
+import { registerMemberTools } from './tools-member';
+import { registerAdminTools, registerMaintainerTools } from './tools-maintainer';
+
+export const MCP_VERSION = '0.1.0';
+
+interface MeResponse {
+  member: { isAdmin: boolean };
+  roles: { projectId: string; code: string; role: string | null }[];
+}
+
+/** 按 /me 的项目角色注册工具；离线时只注册成员工具。启动时尽力同步一次。 */
+export async function createMcpServer(binding: Binding, opts: SessionOptions = {}): Promise<McpServer> {
+  try {
+    await syncOnce(binding, { timeoutMs: opts.timeoutMs });
+  } catch {
+    // 离线启动：使用本地索引
+  }
+  const session = new McpSession(binding, opts);
+  const server = new McpServer({ name: 'matriarch', version: MCP_VERSION });
+  registerMemberTools(server, session);
+  try {
+    const me = await session.api.get<MeResponse>('/me');
+    const role = me.roles.find((r) => r.code === binding.project)?.role ?? null;
+    if (me.member.isAdmin || role === 'maintainer') registerMaintainerTools(server, session);
+    if (me.member.isAdmin) registerAdminTools(server, session);
+  } catch {
+    // 离线：只有成员工具
+  }
+  return server;
+}
+
+function unboundServer(cwd: string): McpServer {
+  const server = new McpServer({ name: 'matriarch', version: MCP_VERSION });
+  server.registerTool('matriarch_setup', { description: '团队记忆尚未在此仓库启用时的说明。', inputSchema: {} }, async () =>
+    ok(`当前目录（${cwd}）没有绑定团队记忆项目。请在终端运行：matriarch bind --project <项目代码> --profile <档案名>`),
+  );
+  return server;
+}
+
+/** stdio 入口：后台按 pollSeconds 同步（上传队列、更新索引）。 */
+export async function runMcp(cwd: string): Promise<void> {
+  const binding = resolveBinding(cwd);
+  const server = binding ? await createMcpServer(binding) : unboundServer(cwd);
+  if (binding) {
+    const loop = async () => {
+      let next = 30;
+      try {
+        await syncOnce(binding);
+      } catch {
+        // 离线时下次再试
+      }
+      try {
+        next = (await import('../local/recall-index')).RecallIndex.load(binding.project).pollSeconds;
+      } catch {
+        next = 30;
+      }
+      setTimeout(loop, Math.max(5, next) * 1000).unref();
+    };
+    setTimeout(loop, 1000).unref();
+  }
+  await server.connect(new StdioServerTransport());
+}

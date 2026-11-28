@@ -1,0 +1,193 @@
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+import type { Memory, RecallEntry } from '@matriarch/shared/types';
+import { ApiUnavailable } from '../api/client';
+import { collectDiff, type DiffScope } from '../capture/git';
+import { checkEvidence } from '../check/evidence';
+import { checkVersions } from '../check/versions';
+import { cachedMemory, cacheMemory } from '../local/cache';
+import { enqueue } from '../local/queue';
+import { loadInbox, searchOffline, syncOnce, type SearchHit } from '../local/sync';
+import { emptyBody, PersonalStore } from '../personal/store';
+import { explain, fail, ok, type McpSession } from './session';
+
+const SECTION_LABELS: [keyof Memory['body'], string][] = [
+  ['problem', '问题'], ['cause', '原因'], ['attempts', '尝试过（无效）'], ['solution', '解决办法'], ['verification', '验证'], ['limits', '限制'],
+];
+
+function line(h: SearchHit, offline: boolean): string {
+  return `- [${h.entry.id}]${h.favorite ? ' ★' : ''} ${h.entry.title} — ${h.entry.summary}（${offline && !h.reason.startsWith('离线') ? `离线·${h.reason}` : h.reason}）`;
+}
+
+export function formatMemory(m: Memory, notes: string[], bodyMax: number): string {
+  const body = SECTION_LABELS.filter(([k]) => m.body[k]?.trim()).map(([k, label]) => `## ${label}\n${m.body[k].trim()}`).join('\n\n');
+  const clipped = body.length > bodyMax ? `${body.slice(0, bodyMax)}\n…（已截断）` : body;
+  const meta = [
+    m.triggers.files.length ? `相关文件：${m.triggers.files.join('、')}` : '',
+    m.triggers.errorSignatures.length ? `错误特征：${m.triggers.errorSignatures.join(' | ')}` : '',
+    m.appliesTo.length ? `适用版本：${m.appliesTo.map((a) => `${a.pkg} ${a.range}`).join('、')}` : '',
+    m.evidence.length ? `证据：${m.evidence.map((e) => e.path + (e.lines ? `:${e.lines}` : '')).join('、')}` : '',
+  ].filter(Boolean);
+  return [`# ${m.title}  [${m.id}]`, ...notes.map((n) => `⚠ ${n}`), m.summary, clipped, ...meta, '用完请用 feedback_memory 告诉团队它是否有用。'].join('\n\n');
+}
+
+export function registerMemberTools(server: McpServer, s: McpSession): void {
+  server.registerTool('search_memory', {
+    description: '检索团队记忆（摘要）。改动不熟悉的代码、遇到报错、开始新任务前先查一下。返回 id、标题、摘要、召回理由，★ 表示收藏。',
+    inputSchema: { query: z.string().min(1).max(500), types: z.array(z.string()).optional(), languages: z.array(z.string()).optional(), limit: z.number().int().min(1).max(20).optional() },
+  }, async ({ query, limit }) => {
+    let hits: SearchHit[] = [];
+    let offline = false;
+    try {
+      if (!s.projectId) throw new ApiUnavailable('项目未同步');
+      hits = (await s.api.get<{ hits: SearchHit[] }>('/search', { project: s.projectId, q: query, limit: limit ?? 8 })).hits;
+    } catch (err) {
+      if (!(err instanceof ApiUnavailable)) return fail(explain(err));
+      offline = true;
+      hits = searchOffline(s.binding.project, query, limit ?? 8);
+    }
+    const personal = PersonalStore.search(s.binding.project, query, 3);
+    s.logRead('search', { query, memoryIds: hits.map((h) => h.entry.id), reason: 'search_memory', recallKind: 'search' });
+    const lines = hits.map((h) => line(h, offline));
+    for (const p of personal) lines.push(`- [个人:${p.id}] ${p.title} — ${p.summary}（个人记忆，仅本机）`);
+    if (lines.length === 0) return ok(`没有找到与「${query}」相关的记忆。${offline ? '（当前离线，只搜索了本地索引）' : ''}`);
+    return ok(`${offline ? '（离线结果，来自本地索引）\n' : ''}${lines.join('\n')}\n\n需要全文时调用 get_memory。`);
+  });
+
+  server.registerTool('get_memory', {
+    description: '读取一条团队记忆的全文（含证据与版本核对）。每个会话有读取额度。',
+    inputSchema: { id: z.string().min(1).max(100) },
+  }, async ({ id }) => {
+    const budget = s.index().budget;
+    if (s.getCount >= budget.getMemoryPerSession) {
+      return ok(`本会话的全文读取额度（${budget.getMemoryPerSession} 条）已用完。请根据已有摘要继续，或在新会话中再读取。`);
+    }
+    let m: Memory | null = null;
+    let offline = false;
+    try {
+      m = (await s.api.get<{ memory: Memory }>(`/memories/${encodeURIComponent(id)}`)).memory;
+      cacheMemory(s.binding.project, m);
+    } catch (err) {
+      if (!(err instanceof ApiUnavailable)) return fail(explain(err));
+      offline = true;
+      m = cachedMemory(s.binding.project, id);
+      if (!m) return fail('服务端不可用，本地也没有这条记忆的缓存。');
+    }
+    s.getCount++;
+    const notes: string[] = [];
+    if (offline) notes.push('离线：来自本地缓存，可能不是最新版本');
+    if (m.status !== 'active') notes.push(`这条记忆当前状态为 ${m.status}`);
+    const ev = checkEvidence(s.binding.repoRoot, m);
+    if (ev.status === 'invalid') {
+      notes.push(`证据已失效，谨慎使用（缺失：${ev.missing.join('、')}）`);
+      enqueue('event', { type: 'evidence-invalid', memoryId: m.id, payload: { missing: ev.missing } }, s.binding.profile.name);
+    } else if (ev.status === 'pending-merge') {
+      notes.push(`证据待合并（本地暂无：${ev.missing.join('、')}）`);
+    }
+    const ver = checkVersions(s.binding.repoRoot, m);
+    if (ver.status === 'mismatch') {
+      notes.push(`版本可能不适用：${ver.details.join('；')}`);
+      enqueue('event', { type: 'version-mismatch', memoryId: m.id, payload: { details: ver.details } }, s.binding.profile.name);
+    }
+    s.logRead('get', { memoryIds: [m.id], reason: 'get_memory', quota: { used: s.getCount, max: budget.getMemoryPerSession } });
+    return ok(formatMemory(m, notes, budget.bodyMaxChars));
+  });
+
+  server.registerTool('capture_memory', {
+    description: '问题已解决并验证后，把这次经验提交给团队（服务端会判断是否值得记、独立审查）。未解决或未验证时不要调用。',
+    inputSchema: {
+      summary_of_attempts: z.string().min(1).max(8000).describe('问题现象、尝试过的做法、最终解决办法与验证方式'),
+      error_text: z.string().max(8000).optional(),
+      diff_scope: z.enum(['uncommitted', 'last-commit', 'range']),
+      range: z.string().max(200).optional().describe('diff_scope=range 时，如 abc123..def456'),
+    },
+  }, async ({ summary_of_attempts, error_text, diff_scope, range }) => {
+    let scope: DiffScope;
+    if (diff_scope === 'range') {
+      const [from, to] = (range ?? '').split('..');
+      if (!from || !to) return fail('diff_scope=range 时需要 range，例如 abc123..def456');
+      scope = { kind: 'range', from, to };
+    } else scope = diff_scope === 'uncommitted' ? { kind: 'uncommitted' } : { kind: 'commit' };
+    const { diff, commits } = collectDiff(s.binding.repoRoot, scope);
+    if (!diff.trim()) return ok('没有改动可提交（diff 为空）。请确认改动范围。');
+    if (!s.projectId) return fail('服务端不可用（离线），请稍后再试。');
+    try {
+      const r = await s.api.post<any>('/capture', {
+        projectId: s.projectId,
+        source: { kind: 'agent', ref: commits[0]?.sha ?? s.sessionKey },
+        tool: s.tool,
+        diff,
+        agentSummary: summary_of_attempts,
+        errorText: error_text,
+        commitMessages: commits.map((c) => c.message),
+      });
+      const text: Record<string, string> = {
+        'not-worth': `服务端判断不值得记录：${r.reason ?? ''}`,
+        returned: `审查未通过（${r.score} 分）：${r.comments}。候选已退回到你的消息中心，可存为个人记忆。`,
+        pending: `已提交，等待批准（${r.memoryId}）。`,
+        active: `已生效（${r.memoryId}）。`,
+        queued: 'AI 处理已暂停，提交已排队，恢复后自动处理。',
+      };
+      return ok(text[r.kind] ?? JSON.stringify(r));
+    } catch (err) {
+      return fail(explain(err));
+    }
+  });
+
+  server.registerTool('feedback_memory', {
+    description: '告诉团队某条记忆是否有用：useful（有用）/ useless（没用）/ wrong（错误，请写原因）。',
+    inputSchema: { id: z.string().min(1), value: z.enum(['useful', 'useless', 'wrong']), reason: z.string().max(2000).optional() },
+  }, async ({ id, value, reason }) => {
+    try {
+      await s.api.post(`/memories/${encodeURIComponent(id)}/feedback`, { value, reason });
+      s.logRead('feedback', { memoryIds: [id], reason: value });
+      return ok('已记录反馈，谢谢。');
+    } catch (err) {
+      return fail(explain(err));
+    }
+  });
+
+  server.registerTool('list_favorites', { description: '列出收藏的记忆（含负责人的收藏）。', inputSchema: {} }, async () => {
+    try {
+      if (!s.projectId) throw new ApiUnavailable('项目未同步');
+      const { entries } = await s.api.get<{ entries: RecallEntry[] }>('/favorites', { project: s.projectId });
+      s.logRead('favorites', { memoryIds: entries.map((e) => e.id), reason: 'list_favorites', recallKind: 'favorites' });
+      if (entries.length === 0) return ok('还没有收藏。');
+      return ok(entries.map((e) => `- [${e.id}] ★ ${e.title} — ${e.summary}`).join('\n'));
+    } catch (err) {
+      return fail(explain(err));
+    }
+  });
+
+  server.registerTool('favorite_memory', {
+    description: '收藏或取消收藏一条记忆。',
+    inputSchema: { id: z.string().min(1), on: z.boolean() },
+  }, async ({ id, on }) => {
+    try {
+      if (on) await s.api.post(`/memories/${encodeURIComponent(id)}/favorite`);
+      else await s.api.del(`/memories/${encodeURIComponent(id)}/favorite`);
+      return ok(on ? '已收藏。' : '已取消收藏。');
+    } catch (err) {
+      return fail(explain(err));
+    }
+  });
+
+  server.registerTool('save_personal_memory', {
+    description: '把经验只存在本机（不上传）。适合尚未验证、只对自己有用的内容。',
+    inputSchema: { title: z.string().min(1).max(200), summary: z.string().max(500), body: z.string().max(20000) },
+  }, async ({ title, summary, body }) => {
+    const m = PersonalStore.save(s.binding.project, { title, summary, body: { ...emptyBody(), solution: body }, evidence: [] });
+    return ok(`已存为个人记忆（仅本机）：${m.file}`);
+  });
+
+  server.registerTool('list_notifications', { description: '查看消息中心（审核结果、记忆变更、提醒）。', inputSchema: {} }, async () => {
+    try {
+      await syncOnce(s.binding);
+    } catch {
+      // 离线时显示本地已有消息
+    }
+    const items = loadInbox().filter((n) => n.profile === s.binding.profile.name).slice(-20).reverse();
+    if (items.length === 0) return ok('没有新消息。');
+    return ok(items.map((n) => `- ${n.createdAt.slice(0, 16).replace('T', ' ')} ${n.kind}：${n.payload?.title ?? n.payload?.comments ?? ''}`).join('\n'));
+  });
+}

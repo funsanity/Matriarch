@@ -24,7 +24,8 @@ const HELP = `用法：matriarch <命令>
   profile add --name <档案名> --token <令牌> --server <地址>   保存 Agent 档案
   profile list                                                列出档案
   bind --project <项目代码> --profile <档案名>                 绑定当前仓库
-  status                                                      查看绑定与连接状态`;
+  status                                                      查看绑定与连接状态
+  mcp                                                         启动 MCP 服务（stdio，供 Agent 工具调用）`;
 
 function opts(args: string[], spec: Record<string, { type: 'string' | 'boolean' }>) {
   return parseArgs({ args, options: spec, allowPositionals: true, strict: false }).values as Record<string, string | boolean | undefined>;
@@ -114,6 +115,12 @@ const commands: Record<string, Command> = {
     const file = writeBinding(bindingDirFor(io.cwd), { project: o.project, profile: o.profile });
     io.out(`已绑定：${file}`);
     return 0;
+  },
+
+  async mcp(_args, io) {
+    const { runMcp } = await import('./mcp/server');
+    await runMcp(io.cwd);
+    return await new Promise<number>(() => {}); // stdio 服务常驻，直到进程被关闭
   },
 
   async status(_args, io) {

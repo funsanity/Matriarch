@@ -11,7 +11,7 @@ import { getType } from '../catalog/types';
 import { httpError } from '../http/errors';
 import { guardAgentWrite } from '../settings/ai-guard';
 import { favoriteIdsFor, feedbackCounts } from '../social/counts';
-import { likeStats } from '../social/likes';
+import { inherit, likeStats } from '../social/likes';
 import { getMemory, listMemories, purgeRecycled, setStatus, threadMembers, updateMemory } from './store';
 
 const Body = z.object({
@@ -127,6 +127,30 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
     if (!entry || entry.target !== m.id) httpError(404, 'NOT_FOUND');
     undo(db, c.req.param('auditId'), actorOf(me), now());
     return c.json({ memory: getMemory(db, m.id) });
+  });
+
+  // 合并：fromIds → merged 指向目标，继承赞（需要 memory.edit 与 memory.delete）
+  app.post('/api/v1/memories/:id/merge', requireAuth, guardAgentWrite, async (c) => {
+    const { db, now } = c.get('deps');
+    const me = c.get('member');
+    const to = loadOr404(c, c.req.param('id'));
+    assertCan(c, me, 'memory.edit', to.projectId);
+    assertCan(c, me, 'memory.delete', to.projectId);
+    const { fromIds } = z.object({ fromIds: z.array(z.string()).min(1).max(50) }).parse(await c.req.json());
+    if (to.status !== 'active') httpError(409, 'CONFLICT', '只能合并到已生效的记忆');
+    const ids = [...new Set(fromIds)];
+    if (ids.includes(to.id)) httpError(422, 'VALIDATION', '不能合并到自己');
+    const sources = ids.map((id) => loadOr404(c, id));
+    for (const m of sources) {
+      assertCan(c, me, 'memory.delete', m.projectId);
+      if (isTeamStandard(c, m) && me.kind !== 'human') httpError(403, 'HUMAN_ONLY', '合并团队标准只能由人类执行');
+      if (m.status === 'merged' || m.status === 'recycled') httpError(409, 'CONFLICT', `${m.id} 已合并或已删除`);
+    }
+    db.transaction(() => {
+      for (const m of sources) setStatus(db, m.id, 'merged', actorOf(me), now(), { action: 'merge', mergedInto: to.id });
+      inherit(db, ids, to.id);
+    })();
+    return c.json({ memory: getMemory(db, to.id), merged: ids });
   });
 
   // 清空回收站：仅人类（recycle.purge）

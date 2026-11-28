@@ -1,0 +1,119 @@
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { insertMemory } from '../../server/src/memories/store';
+import { newMemory, type TestServer } from '../../server/test/helpers';
+import { Api } from '../src/api/client';
+import { flushQueue, queuedCount } from '../src/local/queue';
+import { createMcpServer } from '../src/mcp/server';
+import { serverWithAgent, tempHome } from './local-helpers';
+
+const t = tempHome('mcp');
+let s: TestServer | null = null;
+let client: Client | null = null;
+beforeEach(() => t.setup());
+afterEach(async () => {
+  await client?.close();
+  client = null;
+  s?.stop();
+  s = null;
+  t.teardown();
+});
+const sys = { kind: 'system-ai', role: 'reviewer' } as const;
+
+async function connect(binding: any) {
+  const server = await createMcpServer(binding, { timeoutMs: 800, sessionKey: 'sess-test', tool: 'claude-code' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  client = new Client({ name: 'test', version: '1.0.0' });
+  await Promise.all([server.connect(a), client.connect(b)]);
+  return client;
+}
+const text = (r: any) => (r.content as { type: string; text: string }[]).map((c) => c.text).join('\n');
+
+test('成员档案的工具列表不含 list_events；维护者含', async () => {
+  const ctx = await serverWithAgent(t.repo);
+  s = ctx.s;
+  const c1 = await connect(ctx.binding);
+  const names = (await c1.listTools()).tools.map((x) => x.name);
+  expect(names).toContain('search_memory');
+  expect(names).toContain('capture_memory');
+  expect(names).not.toContain('list_events');
+  expect(names).not.toContain('admin_members');
+  await c1.close();
+  await ctx.admin.put(`/projects/${ctx.projectId}/roles`, { roles: [{ memberId: ctx.humanId, role: 'maintainer' }] });
+  const c2 = await connect(ctx.binding);
+  const names2 = (await c2.listTools()).tools.map((x) => x.name);
+  expect(names2).toContain('list_events');
+  expect(names2).toContain('merge_memories');
+  expect(names2).not.toContain('admin_members');
+});
+
+test('search_memory 返回摘要并把读取记录放进队列；服务端停掉后返回离线结果', async () => {
+  const ctx = await serverWithAgent(t.repo);
+  s = ctx.s;
+  const m = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId), sys);
+  const c = await connect(ctx.binding);
+  const before = queuedCount();
+  const r = await c.callTool({ name: 'search_memory', arguments: { query: '刘海' } });
+  expect(text(r)).toContain(m.id);
+  expect(text(r)).toContain('刘海屏下顶栏按钮被遮挡');
+  expect(queuedCount()).toBe(before + 1);
+  await c.callTool({ name: 'search_memory', arguments: { query: 'SafeArea' } });
+  expect(queuedCount()).toBe(before + 2);
+  s.stop();
+  s = null;
+  const off = await c.callTool({ name: 'search_memory', arguments: { query: '刘海' } });
+  expect(text(off)).toContain('离线');
+  expect(text(off)).toContain(m.id);
+});
+
+test('get_memory：第 9 次返回额度提示；证据文件被删时返回标注并产生事件', async () => {
+  const ctx = await serverWithAgent(t.repo);
+  s = ctx.s;
+  mkdirSync(join(t.repo, 'assets/ui'), { recursive: true });
+  writeFileSync(join(t.repo, 'assets/ui/TopBar.ts'), 'x');
+  const ok = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId), sys);
+  const gone = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId, { title: '旧证据', evidence: [{ path: 'src/Removed.ts' }] }), sys);
+  ctx.s.db.run('update memories set created_at = ? where id = ?', [new Date(Date.now() - 30 * 86400_000).toISOString(), gone.id]);
+  const c = await connect(ctx.binding);
+  const first = text(await c.callTool({ name: 'get_memory', arguments: { id: ok.id } }));
+  expect(first).toContain('挂 SafeArea');
+  expect(first).not.toContain('证据已失效');
+  const bad = text(await c.callTool({ name: 'get_memory', arguments: { id: gone.id } }));
+  expect(bad).toContain('证据已失效，谨慎使用');
+  await flushQueue(new Api(ctx.binding.profile));
+  expect(ctx.s.db.query("select * from events where type = 'evidence-invalid' and memory_id = ?").get(gone.id)).toBeTruthy();
+  for (let i = 0; i < 6; i++) await c.callTool({ name: 'get_memory', arguments: { id: ok.id } });
+  const ninth = text(await c.callTool({ name: 'get_memory', arguments: { id: ok.id } }));
+  expect(ninth).toContain('额度');
+  expect(ninth).not.toContain('挂 SafeArea');
+});
+
+test('feedback / favorite / save_personal_memory / capture_memory', async () => {
+  const ctx = await serverWithAgent(t.repo);
+  s = ctx.s;
+  const m = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId), sys);
+  const c = await connect(ctx.binding);
+  expect(text(await c.callTool({ name: 'feedback_memory', arguments: { id: m.id, value: 'useful' } }))).toContain('已记录');
+  await c.callTool({ name: 'favorite_memory', arguments: { id: m.id, on: true } });
+  expect(text(await c.callTool({ name: 'list_favorites', arguments: {} }))).toContain(m.id);
+  const saved = text(await c.callTool({ name: 'save_personal_memory', arguments: { title: '本地经验', summary: '只给自己看', body: '正文' } }));
+  expect(saved).toContain('个人记忆');
+  expect(text(await c.callTool({ name: 'search_memory', arguments: { query: '本地经验' } }))).toContain('个人记忆');
+  const cap = await c.callTool({ name: 'capture_memory', arguments: { summary_of_attempts: '试了很多', diff_scope: 'uncommitted' } });
+  expect(text(cap)).toMatch(/没有改动|模型|未配置|不可用/);
+});
+
+test('维护者 merge_memories 与 start_review', async () => {
+  const ctx = await serverWithAgent(t.repo);
+  s = ctx.s;
+  await ctx.admin.put(`/projects/${ctx.projectId}/roles`, { roles: [{ memberId: ctx.humanId, role: 'maintainer' }] });
+  const to = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId), sys);
+  const from = insertMemory(ctx.s.db, newMemory(ctx.s, ctx.projectId, { title: '重复' }), sys);
+  const c = await connect(ctx.binding);
+  expect(text(await c.callTool({ name: 'merge_memories', arguments: { toId: to.id, fromIds: [from.id] } }))).toContain('已合并');
+  expect((ctx.s.db.query('select status from memories where id = ?').get(from.id) as any).status).toBe('merged');
+  expect(text(await c.callTool({ name: 'start_review', arguments: {} }))).toContain('二期');
+});

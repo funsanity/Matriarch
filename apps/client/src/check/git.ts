@@ -1,8 +1,10 @@
 /** 只读 git 调用；失败返回 null（仓库损坏、非 git 目录都不抛错）。 */
-export function gitOut(repoRoot: string, args: string[], timeoutMs = 3000): string | null {
+export function gitOut(repoRoot: string, args: string[], timeoutMs = 3000, trim = true): string | null {
   try {
-    const r = Bun.spawnSync(['git', ...args], { cwd: repoRoot, stdout: 'pipe', stderr: 'pipe', timeout: timeoutMs, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
-    return r.exitCode === 0 ? r.stdout.toString().trim() : null;
+    const r = Bun.spawnSync(['git', '-c', 'core.quotepath=false', ...args], { cwd: repoRoot, stdout: 'pipe', stderr: 'pipe', timeout: timeoutMs, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    if (r.exitCode !== 0) return null;
+    const out = r.stdout.toString();
+    return trim ? out.trim() : out;
   } catch {
     return null;
   }
