@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { insertMemory, updateMemory } from '../src/memories/store';
+import { appendToThread, insertMemory, updateMemory } from '../src/memories/store';
 import { favoritesFor } from '../src/social/favorites';
 import { inherit, likeStats } from '../src/social/likes';
 import { getMember } from '../src/members/repo';
@@ -116,4 +116,21 @@ test('POST /memories/:id/reject：维护者驳回待审核记忆 → 回收站�
   const r = await m.client.post(`/memories/${cap.body.memoryId}/reject`, { note: '重复' });
   expect(r.body.memory.status).toBe('recycled');
   expect((ctx.s.db.query('select status from events where memory_id = ?').get(cap.body.memoryId) as any).status).toBe('resolved');
+});
+
+test('问题线：每次经历显示自己的点赞，整条线累计同一个人只算一次', async () => {
+  ctx = await pipelineServer();
+  const a = await ctx.human('A', 'member');
+  const b = await ctx.human('B', 'member');
+  const c = await ctx.human('C', 'member');
+  const m1 = active(c.id, { title: '第一次' });
+  const m2 = active(c.id, { title: '第二次' });
+  const tid = appendToThread(ctx.s.db, m1.id, null);
+  appendToThread(ctx.s.db, m2.id, tid);
+  await a.client.post(`/memories/${m1.id}/like`);
+  await a.client.post(`/memories/${m2.id}/like`);
+  await b.client.post(`/memories/${m2.id}/like`);
+  const r = await a.client.get(`/memories/${m2.id}`);
+  expect(r.body.thread.map((x: any) => [x.title, x.likes])).toEqual([['第一次', 1], ['第二次', 2]]);
+  expect(r.body.threadLikes).toBe(2);
 });

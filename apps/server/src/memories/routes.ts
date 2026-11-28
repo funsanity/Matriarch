@@ -1,3 +1,4 @@
+import type { Database } from 'bun:sqlite';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { isVerificationMissing } from '@matriarch/shared/verification';
@@ -15,7 +16,7 @@ import { httpError } from '../http/errors';
 import { guardAgentWrite } from '../settings/ai-guard';
 import { favoriteIdsFor, feedbackCounts } from '../social/counts';
 import { likeStats } from '../social/likes';
-import { getMemory, listMemories, purgeRecycled, setStatus, threadMembers, updateMemory } from './store';
+import { getMemory, getSnapshot, listMemories, purgeRecycled, setStatus, threadMembers, updateMemory } from './store';
 
 const Body = z.object({
   problem: z.string(), cause: z.string(), attempts: z.string(), solution: z.string(), verification: z.string(), limits: z.string(),
@@ -58,6 +59,16 @@ function loadReadable(c: any, id: string): Memory {
   return m;
 }
 
+/** 整理 AI 最近一次评价（复审记录用）。 */
+function curatorVerdictOf(db: Database, id: string): unknown {
+  const r = db.query('select curator_verdict from memories where id = ?').get(id) as { curator_verdict: string | null } | null;
+  try {
+    return r?.curator_verdict ? JSON.parse(r.curator_verdict) : null;
+  } catch {
+    return null;
+  }
+}
+
 function isTeamStandard(c: any, m: Memory): boolean {
   return getType(c.get('deps').db, m.typeId)?.name === '团队标准';
 }
@@ -91,12 +102,21 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
   app.get('/api/v1/memories/:id', requireAuth, (c) => {
     const m = loadReadable(c, c.req.param('id'));
     const { db } = c.get('deps');
+    // 问题线：每次经历的点赞，以及整条线的累计（同一个人只算一次）
+    const threadLikers = new Set<string>();
+    const thread = m.threadId ? threadMembers(db, m.threadId).map((x) => {
+      const ls = likeStats(db, x.id);
+      for (const l of ls.likers) threadLikers.add(l.id);
+      return { id: x.id, title: x.title, createdAt: x.createdAt, status: x.status, likes: ls.total };
+    }) : [];
     return c.json({
       memory: m,
-      thread: m.threadId ? threadMembers(db, m.threadId).map((x) => ({ id: x.id, title: x.title, createdAt: x.createdAt, status: x.status })) : [],
+      thread,
+      threadLikes: threadLikers.size,
       likes: likeStats(db, m.id),
       feedback: feedbackCounts(db, m.id),
       favorite: favoriteIdsFor(db, c.get('member')).has(m.id),
+      curatorVerdict: curatorVerdictOf(db, m.id),
     });
   });
 
@@ -104,6 +124,14 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
     const m = loadReadable(c, c.req.param('id'));
     const rows = c.get('deps').db.query('select version, actor, created_at from memory_versions where memory_id = ? order by version desc').all(m.id) as any[];
     return c.json({ versions: rows.map((r) => ({ version: r.version, actor: JSON.parse(r.actor), createdAt: r.created_at })) });
+  });
+
+  app.get('/api/v1/memories/:id/versions/:version', requireAuth, (c) => {
+    const m = loadReadable(c, c.req.param('id'));
+    const version = Number(c.req.param('version'));
+    const snapshot = Number.isInteger(version) && version > 0 ? getSnapshot(c.get('deps').db, m.id, version) : null;
+    if (!snapshot) httpError(404, 'NOT_FOUND', '版本不存在');
+    return c.json({ version, snapshot });
   });
 
   app.patch('/api/v1/memories/:id', requireAuth, guardAgentWrite, async (c) => {

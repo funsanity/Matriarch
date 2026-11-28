@@ -1,7 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { useT } from '@matriarch/shared/ui';
+import { Chips, useT } from '@matriarch/shared/ui';
 import { errorText, useSession } from '../app';
 import { Field, Toggle } from '../components';
+
+type SpotAction = 'review-pass' | 'auto-activate' | 'update' | 'expire' | 'merge' | 'delete' | 'promote' | 'relearn';
+const SPOT_ACTIONS: SpotAction[] = ['review-pass', 'auto-activate', 'update', 'expire', 'merge', 'delete', 'promote', 'relearn'];
+const HEALTH_PARTS = ['review', 'usage', 'evidence', 'freshness'] as const;
 
 interface Settings {
   executionMode: 'confirm' | 'direct';
@@ -11,35 +15,71 @@ interface Settings {
   readLogRetentionDays: number;
   pollSeconds: number;
   aiLimits: { perRun: number; perDay: number };
+  // 二期（旧服务端可能没有）
+  health?: { weights: Record<(typeof HEALTH_PARTS)[number], number>; deleteBelow: number; reviewBelow: number; readHalfLifeDays: number; staleDays: number };
+  reviewSchedule?: { enabled: boolean; hour: number; dailyQuota: number; projectIds: string[] };
+  spotCheck?: { rates: Record<SpotAction, number>; nearThreshold: number; popular: number; flips: number; pauseRate: number; minDecided: number; windowDays: number };
+  brief?: { enabled: boolean; weekday: number; hour: number };
+}
+
+/** 只能经暂停 / 恢复接口修改的字段，不进入设置表单。 */
+const READ_ONLY = ['aiPaused', 'aiRolePaused'];
+/** 整体替换保存的映射字段（服务端不做深合并）。 */
+const WHOLE = new Set(['ciFallback']);
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** 只保留改动过的字段（嵌套对象逐层比较），PATCH 时只发这些。 */
+export function settingsDiff(base: Record<string, unknown>, next: Record<string, unknown>, top = true): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(next)) {
+    if (same(base[k], v)) continue;
+    if (isObj(v) && isObj(base[k]) && !(top && WHOLE.has(k))) {
+      const d = settingsDiff(base[k] as Record<string, unknown>, v, false);
+      if (Object.keys(d).length) out[k] = d;
+    } else out[k] = v;
+  }
+  return out;
 }
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return <section className="mx-panel"><h3 className="mx-panel-title">{title}</h3><div className="mx-form-grid">{children}</div></section>;
 }
 
-function Num({ label, value, onChange, min = 0 }: { label: string; value: number; onChange(v: number): void; min?: number }) {
-  return <Field label={label}><input className="mx-input" type="number" min={min} value={value} aria-label={label} onChange={(e) => onChange(Number(e.target.value))} /></Field>;
+function Num({ label, value, onChange, min = 0, max, step }: { label: string; value: number; onChange(v: number): void; min?: number; max?: number; step?: number }) {
+  return <Field label={label}><input className="mx-input" type="number" min={min} max={max} step={step} value={value} aria-label={label} onChange={(e) => onChange(Number(e.target.value))} /></Field>;
 }
 
-/** 设置：全部字段分组编辑，保存即时生效。 */
+/** 设置：全部字段分组编辑；保存时只提交改动过的字段，即时生效。 */
 export function Settings() {
   const s = useSession();
   const t = useT();
+  const [base, setBase] = useState<Settings | null>(null);
   const [v, setV] = useState<Settings | null>(null);
   useEffect(() => {
-    s.api.get<{ settings: Settings & { aiPaused: boolean } }>('/settings').then((r) => { const { aiPaused: _, ...rest } = r.settings as any; setV(rest); }).catch((e) => s.notify(errorText(e), 'danger'));
+    s.api.get<{ settings: Settings & Record<string, unknown> }>('/settings').then((r) => {
+      const rest: Record<string, unknown> = { ...r.settings };
+      for (const k of READ_ONLY) delete rest[k];
+      setBase(rest as unknown as Settings);
+      setV(rest as unknown as Settings);
+    }).catch((e) => s.notify(errorText(e), 'danger'));
   }, []);
-  if (!v) return <p className="mx-muted">{t('common.loading')}</p>;
+  if (!v || !base) return <p className="mx-muted">{t('common.loading')}</p>;
   const set = <K extends keyof Settings>(k: K, val: Settings[K]) => setV({ ...v, [k]: val });
   const save = async () => {
+    const patch = settingsDiff(base as unknown as Record<string, unknown>, v as unknown as Record<string, unknown>);
+    if (!Object.keys(patch).length) return s.notify(t('set.noChanges'));
     try {
-      await s.api.patch('/settings', v);
+      await s.api.patch('/settings', patch);
+      setBase(v);
       s.notify(t('common.saved'));
     } catch (err) {
       s.notify(errorText(err), 'danger');
     }
   };
   const ci = (pid: string) => v.ciFallback[pid] ?? { enabled: true, dailyLimit: 20 };
+  const { health, reviewSchedule, spotCheck, brief } = v;
   return (
     <>
       <div className="mx-page-head"><h1 className="mx-page-title">{t('set.title')}</h1><span className="mx-spacer" /><button type="button" className="mx-btn mx-btn-primary" onClick={save}>{t('set.save')}</button></div>
@@ -74,6 +114,50 @@ export function Settings() {
         <Num label={t('set.aiLimits.perRun')} value={v.aiLimits.perRun} min={1} onChange={(n) => set('aiLimits', { ...v.aiLimits, perRun: n })} />
         <Num label={t('set.aiLimits.perDay')} value={v.aiLimits.perDay} min={1} onChange={(n) => set('aiLimits', { ...v.aiLimits, perDay: n })} />
       </Group>
+      {health && (
+        <Group title={t('set.health')}>
+          {HEALTH_PARTS.map((k) => (
+            <Num key={k} label={t('set.health.weight', { part: t(`review.part.${k}`) })} value={health.weights[k]} max={1} step={0.05} onChange={(n) => set('health', { ...health, weights: { ...health.weights, [k]: n } })} />
+          ))}
+          <Num label={t('set.health.deleteBelow')} value={health.deleteBelow} max={100} onChange={(n) => set('health', { ...health, deleteBelow: n })} />
+          <Num label={t('set.health.reviewBelow')} value={health.reviewBelow} max={100} onChange={(n) => set('health', { ...health, reviewBelow: n })} />
+          <Num label={t('set.health.readHalfLifeDays')} value={health.readHalfLifeDays} min={1} onChange={(n) => set('health', { ...health, readHalfLifeDays: n })} />
+          <Num label={t('set.health.staleDays')} value={health.staleDays} min={1} onChange={(n) => set('health', { ...health, staleDays: n })} />
+        </Group>
+      )}
+      {reviewSchedule && (
+        <Group title={t('set.reviewSchedule')}>
+          <label className="mx-check"><Toggle checked={reviewSchedule.enabled} label={t('set.reviewSchedule.enabled')} onChange={(e) => set('reviewSchedule', { ...reviewSchedule, enabled: e })} />{t('set.reviewSchedule.enabled')}</label>
+          <Num label={t('set.reviewSchedule.hour')} value={reviewSchedule.hour} max={23} onChange={(n) => set('reviewSchedule', { ...reviewSchedule, hour: n })} />
+          <Num label={t('set.reviewSchedule.dailyQuota')} value={reviewSchedule.dailyQuota} onChange={(n) => set('reviewSchedule', { ...reviewSchedule, dailyQuota: n })} />
+          <Chips multi label={t('set.reviewSchedule.projects')} value={reviewSchedule.projectIds} onChange={(ids) => set('reviewSchedule', { ...reviewSchedule, projectIds: ids as string[] })}
+            options={s.projects.map((p) => ({ value: p.id, label: p.name }))} />
+        </Group>
+      )}
+      {spotCheck && (
+        <Group title={t('set.spotCheck')}>
+          {SPOT_ACTIONS.map((a) => (
+            <Num key={a} label={t('set.spotCheck.rate', { action: t(`spot.action.${a}`) })} value={spotCheck.rates[a]} max={1} step={0.05} onChange={(n) => set('spotCheck', { ...spotCheck, rates: { ...spotCheck.rates, [a]: n } })} />
+          ))}
+          <Num label={t('set.spotCheck.nearThreshold')} value={spotCheck.nearThreshold} max={100} onChange={(n) => set('spotCheck', { ...spotCheck, nearThreshold: n })} />
+          <Num label={t('set.spotCheck.popular')} value={spotCheck.popular} min={1} onChange={(n) => set('spotCheck', { ...spotCheck, popular: n })} />
+          <Num label={t('set.spotCheck.flips')} value={spotCheck.flips} min={1} onChange={(n) => set('spotCheck', { ...spotCheck, flips: n })} />
+          <Num label={t('set.spotCheck.pauseRate')} value={spotCheck.pauseRate} max={1} step={0.05} onChange={(n) => set('spotCheck', { ...spotCheck, pauseRate: n })} />
+          <Num label={t('set.spotCheck.minDecided')} value={spotCheck.minDecided} min={1} onChange={(n) => set('spotCheck', { ...spotCheck, minDecided: n })} />
+          <Num label={t('set.spotCheck.windowDays')} value={spotCheck.windowDays} min={1} onChange={(n) => set('spotCheck', { ...spotCheck, windowDays: n })} />
+        </Group>
+      )}
+      {brief && (
+        <Group title={t('set.brief')}>
+          <label className="mx-check"><Toggle checked={brief.enabled} label={t('set.brief.enabled')} onChange={(e) => set('brief', { ...brief, enabled: e })} />{t('set.brief.enabled')}</label>
+          <Field label={t('set.brief.weekday')}>
+            <select className="mx-select" aria-label={t('set.brief.weekday')} value={brief.weekday} onChange={(e) => set('brief', { ...brief, weekday: Number(e.target.value) })}>
+              {[1, 2, 3, 4, 5, 6, 0].map((d) => <option key={d} value={d}>{t(`weekday.${d}`)}</option>)}
+            </select>
+          </Field>
+          <Num label={t('set.brief.hour')} value={brief.hour} max={23} onChange={(n) => set('brief', { ...brief, hour: n })} />
+        </Group>
+      )}
     </>
   );
 }

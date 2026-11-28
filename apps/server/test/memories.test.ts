@@ -154,3 +154,15 @@ test('每次变更递增 change_seq', async () => {
   const seq2 = (s.db.query('select change_seq from memories where id = ?').get(m.id) as any).change_seq;
   expect(seq2).toBeGreaterThan(seq1);
 });
+
+test('版本快照：GET /memories/:id/versions/:version 返回该版本内容；不存在 → 404', async () => {
+  const { admin, p, actor } = await setup();
+  const m = insertMemory(s.db, newMemory(s, p.id), actor, new Date());
+  await admin.patch(`/memories/${m.id}`, { baseVersion: 1, patch: { summary: '第二版摘要' } });
+  const v1 = await admin.get(`/memories/${m.id}/versions/1`);
+  expect(v1.status).toBe(200);
+  expect(v1.body.version).toBe(1);
+  expect(v1.body.snapshot.summary).toBe(m.summary);
+  expect((await admin.get(`/memories/${m.id}/versions/2`)).body.snapshot.summary).toBe('第二版摘要');
+  expect((await admin.get(`/memories/${m.id}/versions/9`)).status).toBe(404);
+});

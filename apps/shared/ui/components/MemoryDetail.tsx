@@ -6,14 +6,17 @@ import { Badge, STATUS_TONE } from './Badge';
 import { EmptyState } from './EmptyState';
 import { Tabs } from './Tabs';
 
-export type DetailTab = 'body' | 'source' | 'versions' | 'thread' | 'reads' | 'social';
+export type DetailTab = 'body' | 'source' | 'versions' | 'thread' | 'reads' | 'social' | 'review';
 
 export interface MemoryExtras {
   authorName?: string;
   approverName?: string;
   typeName?: string;
   languageNames?: string[];
-  thread?: { id: Id; title: string; createdAt: string; status: string }[];
+  /** 问题线成员；likes 为这次经历自己的点赞数 */
+  thread?: { id: Id; title: string; createdAt: string; status: string; likes?: number }[];
+  /** 整条问题线累计点赞（同一个人只算一次） */
+  threadLikes?: number;
   versions?: { version: number; actor: { kind: string; memberId?: string; role?: string; name?: string }; createdAt: string }[];
   reads?: { memberName: string; at: string; reason?: string; kind?: string }[];
   feedback?: { useful: number; useless: number; wrong: number };
@@ -37,13 +40,15 @@ function Para({ text }: { text: string }) {
   return <p className="mx-pre">{text}</p>;
 }
 
-/** 记忆详情：正文（试错时间线）、来源与审查、版本、问题线、读取与反馈、点赞与收藏。 */
-export function MemoryDetail({ memory: m, extras = {}, actions, onTabChange, initialTab = 'body' }: {
+/** 记忆详情：正文（试错时间线）、来源与审查、版本、问题线、读取与反馈、点赞与收藏。
+ *  panels：按标签替换内容（如后台的版本对比与回滚）；提供 panels.review 时才显示"复审记录"标签。 */
+export function MemoryDetail({ memory: m, extras = {}, actions, onTabChange, initialTab = 'body', panels = {} }: {
   memory: Memory;
   extras?: MemoryExtras;
   actions?: ReactNode;
   onTabChange?(tab: DetailTab): void;
   initialTab?: DetailTab;
+  panels?: Partial<Record<DetailTab, ReactNode>>;
 }) {
   const t = useT();
   const [tab, setTab] = useState<DetailTab>(initialTab);
@@ -78,10 +83,12 @@ export function MemoryDetail({ memory: m, extras = {}, actions, onTabChange, ini
           { key: 'thread', label: t('detail.tab.thread'), count: extras.thread?.length },
           { key: 'reads', label: t('detail.tab.reads'), count: extras.reads?.length },
           { key: 'social', label: t('detail.tab.social'), count: extras.likes?.total },
+          ...(panels.review !== undefined ? [{ key: 'review' as const, label: t('detail.tab.review') }] : []),
         ]}
       />
 
       <div className="mx-detail-panel" role="tabpanel">
+        {panels[tab] !== undefined ? panels[tab] : <>
         {tab === 'body' && (
           <>
             {m.body.problem && <Section title={t('body.problem')}><Para text={m.body.problem} /></Section>}
@@ -132,14 +139,22 @@ export function MemoryDetail({ memory: m, extras = {}, actions, onTabChange, ini
         ) : <EmptyState title={t('detail.noVersions')} />)}
 
         {tab === 'thread' && (extras.thread?.length ? (
-          <ol className="mx-timeline">
-            {extras.thread.map((x) => (
-              <li key={x.id} className={`mx-timeline-node${x.id === m.id ? ' is-root' : ''}`}>
-                <span className="mx-timeline-dot" aria-hidden="true" />
-                <div className="mx-timeline-body"><span className="mx-muted">{fmt(x.createdAt)}</span><p>{x.title}</p></div>
-              </li>
-            ))}
-          </ol>
+          <>
+            {extras.threadLikes !== undefined && <div className="mx-feedback"><span className="mx-fb mx-tone-primary">{t('detail.threadLikes', { n: extras.threadLikes })}</span></div>}
+            <ol className="mx-timeline mx-thread">
+              {[...extras.thread].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((x) => (
+                <li key={x.id} className={`mx-timeline-node${x.id === m.id ? ' is-root' : ''}`}>
+                  <span className="mx-timeline-dot" aria-hidden="true" />
+                  <div className="mx-timeline-body">
+                    <span className="mx-muted">{fmt(x.createdAt)}</span>
+                    {x.status && x.status !== 'active' && <Badge tone={STATUS_TONE[x.status]}>{t(`status.${x.status}`)}</Badge>}
+                    {x.likes !== undefined && <span className="mx-meta-num" title={t('detail.likes')}>▲ {x.likes}</span>}
+                    <p>{x.title}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </>
         ) : <EmptyState title={t('detail.noThread')} />)}
 
         {tab === 'reads' && (
@@ -170,6 +185,7 @@ export function MemoryDetail({ memory: m, extras = {}, actions, onTabChange, ini
             ) : <EmptyState title={t('detail.noLikes')} />}
           </>
         )}
+        </>}
       </div>
     </article>
   );

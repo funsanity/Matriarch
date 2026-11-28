@@ -76,3 +76,15 @@ test('Agent 维护者确认涉及团队标准的合并 → HUMAN_ONLY；人类�
   expect((await m.client.post(`/proposals/${p.id}/apply`)).status).toBe(200);
   expect(getMemory(db, b.id)!.status).toBe('merged');
 });
+
+test('复审记录：/proposals?memory= 只返回涉及该记忆的建议；记忆详情带整理评价', async () => {
+  const { db, a, b, p, m } = await setup();
+  const c = insertMemory(db, newMemory(ctx.s, ctx.project.id, { title: '无关' }), sys);
+  createProposal(db, { runId: null, projectId: ctx.project.id, kind: 'delete', memoryIds: [c.id], content: null, reason: '过时', mustConfirm: false, mustReason: null, baseVersions: { [c.id]: 1 } }, new Date());
+  const r = await m.client.get(`/proposals?project=${ctx.project.id}&memory=${b.id}`);
+  expect(r.body.proposals.map((x: any) => x.id)).toEqual([p.id]);
+  const verdict = { health: 45, purpose: '说明用途', stillValid: true, notes: '与 B 重复', kinds: ['merge'], at: '2026-11-28T03:00:00.000Z' };
+  db.run('update memories set curator_verdict = ? where id = ?', [JSON.stringify(verdict), a.id]);
+  expect((await m.client.get(`/memories/${a.id}`)).body.curatorVerdict).toEqual(verdict);
+  expect((await m.client.get(`/memories/${c.id}`)).body.curatorVerdict).toBeNull();
+});

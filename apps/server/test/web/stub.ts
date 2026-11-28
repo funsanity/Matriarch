@@ -1,3 +1,4 @@
+import { act } from '@testing-library/react';
 import type { Memory } from '@matriarch/shared/types';
 import type { Api } from '../../web/api';
 
@@ -14,6 +15,7 @@ export interface Opts { kind?: 'human' | 'agent'; defaultPassword?: boolean; aiP
 /** 桩 API：按 "METHOD /path"（不含查询串）返回固定数据，并记录所有调用。 */
 export function stubApi(o: Opts = {}, extra: Record<string, unknown> = {}) {
   const calls: string[] = [];
+  const requests: { method: string; path: string; body: unknown }[] = [];
   const me = { id: 'U1', name: 'admin', kind: o.kind ?? 'human', ownerId: o.kind === 'agent' ? 'H1' : null, isAdmin: true, disabled: false, gitEmails: [], isDefaultAgent: false, usingDefaultPassword: !!o.defaultPassword };
   const data: Record<string, unknown> = {
     'GET /me': { member: me, roles: [{ projectId: 'P1', code: 'game', name: '游戏', role: 'admin' }], ownedAgents: [] },
@@ -36,6 +38,7 @@ export function stubApi(o: Opts = {}, extra: Record<string, unknown> = {}) {
   };
   const call = async (method: string, path: string, body?: unknown) => {
     calls.push(`${method} ${path}`);
+    requests.push({ method, path, body });
     const key = `${method} ${path.split('?')[0]}`;
     if (key in data) {
       const v = data[key];
@@ -51,6 +54,20 @@ export function stubApi(o: Opts = {}, extra: Record<string, unknown> = {}) {
     patch: (p, b) => call('PATCH', p, b) as any,
     del: (p) => call('DELETE', p) as any,
   };
-  return { api, calls };
+  /** 最后一次匹配「METHOD /path」（不含查询串）的请求体 */
+  const bodyOf = (key: string) => [...requests].reverse().find((r) => `${r.method} ${r.path.split('?')[0]}` === key)?.body;
+  return { api, calls, requests, bodyOf };
 }
 
+
+/** 给文本 / 数字输入框赋值并触发 React onChange。
+ *  react-dom 在导入时检测 DOM（早于 setupDom 注册 happy-dom），于是对文本框退回旧版 IE 事件路径，
+ *  fireEvent.change / input 都触发不了 onChange；这里写入原生值后直接调用 React 挂在元素上的 onChange。 */
+export function typeInto(el: HTMLElement, value: string): void {
+  let proto = Object.getPrototypeOf(el);
+  while (proto && !Object.getOwnPropertyDescriptor(proto, 'value')) proto = Object.getPrototypeOf(proto);
+  Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
+  const key = Object.keys(el).find((k) => k.startsWith('__reactProps$'));
+  const props = key ? (el as unknown as Record<string, { onChange?(e: unknown): void }>)[key] : undefined;
+  act(() => props?.onChange?.({ target: el, currentTarget: el }));
+}

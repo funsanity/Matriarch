@@ -123,3 +123,31 @@
 .mx-modal { width: min(440px, 100%); background: var(--mx-surface); border: 1px solid var(--mx-border); border-radius: 14px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25); padding: 20px; display: flex; flex-direction: column; gap: 14px; }
 .mx-modal-title { margin: 0; font-size: 16px; }
 .mx-modal-foot { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* 二期：整理建议 */
+.mx-proposal { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.mx-proposal-mems { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.mx-proposal-content { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: var(--mx-radius-sm); background: var(--mx-surface-2); border: 1px solid var(--mx-border); }
+.mx-proposal-content p { margin: 0; color: var(--mx-text-2); }
+
+/* 二期：抽查卡片、前后对比、AI 角色状态 */
+.mx-spot { display: flex; flex-direction: column; gap: 10px; }
+.mx-spot-decision { margin: 0; font-size: 18px; }
+.mx-spot-mems { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.mx-spot-actions { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mx-spot-actions .mx-input { max-width: 260px; }
+.mx-diff th[scope="row"] { color: var(--mx-text-2); font-weight: 600; vertical-align: top; }
+.mx-diff td { vertical-align: top; }
+.mx-diff-old { background: var(--mx-danger-soft); }
+.mx-diff-new { background: var(--mx-success-soft); }
+.mx-role-list li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mx-role-spots { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; }
+@media (max-width: 640px) { .mx-spot-actions .mx-input { max-width: none; flex: 1 1 100%; } }
+
+/* 二期：对整理 AI 说、简报 */
+.mx-cmd-log { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; }
+.mx-cmd { display: flex; flex-direction: column; gap: 8px; }
+.mx-cmd-reply { padding: 10px 12px; border-left: 3px solid var(--mx-primary); background: var(--mx-primary-soft); border-radius: var(--mx-radius-sm); }
+.mx-cmd-reply p { margin: 4px 0 0; }
+.mx-cmd-input { position: sticky; bottom: 0; display: flex; flex-direction: column; gap: 8px; }
+.mx-brief { display: flex; flex-direction: column; gap: 12px; }

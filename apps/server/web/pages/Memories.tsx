@@ -1,16 +1,53 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Memory, MemoryBody, MemoryStatus, SourceKind } from '@matriarch/shared/types';
-import { Chips, ConfirmButton, EmptyState, MemoryCard, MemoryDetail, useT, type DetailTab, type MemoryExtras } from '@matriarch/shared/ui';
+import { Badge, Chips, ConfirmButton, EmptyState, healthTone, MemoryCard, MemoryDetail, useT, type DetailTab, type MemoryExtras } from '@matriarch/shared/ui';
 import { HttpError, qs } from '../api';
 import { errorText, useSession } from '../app';
 import { useRoute } from '../router';
+import { fmtTime, ProposalCard, type ProposalView } from '../proposals';
+import { VersionsPanel } from '../versions';
 
 const STATUSES: MemoryStatus[] = ['active', 'pending', 'expired', 'merged'];
 const SOURCES: SourceKind[] = ['agent', 'web', 'cli', 'ci', 'import'];
 const BODY_KEYS: (keyof MemoryBody)[] = ['problem', 'cause', 'attempts', 'solution', 'verification', 'limits'];
 const UNDOABLE = new Set(['approve', 'auto-activate', 'delete', 'reject']);
 
-interface DetailData { memory: Memory; thread: MemoryExtras['thread']; likes: MemoryExtras['likes']; feedback: MemoryExtras['feedback']; favorite: boolean }
+interface CuratorVerdict { health?: number; purpose?: string; stillValid?: boolean; notes?: string; kinds?: string[]; at?: string }
+interface DetailData { memory: Memory; thread: MemoryExtras['thread']; threadLikes?: number; likes: MemoryExtras['likes']; feedback: MemoryExtras['feedback']; favorite: boolean; curatorVerdict?: CuratorVerdict | null }
+
+/** 复审记录：整理 AI 的最近评价、健康分构成、涉及这条记忆的建议历史。 */
+function ReviewLog({ memory: m, verdict, proposals }: { memory: Memory; verdict: CuratorVerdict | null | undefined; proposals: ProposalView[] | null }) {
+  const t = useT();
+  return (
+    <>
+      <section className="mx-section">
+        <h5>{t('review.verdict')}</h5>
+        {typeof m.health === 'number' && (
+          <div className="mx-feedback">
+            <Badge tone={healthTone(m.health)}>{t('review.health')} {m.health}</Badge>
+            {m.healthParts && (['review', 'usage', 'evidence', 'freshness'] as const).map((k) => (
+              <span key={k} className="mx-fb mx-tone-neutral">{t(`review.part.${k}`)} <b>{m.healthParts![k]}</b></span>
+            ))}
+          </div>
+        )}
+        {verdict ? (
+          <dl className="mx-kv">
+            {verdict.purpose && <><dt>{t('review.purpose')}</dt><dd>{verdict.purpose}</dd></>}
+            {verdict.stillValid !== undefined && <><dt>{t('review.stillValid')}</dt><dd>{verdict.stillValid ? t('common.yes') : t('common.no')}</dd></>}
+            {verdict.notes && <><dt>{t('review.notes')}</dt><dd>{verdict.notes}</dd></>}
+            {(verdict.at ?? m.reviewedAt) && <><dt>{t('review.reviewedAt')}</dt><dd>{fmtTime((verdict.at ?? m.reviewedAt)!)}</dd></>}
+          </dl>
+        ) : <p className="mx-muted">{t('review.noVerdict')}</p>}
+      </section>
+      <section className="mx-section">
+        <h5>{t('review.history')}</h5>
+        {proposals === null ? <p className="mx-muted">{t('common.loading')}</p>
+          : proposals.length === 0 ? <p className="mx-muted">{t('review.noHistory')}</p>
+          : proposals.map((p) => <ProposalCard key={p.id} p={p} />)}
+      </section>
+    </>
+  );
+}
 
 function EditForm({ memory, onSaved, onCancel }: { memory: Memory; onSaved(m: Memory): void; onCancel(): void }) {
   const s = useSession();
@@ -54,12 +91,15 @@ function Detail({ id, onChanged }: { id: string; onChanged(): void }) {
   const [extras, setExtras] = useState<Partial<MemoryExtras>>({});
   const [undoEntry, setUndoEntry] = useState<{ id: string; action: string } | null>(null);
   const [editing, setEditing] = useState(false);
+  const [history, setHistory] = useState<ProposalView[] | null>(null);
+  const { navigate } = useRoute();
 
   const load = useCallback(async () => {
     try {
       const d = await s.api.get<DetailData>(`/memories/${id}`);
       setData(d);
       setExtras({});
+      setHistory(null);
       if (s.can('admin.settings')) {
         const a = await s.api.get<{ entries: { id: string; action: string; undoneAt: string | null }[] }>(`/audit${qs({ target: id, limit: 10 })}`).catch(() => ({ entries: [] }));
         const e = a.entries.find((x) => UNDOABLE.has(x.action) && !x.undoneAt);
@@ -77,6 +117,10 @@ function Detail({ id, onChanged }: { id: string; onChanged(): void }) {
   }, [load]);
 
   const onTab = async (tab: DetailTab) => {
+    if (tab === 'review' && history === null && data) {
+      const r = await s.api.get<{ proposals: ProposalView[] }>(`/proposals${qs({ project: data.memory.projectId, memory: id })}`).catch(() => ({ proposals: [] }));
+      setHistory(r.proposals);
+    }
     if (tab === 'versions' && !extras.versions) {
       const r = await s.api.get(`/memories/${id}/versions`).catch(() => ({ versions: [] }));
       setExtras((x) => ({ ...x, versions: r.versions }));
@@ -121,6 +165,7 @@ function Detail({ id, onChanged }: { id: string; onChanged(): void }) {
           {data.favorite ? `★ ${t('mem.unfavorite')}` : `☆ ${t('mem.favorite')}`}
         </button>
       )}
+      {m.status === 'active' && s.can('event.resolve', m.projectId) && <button type="button" className="mx-btn" onClick={() => navigate(`/reviews${qs({ ids: m.id })}`)}>{t('mem.reviewNow')}</button>}
       {undoEntry && <button type="button" className="mx-btn" onClick={() => act(() => s.api.post(`/memories/${m.id}/undo/${undoEntry.id}`))}>{t('mem.undo')}（{undoEntry.action}）</button>}
       <span className="mx-spacer" />
       {m.status === 'recycled'
@@ -134,11 +179,16 @@ function Detail({ id, onChanged }: { id: string; onChanged(): void }) {
       memory={m}
       actions={actions}
       onTabChange={onTab}
+      panels={{
+        versions: <VersionsPanel memory={m} versions={extras.versions} onRolledBack={() => { load(); onChanged(); }} />,
+        ...(s.can('event.resolve', m.projectId) ? { review: <ReviewLog memory={m} verdict={data.curatorVerdict} proposals={history} /> } : {}),
+      }}
       extras={{
         ...extras,
         typeName,
         languageNames: m.languageIds.map((l) => s.languages.find((x) => x.id === l)?.name ?? l),
         thread: data.thread,
+        threadLikes: data.threadLikes,
         likes: data.likes,
         feedback: data.feedback,
         favorite: data.favorite,
@@ -158,6 +208,7 @@ export function Memories() {
   const [status, setStatus] = useState<MemoryStatus>('active');
   const [languageId, setLanguageId] = useState('');
   const [source, setSource] = useState('');
+  const [sort, setSort] = useState<'updated' | 'health'>('updated');
   const [list, setList] = useState<Memory[] | null>(null);
   const [all, setAll] = useState<Memory[]>([]);
   const [reload, setReload] = useState(0);
@@ -171,10 +222,10 @@ export function Memories() {
           const page = await s.api.get<{ memories: Memory[] }>(`/memories${qs({ ...base, status })}`);
           return page.memories.filter((m) => ids.has(m.id));
         })
-      : s.api.get<{ memories: Memory[] }>(`/memories${qs({ ...base, status, type: typeId, language: languageId })}`).then((r) => r.memories);
+      : s.api.get<{ memories: Memory[] }>(`/memories${qs({ ...base, status, type: typeId, language: languageId, sort: sort === 'health' ? 'health' : '' })}`).then((r) => r.memories);
     listReq.then(setList).catch((e) => { s.notify(errorText(e), 'danger'); setList([]); });
     s.api.get<{ memories: Memory[] }>(`/memories${qs({ ...base, status })}`).then((r) => setAll(r.memories)).catch(() => setAll([]));
-  }, [s.projectId, status, typeId, languageId, q, reload]);
+  }, [s.projectId, status, typeId, languageId, q, sort, reload]);
 
   const shown = useMemo(() => (list ?? []).filter((m) => !source || m.source.kind === source), [list, source]);
   const typeCounts = useMemo(() => {
@@ -206,6 +257,7 @@ export function Memories() {
       <div className="mx-panel mx-filters">
         <Chips label={t('mem.status')} value={status} onChange={(v) => setStatus(v as MemoryStatus)} options={STATUSES.map((x) => ({ value: x, label: t(`status.${x}`) }))} />
         <Chips label={t('mem.language')} value={languageId} onChange={(v) => setLanguageId(v as string)} options={[{ value: '', label: t('common.all') }, ...s.languages.map((l) => ({ value: l.id, label: l.name }))]} />
+        <Chips label={t('mem.sort')} value={sort} onChange={(v) => setSort(v as 'updated' | 'health')} options={[{ value: 'updated', label: t('mem.sort.updated') }, { value: 'health', label: t('mem.sort.health') }]} />
         <Chips label={t('mem.source')} value={source} onChange={(v) => setSource(v as string)} options={[{ value: '', label: t('common.all') }, ...SOURCES.map((x) => ({ value: x, label: t(`source.${x}`) }))]} />
       </div>
       <div className="mx-grid-2">
