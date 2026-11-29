@@ -13,6 +13,7 @@ interface Settings {
   ciFallback: Record<string, { enabled: boolean; dailyLimit: number }>;
   captureDailyLimit: number;
   readLogRetentionDays: number;
+  recycleRetentionDays?: number;
   pollSeconds: number;
   aiLimits: { perRun: number; perDay: number };
   // 二期（旧服务端可能没有）
@@ -108,6 +109,7 @@ export function Settings() {
       </Group>
       <Group title={t('set.retention')}>
         <Num label={t('set.readLogRetentionDays')} value={v.readLogRetentionDays} min={1} onChange={(n) => set('readLogRetentionDays', n)} />
+        {v.recycleRetentionDays !== undefined && <Num label={t('set.recycleRetentionDays')} value={v.recycleRetentionDays} min={0} onChange={(n) => set('recycleRetentionDays', n)} />}
       </Group>
       <Group title={t('set.poll')}>
         <Num label={t('set.pollSeconds')} value={v.pollSeconds} min={1} onChange={(n) => set('pollSeconds', n)} />

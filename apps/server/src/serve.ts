@@ -6,7 +6,7 @@ import { createApp, mirrorDepsOf, type AppDeps } from './app';
 import { loadServerConfig, readServerJson, type ServerJson } from './config';
 import { openDb } from './db/index';
 import { seed } from './db/seed';
-import { expireDue } from './memories/store';
+import { expireDue, purgeExpiredRecycled } from './memories/store';
 import { dbModelRegistry } from './models/registry';
 import { purgeExpiredDrafts } from './pipeline/generate';
 import { tickBrief } from './curator/brief';
@@ -131,6 +131,8 @@ export async function serve(opts: ServeOptions = {}): Promise<void> {
   const hourly = () => {
     expireDue(db);
     purgeOldReads(db, getSettings(db).readLogRetentionDays);
+    const recycled = purgeExpiredRecycled(db, getSettings(db).recycleRetentionDays);
+    if (recycled > 0) console.log(`[回收站] 已彻底删除 ${recycled} 条超过保留期的记忆`);
     purgeExpiredDrafts(db, new Date());
     recomputeHealth(db);
     tickScheduler(deps).catch((err) => console.error('scheduled review failed', err));

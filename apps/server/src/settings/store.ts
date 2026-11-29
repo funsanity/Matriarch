@@ -9,6 +9,8 @@ export interface Settings {
   ciFallback: Record<Id, { enabled: boolean; dailyLimit: number }>;
   captureDailyLimit: number;
   readLogRetentionDays: number;
+  /** 回收站里的记忆超过这么多天自动彻底删除；0 表示不自动删除 */
+  recycleRetentionDays: number;
   pollSeconds: number;
   aiPaused: boolean;
   aiLimits: { perRun: number; perDay: number };
@@ -46,6 +48,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ciFallback: {},
   captureDailyLimit: 20,
   readLogRetentionDays: 90,
+  recycleRetentionDays: 15,
   pollSeconds: 30,
   aiPaused: false,
   aiLimits: { perRun: 50, perDay: 200 },
@@ -85,6 +88,7 @@ export const SettingsPatch = z
     ciFallback: z.record(z.object({ enabled: z.boolean(), dailyLimit: z.number().int().min(0) })),
     captureDailyLimit: z.number().int().min(0),
     readLogRetentionDays: pos,
+    recycleRetentionDays: z.number().int().min(0).max(3650),
     pollSeconds: pos.max(3600),
     aiLimits: z.object({ perRun: pos, perDay: pos }).partial().strict(),
     health: z

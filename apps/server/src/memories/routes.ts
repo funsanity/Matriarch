@@ -14,6 +14,7 @@ import { projectRoleOf } from '../members/repo';
 import { getType } from '../catalog/types';
 import { httpError } from '../http/errors';
 import { guardAgentWrite } from '../settings/ai-guard';
+import { getSettings } from '../settings/store';
 import { favoriteIdsFor, feedbackCounts } from '../social/counts';
 import { likeStats } from '../social/likes';
 import { validateRule } from '../rules/validate';
@@ -236,6 +237,14 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
     const visible = rows.filter((r) => {
       try { assertCan(c, me, 'memory.delete', r.project_id); return true; } catch { return false; }
     });
-    return c.json({ memories: visible.map((r) => ({ id: r.id, projectId: r.project_id, title: r.title, deletedAt: r.deleted_at })) });
+    // 自动删除时间：单条删除的记忆按保留天数计算；随项目删除的跟随项目，不单独清理（null）
+    const retentionDays = getSettings(db).recycleRetentionDays;
+    const deletedProjects = new Set((db.query('select id from projects where deleted_at is not null').all() as any[]).map((p) => p.id));
+    const autoPurgeAt = (r: any) =>
+      retentionDays > 0 && r.deleted_at && !deletedProjects.has(r.project_id) ? new Date(Date.parse(r.deleted_at) + retentionDays * 86400_000).toISOString() : null;
+    return c.json({
+      retentionDays,
+      memories: visible.map((r) => ({ id: r.id, projectId: r.project_id, title: r.title, deletedAt: r.deleted_at, autoPurgeAt: autoPurgeAt(r) })),
+    });
   });
 }

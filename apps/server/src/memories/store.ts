@@ -253,17 +253,36 @@ export function listMemories(db: Database, f: MemoryFilter): { memories: Memory[
   return { memories: rows.map(memoryFromRow), total };
 }
 
+function deleteForever(db: Database, ids: Id[]): void {
+  db.transaction(() => {
+    for (const id of ids) {
+      for (const t of ['memory_versions', 'memory_fts']) db.run(`delete from ${t} where memory_id = ?`, [id]);
+      for (const t of ['likes', 'favorites', 'feedback']) db.run(`delete from ${t} where memory_id = ?`, [id]);
+      db.run('delete from memories where id = ?', [id]);
+    }
+  })();
+}
+
 /** 彻底删除回收站中的记忆（仅人类）。 */
 export function purgeRecycled(db: Database, projectId?: Id): number {
   const rows = (projectId
     ? db.query("select id from memories where status = 'recycled' and project_id = ?").all(projectId)
     : db.query("select id from memories where status = 'recycled'").all()) as any[];
-  db.transaction(() => {
-    for (const r of rows) {
-      for (const t of ['memory_versions', 'memory_fts']) db.run(`delete from ${t} where memory_id = ?`, [r.id]);
-      for (const t of ['likes', 'favorites', 'feedback']) db.run(`delete from ${t} where memory_id = ?`, [r.id]);
-      db.run('delete from memories where id = ?', [r.id]);
-    }
-  })();
+  deleteForever(db, rows.map((r) => r.id));
+  return rows.length;
+}
+
+/**
+ * 自动清理：彻底删除在回收站里超过 retentionDays 天的记忆；0 表示不自动删除。
+ * 所在项目已删除的记忆跟随项目（项目可整体恢复），不单独清理。返回删除条数。
+ */
+export function purgeExpiredRecycled(db: Database, retentionDays: number, now: Date = new Date()): number {
+  if (retentionDays <= 0) return 0;
+  const cutoff = new Date(now.getTime() - retentionDays * 86400_000).toISOString();
+  const rows = db.query(
+    `select m.id from memories m join projects p on p.id = m.project_id
+     where m.status = 'recycled' and m.deleted_at is not null and m.deleted_at < ? and p.deleted_at is null`,
+  ).all(cutoff) as any[];
+  deleteForever(db, rows.map((r) => r.id));
   return rows.length;
 }
