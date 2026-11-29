@@ -190,8 +190,8 @@ test('doctor：逐项 ✓/⚠/✗，没有 ✗ 返回 0；未配置时 ✗ 返�
   expect(r.code).toBe(0);
   expect(r.out).toContain('✓');
   expect(r.out).toContain('claude');
-  // 旧服务端没有 /install-info：只提示，不算失败
-  expect(r.out).toMatch(/⚠.*版本/);
+  // 服务端提供 /install-info：版本一致
+  expect(r.out).toMatch(/✓ 服务端版本：.*一致/);
   // 已安装但不在当前 PATH
   expect(r.out).toContain('新开一个终端');
 });
