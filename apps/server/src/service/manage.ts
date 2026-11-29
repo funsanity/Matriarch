@@ -2,12 +2,12 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { VERSION } from '@matriarch/shared/version';
 import { isValidPort, loadServerConfig, writeServerJson, type ServerJson } from '../config';
-import { backendFor, commandPath, locate, NOT_INSTALLED, portOf, specFor, yes, type CliDeps, type Installation } from './common';
+import { backendFor, commandPath, dataDirProblem, locate, NOT_INSTALLED, portOf, specFor, yes, type CliDeps, type Installation } from './common';
 import { formatChecks, runChecks } from './doctor';
 import { normalizeUrl } from './install';
 import { modelEndpoints } from './model';
 import * as p from 'node:path';
-import { layout } from './paths';
+import { isMatriarchDataDir, layout, OWNED_FILES } from './paths';
 import { ServiceError } from './types';
 
 /**
@@ -214,6 +214,11 @@ export async function cmdConfig(deps: CliDeps, args: string[], prefix?: string):
     cfg.publicUrl = u;
   } else {
     const dir = p.resolve(value);
+    const problem = dataDirProblem(deps, dir);
+    if (problem) {
+      deps.err(problem);
+      return 2;
+    }
     mkdirSync(dir, { recursive: true });
     cfg.dataDir = dir;
     deps.out(`⚠ 原数据目录 ${eff.dataDir} 未移动；如需保留数据，请先停止服务并把其中内容复制到 ${dir}`);
@@ -297,9 +302,13 @@ export async function cmdUninstall(deps: CliDeps, flags: { purge?: boolean; yes?
   const inst = need(deps, flags.prefix, true);
   if (!inst) return 1;
   const L = layout(deps.os, inst.prefix);
-  const dataDir = loadServerConfig({}, inst.cfg).dataDir;
+  const dataDir = p.resolve(loadServerConfig({}, inst.cfg).dataDir);
   if (flags.purge && dangerous(deps, dataDir)) {
     deps.err(`拒绝删除数据目录 ${dataDir}（路径过于宽泛）；请手动处理`);
+    return 1;
+  }
+  if (flags.purge && !isMatriarchDataDir(dataDir)) {
+    deps.err(`拒绝删除数据目录 ${dataDir}：其中没有 matriarch.sqlite 且有其他内容，看起来不是 Matriarch 的数据目录。请手动处理，或不带 --purge 卸载`);
     return 1;
   }
   if (!flags.yes) {
@@ -332,9 +341,29 @@ export async function cmdUninstall(deps: CliDeps, flags: { purge?: boolean; yes?
       manual.push(path);
     }
   };
-  for (const f of [L.exe, L.onnxruntime, L.clients, L.logs]) remove(f);
+  /** 只删除目录里属于 Matriarch 的条目，目录空了再删目录本身；返回保留下来的其他条目。 */
+  const list = (dir: string): string[] => {
+    try {
+      return readdirSync(dir);
+    } catch {
+      return [];
+    }
+  };
+  const removeOwned = (dir: string, owned: RegExp): string[] => {
+    if (!existsSync(dir)) return [];
+    for (const n of list(dir)) if (owned.test(n) || n === '.DS_Store') remove(p.join(dir, n));
+    const left = list(dir).map((n) => p.join(dir, n));
+    if (left.length === 0) remove(dir);
+    return left.filter((f) => !manual.includes(f));
+  };
+  remove(L.exe);
+  const kept = [
+    ...removeOwned(L.onnxruntime, OWNED_FILES.onnxruntime),
+    ...removeOwned(L.clients, OWNED_FILES.clients),
+    ...removeOwned(L.logs, OWNED_FILES.logs),
+  ];
   if (flags.purge) {
-    remove(dataDir);
+    kept.push(...removeOwned(dataDir, OWNED_FILES.data));
     remove(L.config);
     try {
       if (existsSync(inst.prefix) && readdirSync(inst.prefix).length === 0) rmSync(inst.prefix, { recursive: true });
@@ -347,6 +376,7 @@ export async function cmdUninstall(deps: CliDeps, flags: { purge?: boolean; yes?
     deps.out(`  已保留：数据目录 ${dataDir}、配置 ${L.config}（重新安装到同一目录会沿用）`);
     deps.out(`  彻底删除：${deps.os === 'win32' ? `Remove-Item -Recurse -Force "${inst.prefix}"` : `rm -rf "${inst.prefix}"`}${dataDir.startsWith(inst.prefix) ? '' : ` "${dataDir}"`}`);
   }
+  if (kept.length) deps.out(`  以下文件不是 Matriarch 创建的，已保留：${kept.join('、')}`);
   if (manual.length) deps.out(`⚠ 以下文件正在使用、无法删除，请稍后手动删除：${manual.join('、')}`);
   return 0;
 }

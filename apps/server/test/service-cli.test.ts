@@ -343,6 +343,166 @@ describe('install', () => {
     expect(h.text()).toContain('已有安装');
   });
 
+  test('重新安装：问答中途取消（无效输入 / Ctrl-C）不会停止正在运行的旧服务', async () => {
+    const h = await installed();
+    h.busy.add(8741); // 旧服务占着端口
+    h.answers.push('abc', 'abc', 'abc', 'abc', 'abc');
+    expect(await h.cli('install', '--prefix', h.prefix)).toBe(1);
+    expect(h.text()).toContain('安装已取消');
+    expect(h.svc.calls).toEqual([]);
+    expect(h.svc.state.running).toBe(true);
+    // Ctrl-C：prompt 被中断
+    h.deps.prompt = async () => {
+      throw new Error('SIGINT');
+    };
+    expect(await h.cli('install', '--prefix', h.prefix)).toBe(1);
+    expect(h.text()).toContain('SIGINT');
+    expect(h.svc.calls).toEqual([]);
+    expect(h.svc.state.running).toBe(true);
+  });
+
+  test('重新安装：环境检查失败时不停止旧服务', async () => {
+    if (process.getuid?.() === 0) return;
+    const h = await installed();
+    h.busy.add(8741);
+    const ro = join(h.root, 'ro');
+    mkdirSync(ro);
+    chmodSync(ro, 0o500);
+    try {
+      expect(await h.cli('install', '--prefix', h.prefix, '--yes', '--data', join(ro, 'data'))).toBe(1);
+      expect(h.text()).toContain('✗ 数据目录');
+      expect(h.svc.calls).toEqual([]);
+      expect(h.svc.state.running).toBe(true);
+    } finally {
+      chmodSync(ro, 0o700);
+    }
+  });
+
+  test('重新安装：停止旧服务之后失败（注册失败 / 新服务无响应）→ 恢复原配置并重新启动原服务', async () => {
+    for (const fail of ['register', 'unhealthy'] as const) {
+      const h = await installed({}, '--port', '9200');
+      h.busy.add(9200);
+      const origStop = h.svc.b.stop;
+      h.svc.b.stop = (s) => {
+        origStop(s);
+        h.busy.delete(9200);
+      };
+      const before = readFileSync(join(h.prefix, 'server.json'), 'utf8');
+      const origRegister = h.svc.b.register;
+      if (fail === 'register') {
+        let first = true;
+        h.svc.b.register = (s) => {
+          if (first) {
+            first = false;
+            h.svc.calls.push('register!');
+            throw new ServiceError('注册失败（测试）');
+          }
+          return origRegister(s);
+        };
+      } else {
+        let first = true;
+        h.deps.waitHealthy = async () => {
+          const r = !first;
+          first = false;
+          return r;
+        };
+      }
+      expect(await h.cli('install', '--prefix', h.prefix, '--yes', '--port', '9300')).toBe(1);
+      expect(readFileSync(join(h.prefix, 'server.json'), 'utf8')).toBe(before);
+      expect(h.svc.state.running).toBe(true);
+      expect(h.svc.state.spec!.program).toContain(join(h.prefix, 'server.json'));
+      expect(h.svc.calls[0]).toBe('stop');
+      expect(h.svc.calls.at(-1)).toBe('start');
+      expect(h.text()).toContain('已恢复原配置并重新启动原服务');
+    }
+  });
+
+  test('重新安装 --yes：原端口被其他程序占用 → 失败并说明，不自动换端口、不改访问地址、不停服务', async () => {
+    const h = await installed();
+    h.svc.state.running = false; // 旧服务没在运行，端口被别的程序占了
+    h.busy.add(8741);
+    const before = readFileSync(join(h.prefix, 'server.json'), 'utf8');
+    expect(await h.cli('install', '--prefix', h.prefix, '--yes')).toBe(1);
+    expect(readFileSync(join(h.prefix, 'server.json'), 'utf8')).toBe(before);
+    const t = h.text();
+    expect(t).toContain('端口 8741');
+    expect(t).toContain('其他程序占用');
+    expect(t).toContain('--port');
+    expect(t).not.toContain('建议使用 8742');
+    expect(h.svc.calls).toEqual([]);
+  });
+
+  test('重新安装（问答）：原端口被其他程序占用时默认值仍是原端口，回车会重新检查，可改填新端口', async () => {
+    const h = await installed();
+    h.svc.state.running = false;
+    h.busy.add(8741);
+    h.answers.push('', '9400', '', '');
+    expect(await h.cli('install', '--prefix', h.prefix)).toBe(0);
+    expect(h.prompts[0]).toContain('[8741]');
+    expect(h.text()).toContain('其他程序占用');
+    expect(readServerJson(join(h.prefix, 'server.json')).port).toBe(9400);
+  });
+
+  test('重新安装：端口被自己正在运行的旧服务占用 → 沿用原端口（含显式 --port），停止发生在问答之后', async () => {
+    const h = await installed({}, '--port', '9200');
+    h.busy.add(9200);
+    const origStop = h.svc.b.stop;
+    h.svc.b.stop = (s) => {
+      expect(h.prompts.length).toBe(3); // 问答已完成
+      origStop(s);
+      h.busy.delete(9200);
+    };
+    h.answers.push('', '', '');
+    expect(await h.cli('install', '--prefix', h.prefix)).toBe(0);
+    expect(h.prompts[0]).toContain('[9200]');
+    expect(readServerJson(join(h.prefix, 'server.json')).port).toBe(9200);
+    h.busy.add(9200);
+    h.svc.calls.length = 0;
+    expect(await h.cli('install', '--prefix', h.prefix, '--yes', '--port', '9200')).toBe(0);
+    expect(h.svc.calls).toEqual(['stop', 'register', 'start']);
+  });
+
+  test('安装目录不能是主目录、文件系统根目录或含其他内容的目录（卸载会删除其中的 logs/clients/onnxruntime）', async () => {
+    const h = harness();
+    mkdirSync(h.deps.home, { recursive: true });
+    const foreign = join(h.root, 'stuff');
+    mkdirSync(foreign);
+    writeFileSync(join(foreign, 'notes.txt'), 'mine');
+    for (const prefix of [h.deps.home, '/', foreign]) {
+      h.out.length = 0;
+      expect(await h.cli('install', '--prefix', prefix, '--yes')).toBe(1);
+      expect(h.text()).toContain('安装目录');
+      expect(h.svc.calls).toEqual([]);
+      expect(existsSync(join(prefix, 'server.json'))).toBe(false);
+    }
+    expect(readFileSync(join(foreign, 'notes.txt'), 'utf8')).toBe('mine');
+    // 已存在的空目录可以
+    const empty = join(h.root, 'empty');
+    mkdirSync(empty);
+    expect(await h.cli('install', '--prefix', empty, '--yes')).toBe(0);
+  });
+
+  test('数据目录不能是已有的非 Matriarch 目录（否则 --system 的 chown -R、uninstall --purge 会波及无关文件）', async () => {
+    const h = harness({ isRoot: true, uid: 0, env: { PATH: '/usr/bin', SUDO_USER: 'alice', MATRIARCH_SERVICE_DIR: join(tmpRoot, 'svc-sys') } });
+    const srv = join(h.root, 'srv');
+    mkdirSync(srv);
+    writeFileSync(join(srv, 'other-app.conf'), 'x');
+    expect(await h.cli('install', '--prefix', h.prefix, '--yes', '--system', '--data', srv)).toBe(1);
+    expect(h.text()).toContain('数据目录');
+    expect(h.runs.some((c) => c[0] === 'chown')).toBe(false);
+    expect(h.svc.calls).toEqual([]);
+    // 空目录、已有 Matriarch 数据的目录可以，chown 交给运行用户
+    const empty = join(h.root, 'empty-data');
+    mkdirSync(empty);
+    expect(await h.cli('install', '--prefix', h.prefix, '--yes', '--system', '--data', empty)).toBe(0);
+    expect(h.runs).toContainEqual(['chown', '-R', 'alice', empty, join(h.prefix, 'logs')]);
+    const ours = join(h.root, 'old-data');
+    mkdirSync(ours);
+    writeFileSync(join(ours, 'matriarch.sqlite'), 'db');
+    writeFileSync(join(ours, 'backup-2026.sqlite'), 'db');
+    expect(await h.cli('install', '--prefix', h.prefix, '--yes', '--system', '--data', ours)).toBe(0);
+  });
+
   test('开发模式（bun 运行源码）：不复制可执行文件，服务用 bun 运行入口文件', async () => {
     const h = harness({ execPath: '/x/bun', devEntry: '/repo/apps/server/src/main.ts' });
     expect(await h.cli('install', '--prefix', h.prefix, '--yes')).toBe(0);
@@ -497,6 +657,19 @@ describe('管理命令', () => {
     expect(h.text()).toContain('原数据目录');
   });
 
+  test('config set dataDir：拒绝已有其他内容的目录、主目录（与 install --data 同一规则）', async () => {
+    const h = await installed();
+    const foreign = join(h.root, 'lib');
+    mkdirSync(foreign);
+    writeFileSync(join(foreign, 'dpkg.status'), 'x');
+    mkdirSync(h.deps.home, { recursive: true });
+    for (const dir of [foreign, h.deps.home]) {
+      expect(await h.cli('config', 'set', 'dataDir', dir, '--prefix', h.prefix)).toBe(2);
+      expect(h.text()).toContain('不能用作 Matriarch 的数据目录');
+    }
+    expect(readServerJson(join(h.prefix, 'server.json')).dataDir).toBe(join(h.prefix, 'data'));
+  });
+
   test('logs -n', async () => {
     const h = await installed();
     writeFileSync(join(h.prefix, 'logs', 'server.log'), 'a\nb\nc\nd\n');
@@ -552,6 +725,56 @@ describe('管理命令', () => {
     writeServerJson(cfgPath, { ...readServerJson(cfgPath), dataDir: h.deps.home });
     expect(await h.cli('uninstall', '--purge', '--yes', '--prefix', h.prefix)).toBe(1);
     expect(h.text()).toContain('拒绝删除');
+  });
+
+  test('uninstall --purge：数据目录不像 Matriarch 的（没有 matriarch.sqlite 且有其他内容）→ 拒绝，什么都不删', async () => {
+    const h = await installed();
+    const docs = join(h.root, 'alice', 'Documents');
+    mkdirSync(docs, { recursive: true });
+    writeFileSync(join(docs, 'thesis.docx'), 'important');
+    const cfgPath = join(h.prefix, 'server.json');
+    writeServerJson(cfgPath, { ...readServerJson(cfgPath), dataDir: docs });
+    expect(await h.cli('uninstall', '--purge', '--yes', '--prefix', h.prefix)).toBe(1);
+    expect(h.text()).toContain('拒绝删除');
+    expect(h.text()).toContain('matriarch.sqlite');
+    expect(readFileSync(join(docs, 'thesis.docx'), 'utf8')).toBe('important');
+    expect(existsSync(join(h.prefix, 'matriarch-server'))).toBe(true);
+    expect(h.svc.calls).toEqual([]);
+  });
+
+  test('uninstall --purge：只删除数据目录里 Matriarch 的条目，其他文件保留并提示', async () => {
+    const data = join(tmpRoot, `shared-${Date.now()}`);
+    const h = await installed({}, '--data', data);
+    for (const f of ['matriarch.sqlite', 'matriarch.sqlite-wal', 'matriarch.sqlite-shm']) writeFileSync(join(data, f), 'db');
+    for (const d of ['mirrors/p1.git', 'tmp/01ABC']) mkdirSync(join(data, d), { recursive: true });
+    writeFileSync(join(data, 'keep.txt'), 'mine');
+    expect(await h.cli('uninstall', '--purge', '--yes', '--prefix', h.prefix)).toBe(0);
+    for (const f of ['matriarch.sqlite', 'matriarch.sqlite-wal', 'matriarch.sqlite-shm', 'models', 'mirrors', 'tmp']) expect(existsSync(join(data, f))).toBe(false);
+    expect(readFileSync(join(data, 'keep.txt'), 'utf8')).toBe('mine');
+    expect(h.text()).toContain('keep.txt');
+    expect(existsSync(h.prefix)).toBe(false);
+    // 只有 Matriarch 条目时目录本身也删掉
+    const data2 = join(tmpRoot, `only-${Date.now()}`);
+    const h2 = await installed({}, '--data', data2);
+    writeFileSync(join(data2, 'matriarch.sqlite'), 'db');
+    expect(await h2.cli('uninstall', '--purge', '--yes', '--prefix', h2.prefix)).toBe(0);
+    expect(existsSync(data2)).toBe(false);
+  });
+
+  test('uninstall：logs / clients / onnxruntime 里只删除 Matriarch 的文件（防止旧版本装在主目录时误删）', async () => {
+    const h = await installed();
+    writeFileSync(join(h.prefix, 'logs', 'server.log'), 'log');
+    writeFileSync(join(h.prefix, 'logs', 'server.pid'), '1');
+    writeFileSync(join(h.prefix, 'logs', 'my-notes.txt'), 'mine');
+    writeFileSync(join(h.prefix, 'clients', 'other.bin'), 'mine');
+    expect(await h.cli('uninstall', '--yes', '--prefix', h.prefix)).toBe(0);
+    expect(existsSync(join(h.prefix, 'logs', 'server.log'))).toBe(false);
+    expect(existsSync(join(h.prefix, 'logs', 'server.pid'))).toBe(false);
+    expect(readFileSync(join(h.prefix, 'logs', 'my-notes.txt'), 'utf8')).toBe('mine');
+    expect(existsSync(join(h.prefix, 'clients', 'matriarch-darwin-arm64'))).toBe(false);
+    expect(readFileSync(join(h.prefix, 'clients', 'other.bin'), 'utf8')).toBe('mine');
+    expect(existsSync(join(h.prefix, 'onnxruntime'))).toBe(false);
+    expect(existsSync(join(h.prefix, 'matriarch-server'))).toBe(false);
   });
 });
 

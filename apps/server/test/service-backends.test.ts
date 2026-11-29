@@ -178,6 +178,28 @@ describe('systemd 后端', () => {
     expect(w[0]).toContain('sudo loginctl enable-linger alice');
   });
 
+  test('用户级关闭自启：仍开启 linger（否则退出登录 / 断开 SSH 后服务随之停止）', () => {
+    const r = fakeRunner();
+    const b = systemdBackend(ctx(r.run));
+    const s = spec({ os: 'linux', label: 'matriarch', autostart: false });
+    expect(b.register(s)).toEqual([]);
+    expect(r.text()).toEqual([`systemctl --user link ${b.definitionPath(s)}`, 'systemctl --user daemon-reload', 'systemctl --user disable matriarch.service', 'loginctl enable-linger alice']);
+    // autostart off 也一样
+    r.calls.length = 0;
+    expect(b.setAutostart(s)).toEqual([]);
+    expect(r.text()).toContain('loginctl enable-linger alice');
+  });
+
+  test('用户级关闭自启且 linger 失败 → 警告：退出登录后服务会停止，并给出管理员命令', () => {
+    const r = fakeRunner((c) => (c[0] === 'loginctl' ? { code: 1, stderr: 'Access denied' } : undefined));
+    const b = systemdBackend(ctx(r.run));
+    const w = b.register(spec({ os: 'linux', label: 'matriarch', autostart: false }));
+    expect(w).toHaveLength(1);
+    expect(w[0]).toContain('Access denied');
+    expect(w[0]).toContain('退出登录');
+    expect(w[0]).toContain('sudo loginctl enable-linger alice');
+  });
+
   test('系统级关闭自启：disable，不调用 linger，不带 --user', () => {
     const r = fakeRunner();
     const b = systemdBackend(ctx(r.run));
@@ -226,10 +248,19 @@ describe('Windows 计划任务后端', () => {
     expect(readFileSync(b.definitionPath(s), 'utf8')).toContain('Register-ScheduledTask');
   });
 
-  test('start / stop（结束 pid 文件里的进程）/ unregister', () => {
-    const r = fakeRunner();
+  const WIN_EXE = 'C:\\Program Files\\Matriarch\\matriarch-server.exe';
+  /** 假 Runner：Get-Process 查询返回 procPath（undefined = 该 pid 没有进程）。 */
+  const winRunner = (procPath: string | undefined) =>
+    fakeRunner((c) => {
+      if (c[0] !== 'powershell.exe' || !decode(c).includes('Get-Process')) return undefined;
+      return procPath === undefined ? { stdout: 'running=0\r\n' } : { stdout: `running=1\r\npath=${procPath}\r\n` };
+    });
+
+  test('start / stop（pid 文件里的进程确是本服务 → 结束它）/ unregister', () => {
+    // 路径比较不区分大小写
+    const r = winRunner('c:\\program files\\matriarch\\MATRIARCH-SERVER.EXE');
     const b = windowsBackend({ run: r.run });
-    const s = spec({ os: 'win32', label: 'matriarch' });
+    const s = spec({ os: 'win32', label: 'matriarch', program: [WIN_EXE, 'serve'] });
     writeFileSync(s.pidFile, '9876\n');
     b.start(s);
     b.stop(s);
@@ -237,9 +268,24 @@ describe('Windows 计划任务后端', () => {
     const t = r.calls.map(decode);
     expect(t[0]).toBe("Start-ScheduledTask -TaskName 'matriarch'");
     expect(t[1]).toBe("Stop-ScheduledTask -TaskName 'matriarch' -ErrorAction SilentlyContinue");
-    expect(t[2]).toBe('taskkill /PID 9876 /T /F');
+    expect(t[2]).toContain('Get-Process -Id 9876');
+    expect(t[3]).toBe('taskkill /PID 9876 /T /F');
     expect(t).toContain("Unregister-ScheduledTask -TaskName 'matriarch' -Confirm:$false -ErrorAction SilentlyContinue");
     expect(existsSync(s.pidFile)).toBe(false);
+  });
+
+  test('stop：pid 文件过期（进程已不在，或 pid 被别的程序复用）→ 不 taskkill，只删除 pid 文件', () => {
+    for (const procPath of [undefined, 'C:\\Windows\\System32\\svchost.exe', '']) {
+      const r = winRunner(procPath);
+      const b = windowsBackend({ run: r.run });
+      const s = spec({ os: 'win32', label: 'matriarch', program: [WIN_EXE, 'serve'] });
+      writeFileSync(s.pidFile, '4242\n');
+      b.stop(s);
+      const t = r.calls.map(decode);
+      expect(t.some((x) => x.includes('Get-Process -Id 4242'))).toBe(true);
+      expect(t.some((x) => x.includes('taskkill') || x.includes('Stop-Process'))).toBe(false);
+      expect(existsSync(s.pidFile)).toBe(false);
+    }
   });
 
   test('status 解析任务状态与触发器数量', () => {
