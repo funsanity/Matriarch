@@ -7,7 +7,7 @@
  * 服务端的输出由 serve --log 自己写入日志文件（计划任务不提供输出重定向）。
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { runOk, type Runner, type ServiceBackend, type ServiceSpec, type ServiceStatus } from './types';
 
 /** PowerShell 单引号字面量。 */
@@ -76,12 +76,28 @@ export function windowsBackend(ctx: { run: Runner }): ServiceBackend {
       return undefined;
     }
   };
+  /**
+   * pid 文件里的进程是否确是本服务：Windows 关机、断电、崩溃时不会清理 pid 文件，重启后同一 pid 可能已被别的程序占用。
+   * 只有进程存在且可执行文件路径与服务命令一致（不区分大小写）才算；拿不到路径（如无权限）也不算。
+   */
+  const isOurs = (spec: ServiceSpec, pid: number): boolean => {
+    const r = run(
+      powershell(
+        `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue\r\n` +
+          "if ($p) { Write-Output 'running=1'; Write-Output (\"path=\" + $p.Path) } else { Write-Output 'running=0' }",
+      ),
+    );
+    if (r.code !== 0 || !/running=1/.test(r.stdout)) return false;
+    const path = /path=(.*)/.exec(r.stdout)?.[1]?.trim();
+    const norm = (s: string) => win32.normalize(s).toLowerCase();
+    return !!path && !!spec.program[0] && norm(path) === norm(spec.program[0]);
+  };
   const stop = (spec: ServiceSpec) => {
     run(powershell(`Stop-ScheduledTask -TaskName ${psq(spec.label)} -ErrorAction SilentlyContinue`));
-    // 计划任务停止的是包装进程；服务端进程按 pid 文件结束（连同子进程）
+    // 计划任务停止的是包装进程；服务端进程按 pid 文件结束（连同子进程）——先确认该 pid 仍属于本服务
     const pid = readPid(spec);
     if (pid) {
-      run(['taskkill', '/PID', String(pid), '/T', '/F']);
+      if (isOurs(spec, pid)) run(['taskkill', '/PID', String(pid), '/T', '/F']);
       rmSync(spec.pidFile, { force: true });
     }
   };
