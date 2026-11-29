@@ -96,6 +96,29 @@ describe('launchd 后端', () => {
     expect(b.status(s).running).toBe(false);
   });
 
+  test('stop：真实 launchd 的 bootout 已卸下作业却返回 3（No such process）→ 视为成功；作业仍在 → 报错', () => {
+    let loaded = true;
+    const r = fakeRunner((c) => {
+      if (c[1] === 'print') return c[2] === 'gui/501/io.matriarch.test' && loaded ? { code: 0, stdout: 'state = running\n' } : { code: 113 };
+      if (c[1] === 'bootout') {
+        loaded = false;
+        return { code: 3, stderr: 'Boot-out failed: 3: No such process' };
+      }
+      return undefined;
+    });
+    const b = launchdBackend({ run: r.run, home: '/Users/a', uid: 501 });
+    const s = spec();
+    expect(() => b.stop(s)).not.toThrow();
+    expect(b.status(s).running).toBe(false);
+
+    const stuck = fakeRunner((c) => {
+      if (c[1] === 'print') return c[2] === 'gui/501/io.matriarch.test' ? { code: 0, stdout: 'state = running\n' } : { code: 113 };
+      if (c[1] === 'bootout') return { code: 5, stderr: 'Boot-out failed: 5: Input/output error' };
+      return undefined;
+    });
+    expect(() => launchdBackend({ run: stuck.run, home: '/Users/a', uid: 501 }).stop(spec())).toThrow(/停止服务/);
+  });
+
   test('系统级用 system 域', () => {
     const r = fakeRunner((c) => (c[1] === 'print' ? { code: 113 } : undefined));
     const b = launchdBackend({ run: r.run, home: '/Users/a', uid: 0 });

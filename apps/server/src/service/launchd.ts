@@ -66,10 +66,14 @@ export function launchdBackend(ctx: LaunchdContext): ServiceBackend {
     writeFileSync(file, launchdPlist(spec));
   };
   const stop = (spec: ServiceSpec) => {
-    for (;;) {
+    for (let failures = 0; ; ) {
       const d = loadedDomain(spec);
       if (!d) return;
-      runOk(run, ['launchctl', 'bootout', `${d}/${spec.label}`], '停止服务');
+      const cmd = ['launchctl', 'bootout', `${d}/${spec.label}`];
+      if (run(cmd).code === 0) continue;
+      // 真实 launchd：作业在 bootout 期间退出时会返回 3（No such process），但作业其实已卸下——以复查结果为准
+      if (run(['launchctl', 'print', `${d}/${spec.label}`]).code !== 0) continue;
+      if (++failures >= 3) runOk(run, cmd, '停止服务');
     }
   };
   return {
