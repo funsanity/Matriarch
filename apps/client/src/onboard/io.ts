@@ -13,8 +13,8 @@ export function describeError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** 终端无回显读取密码；非终端时读一行 stdin。 */
-export async function readSecretTty(prompt: string): Promise<string> {
+/** 终端无回显读取密码；非终端时读一行 stdin。stdin 已关闭（EOF、Ctrl-D）时返回 null，不会一直等待。 */
+export async function readSecretTty(prompt: string): Promise<string | null> {
   const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: !!process.stdin.isTTY });
   const out = rl as unknown as { _writeToOutput?: (s: string) => void };
   if (process.stdin.isTTY) {
@@ -22,12 +22,32 @@ export async function readSecretTty(prompt: string): Promise<string> {
     out._writeToOutput = () => {};
   }
   return new Promise((resolve) => {
+    let answered = false;
+    rl.once('close', () => {
+      if (answered) return;
+      if (process.stdin.isTTY) process.stdout.write('\n');
+      resolve(null);
+    });
     rl.question(process.stdin.isTTY ? '' : prompt, (answer) => {
+      answered = true;
       rl.close();
       if (process.stdin.isTTY) process.stdout.write('\n');
       resolve(answer);
     });
   });
+}
+
+/** 没有终端可输入密码时的说明：在同一条命令里设置 MATRIARCH_PASSWORD，或到终端里运行。 */
+export function noPasswordHint(server: string, platform: NodeJS.Platform): string {
+  const s = normServer(server);
+  const example = platform === 'win32'
+    ? `$env:MATRIARCH_PASSWORD='你的密码'; irm "${s}/install.ps1" | iex`
+    : `curl -fsSL "${s}/install.sh" | MATRIARCH_PASSWORD='你的密码' sh`;
+  return [
+    '无法输入密码：当前没有可交互的终端（标准输入不是终端或已关闭）。',
+    `请在同一条命令里设置环境变量 MATRIARCH_PASSWORD，例如：${example}`,
+    `已安装时也可以：${platform === 'win32' ? "$env:MATRIARCH_PASSWORD='你的密码'; matriarch setup" : "MATRIARCH_PASSWORD='你的密码' matriarch setup"} --server ${s}；或者直接在终端中运行。`,
+  ].join('\n');
 }
 
 /** 读一行（带回显）；stdin 关闭时返回空串。 */

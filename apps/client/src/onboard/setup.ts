@@ -6,7 +6,7 @@ import { Api, ApiError, ApiUnavailable } from '../api/client';
 import type { CliIo } from '../cli';
 import { matriarchHome } from '../config/home';
 import { loadProfiles, saveProfile, type Profile } from '../config/profiles';
-import { askLine, describeError, normServer, opts, readSecretTty, sameServer } from './io';
+import { askLine, describeError, noPasswordHint, normServer, opts, readSecretTty, sameServer } from './io';
 import { isPaused, pausedSince, readPathState } from './state';
 import { isCompiledBinary, resolveSys, type Sys } from './sys';
 
@@ -29,7 +29,19 @@ export function reinstallCommand(server: string, platform: NodeJS.Platform): str
 
 /** 人类登录并保存档案；失败时输出中文说明并返回 null。 */
 export async function loginProfile(server: string, name: string, profileName: string, io: CliIo): Promise<Profile | null> {
-  const password = process.env.MATRIARCH_PASSWORD ?? (await (io.readSecret ?? readSecretTty)('密码：'));
+  let password: string | null | undefined = process.env.MATRIARCH_PASSWORD;
+  if (password === undefined) {
+    // 没有终端（install.sh 的 </dev/null 兜底、Claude Code 的 Bash 工具、ssh、CI）：立即说明，不能卡在“密码：”上
+    if (!io.readSecret && !process.stdin.isTTY) {
+      io.err(noPasswordHint(server, resolveSys(io.sys).platform));
+      return null;
+    }
+    password = await (io.readSecret ?? readSecretTty)('密码：');
+    if (password === null) {
+      io.err('未输入密码（输入已结束），已取消登录。');
+      return null;
+    }
+  }
   try {
     const res = await new Api({ server, token: '' }).post<{ token: string; member: { id: string; kind: 'human' | 'agent' } }>('/auth/login', { name, password });
     const p: Profile = { name: profileName, server, kind: res.member.kind, memberId: res.member.id, token: res.token };
