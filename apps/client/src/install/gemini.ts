@@ -34,7 +34,7 @@ export function installGemini(repoRoot: string): string[] {
     s.hooks[event] = [...(Array.isArray(s.hooks[event]) ? s.hooks[event] : []).filter((e: any) => !isOurs(e)), entry];
   }
   writeManaged(repoRoot, SETTINGS, jsonText(s));
-  installRules(repoRoot, RULES);
+  installRules(repoRoot, RULES, 'gemini');
   return [SETTINGS, RULES];
 }
 
@@ -45,5 +45,5 @@ export function uninstallGemini(repoRoot: string): void {
     dropHooks(o, isOurs);
     return Object.keys(o).length ? jsonText(o) : null;
   }, sameJson);
-  uninstallRules(repoRoot, RULES);
+  uninstallRules(repoRoot, RULES, 'gemini');
 }

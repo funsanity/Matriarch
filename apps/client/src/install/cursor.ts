@@ -1,6 +1,6 @@
 import { CURSOR_EVENTS } from '../hooks/cursor';
 import { dropHooks, dropServer, jsonText, ourHookCommand, parseJsonConfig, putServer, readJsonConfig } from './json';
-import { BLOCK_BEGIN, BLOCK_END, hookCommand, matriarchCommand, readText, removeBlock, restoreManaged, RULE_TEXT, sameJson, sameText, upsertBlock, writeManaged } from './rules';
+import { hookCommand, installFrontmatterRule, matriarchCommand, restoreManaged, sameJson, uninstallFrontmatterRule, writeManaged } from './rules';
 
 /**
  * Cursor 项目级接入：.cursor/mcp.json、.cursor/hooks.json、.cursor/rules/matriarch.mdc。
@@ -44,19 +44,14 @@ export function installCursor(repoRoot: string): string[] {
   for (const event of CURSOR_EVENTS) {
     hooks.hooks[event] = [...(Array.isArray(hooks.hooks[event]) ? hooks.hooks[event] : []).filter((e: any) => !isOurs(e)), { command: hookCommand('cursor', event) }];
   }
-  const mdc = readText(repoRoot, RULES);
   writeManaged(repoRoot, MCP, jsonText(mcp));
   writeManaged(repoRoot, HOOKS, jsonText(hooks));
-  // 已有同名文件：只插入标记块；否则整份文件由我们生成（YAML 头 + 标记块）
-  writeManaged(repoRoot, RULES, mdc === null || mdc.startsWith(FRONTMATTER) ? FRONTMATTER + upsertBlock(mdc?.slice(FRONTMATTER.length) || null, RULE_TEXT) : upsertBlock(mdc, RULE_TEXT));
+  installFrontmatterRule(repoRoot, RULES, FRONTMATTER);
   return [MCP, HOOKS, RULES];
 }
 
 export function uninstallCursor(repoRoot: string): void {
-  restoreManaged(repoRoot, RULES, (cur) => {
-    const left = removeBlock(cur, BLOCK_BEGIN, BLOCK_END);
-    return left.trim() === FRONTMATTER.trim() || !left.trim() ? null : left;
-  }, sameText);
+  uninstallFrontmatterRule(repoRoot, RULES, FRONTMATTER);
   restoreManaged(repoRoot, HOOKS, (cur) => {
     const o = parseJsonConfig(cur, HOOKS);
     dropHooks(o, isOurs);

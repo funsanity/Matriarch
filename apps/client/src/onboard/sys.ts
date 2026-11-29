@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 
 /** 安装 / 体检 / 卸载用到的系统交互；测试注入以重定向 HOME、SHELL、PATH 并拦截外部命令。 */
@@ -9,6 +10,8 @@ export interface Sys {
   hostname: string;
   /** 在 env.PATH 中查找命令。 */
   which(cmd: string): string | null;
+  /** 路径是否存在（检测桌面应用）。 */
+  exists(path: string): boolean;
   /** 同步运行外部命令（Windows 写用户 PATH）。 */
   run(argv: string[]): { code: number; stdout: string; stderr: string };
   /** 分离运行、不等待（Windows 删除运行中的 exe）。 */
@@ -24,6 +27,7 @@ export function resolveSys(over: Partial<Sys> = {}): Sys {
     execPath: over.execPath ?? process.execPath,
     hostname: over.hostname ?? hostname(),
     which: over.which ?? ((cmd) => Bun.which(cmd, { PATH: env.PATH ?? env.Path ?? '' })),
+    exists: over.exists ?? ((p) => existsSync(p)),
     run: over.run ?? ((argv) => {
       try {
         const r = Bun.spawnSync(argv, { stdout: 'pipe', stderr: 'pipe' });

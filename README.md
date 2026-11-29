@@ -8,7 +8,7 @@
 
 ---
 
-An elephant herd is led by its matriarch, who remembers where the water is and where the danger lies. Matriarch does the same for small teams that code with AI tools (Claude Code, Codex, Gemini CLI, Cursor, VS Code Copilot and others):
+An elephant herd is led by its matriarch, who remembers where the water is and where the danger lies. Matriarch does the same for small teams that code with AI tools (Claude Code, Codex, Gemini CLI, Qoder, Trae, WorkBuddy, Cursor and others):
 
 - When a teammate's agent hits a problem and solves it, the system distills a memory from the **code change and the agent session**.
 - The memory goes through an **independent AI review with a clean context**. Only memories that score at least 85 (configurable) are shared.
@@ -69,7 +69,7 @@ The admin console and client UI are bilingual (Chinese by default, English avail
 │ local recall index, personal memories      │
 └──────────▲─────────────────────────────────┘
            │ MCP / hooks (project-level config only)
-   Claude Code · Codex · Gemini CLI · Cursor · VS Code Copilot
+   Claude Code · Codex · Gemini CLI · Qoder · DeepSeek Harness · Trae · WorkBuddy · Pi · Cursor · VS Code Copilot
 ```
 
 The life of a memory:
@@ -135,14 +135,12 @@ The life of a memory:
 
 ## Platform support
 
-| Platform | Server | Client | Test status |
+| Platform | Package suffix | Server runs as | Client |
 |---|---|---|---|
-| macOS Apple Silicon (`darwin-arm64`) | ✅ | ✅ | Full end-to-end tests on real hardware |
-| macOS Intel (`darwin-x64`) | ✅ | ✅ | Cross-compiled, unit-tested only |
-| Linux x64 / arm64 (glibc) | ✅ systemd | ✅ | Cross-compiled, unit-tested only, not yet run on a real machine |
-| Windows 10/11 x64 (ARM64 via emulation) | ✅ Scheduled Task | ✅ | Cross-compiled, unit-tested only, not yet run on a real machine |
-
-Linux and Windows support is new. Bug reports are welcome.
+| macOS (Apple silicon) | `darwin-arm64` | launchd agent | ✅ |
+| macOS (Intel) | `darwin-x64` | launchd agent | ✅ |
+| Linux x64 / arm64 (glibc) | `linux-x64` / `linux-arm64` | systemd service | ✅ |
+| Windows 10 / 11 x64 (ARM64 devices run it under x64 emulation) | `windows-x64` | Scheduled Task | ✅ |
 
 ## Quick start
 
@@ -153,7 +151,7 @@ Linux and Windows support is new. Bug reports are welcome.
 - stays on;
 - your teammates can reach: same LAN or VPN, with the service port (8741 by default) allowed through the firewall. If macOS asks whether to accept incoming network connections on first run, click **Allow**.
 
-**Choose a package.** Download it from this repository's Releases page if one is published, or [build it from source](#building-from-source); built packages land in `output/release/`. Every package bundles **clients for all platforms**, so team members download the client from your own server, with no internet access required.
+**Choose a package.** Download it from this repository's Releases page, or [build it from source](#building-from-source); built packages land in `output/release/`. Every package bundles **clients for all platforms**, so team members download the client from your own server, with no internet access required.
 
 | Server machine | Package |
 |---|---|
@@ -199,7 +197,7 @@ It then:
 
 ### 2. First-time setup (admin)
 
-1. Open the console in a browser (for example `http://192.168.1.10:8741`), sign in as `admin` / `7410`, and **change the password right away**.
+1. Open the console in a browser (for example `http://192.168.1.10:8741`), sign in as `admin` / `7410`, and **change the password right away** (click your account in the top-right corner).
 2. **Models (required)**: choose a model for the generator, reviewer and curator AIs; see [Model configuration](#model-configuration). Until you do, capturing a memory fails with a "model not configured" error and nothing enters the store. The simplest option is **Claude Code CLI**: if `claude` is installed and signed in on the server machine, no API key is needed.
 3. **Projects**: create a project and give it a project code.
 4. **Members & roles**: add team members and assign their project roles. Each human gets a default agent automatically.
@@ -300,6 +298,11 @@ matriarch ui            # http://127.0.0.1:47821 by default; opens your browser
 | `claude` | hook | Claude Code: injects at session start, on prompt, before file edits and on errors; reminds you to capture at the end |
 | `codex` | hook | Codex: injects at session start, on prompt, before file edits and on errors; reminds you to capture at the end |
 | `gemini` | hook | Gemini CLI: injects at session start, on prompt, after file edits and on errors (file recall happens after the edit) |
+| `qoder` | hook | Qoder (CLI, IDE and desktop): injects at session start, on prompt, before file edits and on errors; reminds you to capture at the end |
+| `dsh` | hook | DeepSeek Harness: injects at session start, on prompt, after file edits and on errors; reminds you to capture at the end |
+| `trae` | hook | Trae / Trae CN: injects at session start, on prompt, before file edits and on errors; reminds you to capture at the end |
+| `workbuddy` | hook | WorkBuddy: injects at session start, on prompt, after file edits and on errors; reminds you to capture at the end |
+| `pi` | hook | Pi: injects at session start, on prompt, after file edits and on errors (recall is appended to the tool result); reminds you to capture at the end |
 | `cursor` | rules | Cursor: entry rules + MCP search; hooks are used for recording only |
 | `vscode` | rules | VS Code / Copilot: entry rules (`.github/copilot-instructions.md`) + MCP search |
 
@@ -308,6 +311,25 @@ matriarch ui            # http://127.0.0.1:47821 by default; opens your browser
 - MCP config;
 - hooks;
 - a short entry rule in `AGENTS.md` / `CLAUDE.md` or similar, telling the agent to check memories first, give feedback after use, and capture what it solved.
+
+Without a tool name, `matriarch install` connects every tool it detects on the machine: command-line tools are found on PATH, and Qoder, Trae, WorkBuddy and Cursor are also found by their installed desktop apps. `matriarch install --list` lists all tools. `matriarch uninstall <tool>` removes the integration and restores every file it changed byte for byte.
+
+First-time setup for each tool:
+
+| Tool | Files written | First use |
+|---|---|---|
+| Claude Code | `.mcp.json`, `.claude/settings.json`, `CLAUDE.md` | Approve the matriarch MCP server when opening the project |
+| Codex | `.codex/config.toml`, `AGENTS.md` | Trust the project the first time you open Codex in it |
+| Gemini CLI | `.gemini/settings.json`, `GEMINI.md` | Trust the project folder |
+| Qoder | `.qoder/settings.json`, `.qoder/rules/matriarch.md` | Trust the project folder and approve the matriarch MCP server; restart Qoder after hooks change |
+| DeepSeek Harness | `.dsh/matriarch.patch.yml`, `.dsh/hooks.json`, `AGENTS.md` | Install the hook plugin: `dsh plugin --profile web add @deepseek-ai/dsh-hooks-claude-code`; load the patch at start: `npx @deepseek-ai/dsh web --patch .dsh/matriarch.patch.yml` |
+| Trae | `.trae/mcp.json`, `.trae/hooks.json`, `.trae/rules/matriarch.md` | Turn on "Project MCP" under Settings → MCP and Hooks under Settings → Hooks; run the agent in local mode |
+| WorkBuddy | `.workbuddy/mcp.json`, `.codebuddy/settings.json`, `.codebuddy/rules/matriarch.md` | Trust the project folder and enable the matriarch server in MCP management |
+| Pi | `.pi/mcp.json`, `.pi/extensions/matriarch.ts`, `AGENTS.md` (or `CLAUDE.md` when that is the repository's only context file) | Trust the project the first time you run `pi` in it; run `/reload` in a session that is already open |
+| Cursor | `.cursor/mcp.json`, `.cursor/hooks.json`, `.cursor/rules/matriarch.mdc` | Enable the matriarch MCP server in Cursor settings |
+| VS Code / Copilot | `.vscode/mcp.json`, `.github/copilot-instructions.md` | Confirm the MCP server on first start; use Copilot in Agent mode |
+
+MCP and hook configs record the path of the local matriarch program, so each member runs `matriarch install` once on their own machine.
 
 No memory content is ever written into entry files. The binding file `.matriarch.json` records only the project code and profile name. It holds no token and is safe to commit.
 
@@ -414,7 +436,7 @@ Business settings live in the console under **Settings** and take effect immedia
   - Authors cannot approve their own memories; a human and the agents they own count as one party.
   - Only humans can release an AI pause, spot-check, delete team standards, empty the recycle bin, permanently delete projects or rewrite mirror history.
 - **Git mirror** is strictly one-way and only pushes active and expired memories. Anything already pushed remains in Git history even after it is permanently deleted in Matriarch.
-- **Default account**: first start creates `admin` / `7410`. The console keeps reminding you until you change it, so change it right away.
+- **Default account**: first start creates `admin` / `7410`. While it is still in use, your avatar in the top-right corner shows a reminder dot and the member is tagged "Default password" on the Members & Roles page. Click your account in the top-right corner to change it.
 
 ## Troubleshooting
 

@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix, win32 } from 'node:path';
 import type { Member } from '@matriarch/shared/types';
 import { VERSION } from '@matriarch/shared/version';
 import { Api, ApiError, ApiUnavailable } from '../api/client';
@@ -170,12 +170,33 @@ type Level = 'ok' | 'warn' | 'fail';
 interface Check { level: Level; title: string; detail: string; fix?: string }
 const SYMBOL: Record<Level, string> = { ok: '✓', warn: '⚠', fail: '✗' };
 
-export const DETECTABLE_TOOLS = ['claude', 'codex', 'gemini', 'cursor'] as const;
+/** 自动检测的 Agent 工具：PATH 中的命令，或已安装的桌面应用（VS Code 只在显式指定时接入）。顺序即接入顺序。 */
+export const DETECTABLE_TOOLS: { tool: string; commands: string[]; apps?: string[] }[] = [
+  { tool: 'claude', commands: ['claude'] },
+  { tool: 'codex', commands: ['codex'] },
+  { tool: 'gemini', commands: ['gemini'] },
+  { tool: 'qoder', commands: ['qodercli', 'qoder'], apps: ['Qoder'] },
+  { tool: 'dsh', commands: ['dsh'] },
+  { tool: 'trae', commands: ['trae', 'trae-cn'], apps: ['Trae', 'Trae CN'] },
+  { tool: 'workbuddy', commands: ['workbuddy'], apps: ['WorkBuddy'] },
+  { tool: 'pi', commands: ['pi'] },
+  { tool: 'cursor', commands: ['cursor'], apps: ['Cursor'] },
+];
 
-/** PATH 中检测到的 Agent 工具（不含 VS Code：只在显式指定时接入）。 */
-export function detectAgentTools(sys: Pick<Sys, 'which'>): string[] {
-  return DETECTABLE_TOOLS.filter((t) => !!sys.which(t));
+/** 桌面应用的常见安装位置。 */
+function appPaths(sys: Pick<Sys, 'platform' | 'env'>, name: string): string[] {
+  if (sys.platform === 'darwin') return ['/Applications', ...(sys.env.HOME ? [posix.join(sys.env.HOME, 'Applications')] : [])].map((d) => posix.join(d, `${name}.app`));
+  if (sys.platform === 'win32') return sys.env.LOCALAPPDATA ? [win32.join(sys.env.LOCALAPPDATA, 'Programs', name), win32.join(sys.env.LOCALAPPDATA, 'Programs', name.toLowerCase())] : [];
+  return [];
 }
+
+/** 本机检测到的 Agent 工具。 */
+export function detectAgentTools(sys: Pick<Sys, 'which' | 'exists' | 'platform' | 'env'>): string[] {
+  return DETECTABLE_TOOLS.filter((d) => d.commands.some((c) => !!sys.which(c)) || (d.apps ?? []).some((a) => appPaths(sys, a).some((p) => sys.exists(p)))).map((d) => d.tool);
+}
+
+/** 检测不到时的提示里列出的工具名。 */
+export const DETECTABLE_LABEL = DETECTABLE_TOOLS.map((d) => d.tool).join(' / ');
 
 const real = (p: string) => {
   try {
@@ -277,8 +298,8 @@ export async function runDoctor(io: CliIo, o: { server?: string } = {}): Promise
   const code = sys.which('code');
   if (tools.length) add({ level: 'ok', title: 'Agent 工具', detail: `检测到 ${tools.join('、')}${code ? '；VS Code（code，需显式 matriarch install vscode）' : ''}` });
   else add({
-    level: 'warn', title: 'Agent 工具', detail: `没有在 PATH 中检测到 claude / codex / gemini / cursor${code ? '（有 VS Code：可用 matriarch install vscode）' : ''}`,
-    fix: '安装 Claude Code、Codex、Gemini CLI 或 Cursor 后再运行 matriarch install；Cursor 需在命令面板执行 “Shell Command: Install \'cursor\' command”',
+    level: 'warn', title: 'Agent 工具', detail: `没有检测到 ${DETECTABLE_LABEL}${code ? '（有 VS Code：可用 matriarch install vscode）' : ''}`,
+    fix: '安装 Agent 工具后再运行 matriarch install；也可显式指定，例如 matriarch install trae（matriarch install --list 查看全部）',
   });
 
   // 暂停状态

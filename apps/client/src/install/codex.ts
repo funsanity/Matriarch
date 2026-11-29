@@ -53,7 +53,7 @@ export function installCodex(repoRoot: string): string[] {
     join(repoRoot, FLAGS),
     `# 项目未被 Codex 信任时，单次运行加上这些参数：codex <参数> …\n${codexFlags().map(shellQuote).join(' ')}\n`,
   );
-  installRules(repoRoot, RULES);
+  installRules(repoRoot, RULES, 'codex');
   return [CONFIG, FLAGS, RULES];
 }
 
@@ -64,5 +64,5 @@ export function uninstallCodex(repoRoot: string): void {
   }, sameText);
   rmSync(join(repoRoot, FLAGS), { force: true });
   removeDirIfEmpty(join(repoRoot, '.matriarch'));
-  uninstallRules(repoRoot, RULES);
+  uninstallRules(repoRoot, RULES, 'codex');
 }

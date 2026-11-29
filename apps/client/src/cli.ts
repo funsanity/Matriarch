@@ -63,14 +63,14 @@ const HELP = `用法：matriarch <命令>
                                                               处理事件
   sync                                                        立即同步（上传读取记录与会话报告，更新本地召回索引与消息）
   submit-diff --base <sha> --head <sha>                       CI 兜底提交（环境变量档案）
-  install [claude|codex|gemini|cursor|vscode] [--as <档案名>] [--project <代码>]
-                                                              在项目级配置中接入 Agent 工具（MCP、hook、入口规则）；
-                                                              不写工具 = 接入本机检测到的 claude / codex / gemini / cursor，
+  install [<工具>] [--as <档案名>] [--project <代码>]          在项目级配置中接入 Agent 工具（MCP、hook、入口规则）；
+                                                              工具：claude codex gemini qoder dsh trae workbuddy pi cursor vscode；
+                                                              不写工具 = 接入本机检测到的工具（命令或桌面应用），
                                                               不写 --as = 用已有绑定或 agent 档案，不写 --project = 自动选择
   install --list                                              列出支持的工具与召回级别（hook / rules）
-  uninstall claude|codex|gemini|cursor|vscode                 移除接入
+  uninstall <工具>                                            移除接入
   ui [--port <端口>] [--no-open] [--profile <人类档案>]        打开本地网页（仅本机 127.0.0.1，以人类身份）
-  mcp                                                         启动 MCP 服务（stdio，供 Agent 工具调用）
+  mcp [--root <目录>]                                         启动 MCP 服务（stdio，供 Agent 工具调用；--root 指定项目目录）
   check [--ci] [--rules <文件>] [--budget <毫秒>] [文件…]     用检查规则检出已知的坑（--rules 离线使用导出文件；预算默认 2 秒，--ci 默认 120 秒）
                                                               --ci 退出码：0 扫完无命中，1 有命中，2 用法或规则文件错误，3 未扫完（超出预算）
   rules export [--out .matriarch/rules.json]                  导出本项目的检查规则与人类确认的误报位置，供 CI 使用
@@ -230,7 +230,7 @@ const commands: Record<string, Command> = {
     const { recordInstall } = await import('./onboard/state');
     const tools = tool ? [tool] : detectAgentTools(resolveSys(io.sys));
     if (tools.length === 0) {
-      io.err('没有在 PATH 中检测到 claude / codex / gemini / cursor。请显式指定工具，例如：matriarch install claude（支持 claude|codex|gemini|cursor|vscode）');
+      io.err(`没有检测到 Agent 工具。请显式指定，例如：matriarch install claude（支持 ${AGENT_TOOLS.map((x) => x.name).join('|')}）`);
       return 2;
     }
     if (!tool) io.out(`检测到 Agent 工具：${tools.join('、')}`);
@@ -296,9 +296,9 @@ const commands: Record<string, Command> = {
     return runHookProcess(args[0] ?? '', args[1] ?? '');
   },
 
-  async mcp(_args, io) {
+  async mcp(args, io) {
     const { runMcp } = await import('./mcp/server');
-    await runMcp(io.cwd);
+    await runMcp(mcpRootOf(args, io.cwd));
     return await new Promise<number>(() => {}); // stdio 服务常驻，直到进程被关闭
   },
 
@@ -510,4 +510,11 @@ if (import.meta.main) {
     err: (s) => console.error(s),
   });
   process.exit(code);
+}
+
+/** matriarch mcp [--root <目录>]：工具启动 MCP 服务的工作目录不确定时由配置传入项目目录；未展开的 ${…} 变量忽略。 */
+export function mcpRootOf(args: string[], cwd: string): string {
+  const i = args.indexOf('--root');
+  const v = i === -1 ? undefined : args[i + 1];
+  return v && !v.includes('${') ? v : cwd;
 }

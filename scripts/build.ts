@@ -46,8 +46,9 @@ ${exe('matriarch-server')}   服务端（API + 后台网页）
 
 ${exe('matriarch')}          员工端（命令行、MCP、hook、本地网页）
   matriarch login --server <地址> --name <账号>      人类登录
-  matriarch install [claude|codex|gemini|cursor|vscode] [--as <档案名>] [--project <项目代码>]
-                                                     在仓库内接入 Agent 工具（只写项目级配置）
+  matriarch install [<工具>] [--as <档案名>] [--project <项目代码>]
+                                                     在仓库内接入 Agent 工具（只写项目级配置）；
+                                                     工具：claude codex gemini qoder dsh trae workbuddy pi cursor vscode
   matriarch ui                                       打开本地网页（仅 127.0.0.1）
   matriarch help                                     全部命令
   员工端数据目录：MATRIARCH_HOME（默认 ${homeDefault}）
@@ -265,7 +266,9 @@ ${key.startsWith('darwin-') ? MAC_QUARANTINE_NOTE : ''}
     Windows PowerShell：  irm "http://<服务端地址>:8741/install.ps1?name=<账号>" | iex
   员工粘贴回车，输入一次密码即可（员工端装到用户目录并加入 PATH，自动登录并保存 Agent 档案）。
   之后员工在自己的仓库里运行：
-    matriarch install            自动接入本机检测到的 Agent 工具（claude、codex、gemini、cursor、vscode），项目自动选择
+    matriarch install            自动接入本机检测到的 Agent 工具，项目自动选择
+    matriarch install trae       指定工具接入（matriarch install --list 查看全部：Claude Code、Codex、Gemini CLI、Qoder、
+                                 DeepSeek Harness、Trae、WorkBuddy、Pi、Cursor、VS Code Copilot）
   员工端常用命令：
     matriarch doctor             体检
     matriarch setup              重新登录 / 切换服务端

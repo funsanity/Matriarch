@@ -8,14 +8,19 @@ import { isPaused } from '../onboard/state';
 import * as claude from './claude';
 import * as codex from './codex';
 import * as cursor from './cursor';
+import * as dsh from './dsh';
 import * as gemini from './gemini';
+import * as pi from './pi';
+import * as qoder from './qoder';
+import * as trae from './trae';
+import * as workbuddy from './workbuddy';
 import { formatInjection, recallFor } from './recall';
 import { toRepoPath } from '@matriarch/shared/triggers';
 import { loadState, notePrompt, noteFiles, saveState, sessionContext } from './state';
 import { toolRunFrom, type HookInput } from './transcript';
 
-export type HookTool = 'claude' | 'codex' | 'gemini' | 'cursor';
-export const HOOK_TOOLS: HookTool[] = ['claude', 'codex', 'gemini', 'cursor'];
+export type HookTool = 'claude' | 'codex' | 'gemini' | 'cursor' | 'qoder' | 'dsh' | 'trae' | 'workbuddy' | 'pi';
+export const HOOK_TOOLS: HookTool[] = ['claude', 'codex', 'gemini', 'cursor', 'qoder', 'dsh', 'trae', 'workbuddy', 'pi'];
 
 interface HookAdapter {
   toInternal(eventName: string, input: HookInput, cwd: string): ReturnType<typeof claude.toInternal>;
@@ -26,11 +31,11 @@ interface HookAdapter {
   /** 该事件能否把文本注入 Agent 上下文；不能时只记录，不召回、不登记注入。 */
   canInject?(eventName: string): boolean;
 }
-const ADAPTERS: Record<HookTool, HookAdapter> = { claude, codex, gemini, cursor };
+const ADAPTERS: Record<HookTool, HookAdapter> = { claude, codex, gemini, cursor, qoder, dsh, trae, workbuddy, pi };
 /** 映射为 pre-edit、但实际发生在编辑之后的事件（用于检查规则）。 */
-const AFTER_EDIT_EVENTS = new Set(['AfterTool', 'afterFileEdit']);
+const AFTER_EDIT_EVENTS = new Set(['AfterTool', 'afterFileEdit', 'PostToolUse']);
 /** 读取记录与会话报告里的工具名。 */
-const TOOL_NAMES: Record<HookTool, string> = { claude: 'claude-code', codex: 'codex', gemini: 'gemini-cli', cursor: 'cursor' };
+const TOOL_NAMES: Record<HookTool, string> = { claude: 'claude-code', codex: 'codex', gemini: 'gemini-cli', cursor: 'cursor', qoder: 'qoder', dsh: 'deepseek-harness', trae: 'trae', workbuddy: 'workbuddy', pi: 'pi' };
 export const HOOK_BUDGET_MS = 1200;
 
 const INTRO = '[Matriarch] 本项目已接入团队记忆：遇到不熟悉的代码或报错时可用 search_memory 检索；问题解决并验证后用 capture_memory 记录。';

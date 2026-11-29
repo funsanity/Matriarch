@@ -18,7 +18,7 @@ export function installVscode(repoRoot: string): string[] {
   const [command, ...prefix] = matriarchCommand();
   putServer(mcp, 'servers', { type: 'stdio', command, args: [...prefix, 'mcp'] });
   writeManaged(repoRoot, MCP, jsonText(mcp));
-  installRules(repoRoot, RULES);
+  installRules(repoRoot, RULES, 'vscode');
   return [MCP, RULES];
 }
 
@@ -28,5 +28,5 @@ export function uninstallVscode(repoRoot: string): void {
     dropServer(o, 'servers');
     return Object.keys(o).length ? jsonText(o) : null;
   }, sameJson);
-  uninstallRules(repoRoot, RULES);
+  uninstallRules(repoRoot, RULES, 'vscode');
 }

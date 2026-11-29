@@ -39,7 +39,7 @@ export function installClaude(repoRoot: string): string[] {
   }
   writeManaged(repoRoot, MCP, `${JSON.stringify(mcp, null, 2)}\n`);
   writeManaged(repoRoot, SETTINGS, `${JSON.stringify(settings, null, 2)}\n`);
-  installRules(repoRoot, RULES);
+  installRules(repoRoot, RULES, 'claude');
   return [MCP, SETTINGS, RULES];
 }
 
@@ -61,5 +61,5 @@ export function uninstallClaude(repoRoot: string): void {
     if (o.hooks && Object.keys(o.hooks).length === 0) delete o.hooks;
     return Object.keys(o).length ? `${JSON.stringify(o, null, 2)}\n` : null;
   }, sameJson);
-  uninstallRules(repoRoot, RULES);
+  uninstallRules(repoRoot, RULES, 'claude');
 }

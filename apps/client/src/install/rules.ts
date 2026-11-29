@@ -69,7 +69,8 @@ export function removeBlock(text: string, begin = BLOCK_BEGIN, end = BLOCK_END):
 
 const STATE_DIR = '.matriarch';
 const STATE_FILE = 'install-state.json';
-type State = Record<string, { existed: boolean; original?: string }>;
+/** owners：共用的入口规则文件由哪些工具在用（最后一个卸载时才去掉规则块）。 */
+type State = Record<string, { existed: boolean; original?: string; owners?: string[] }>;
 
 function statePath(repoRoot: string): string {
   return join(repoRoot, STATE_DIR, STATE_FILE);
@@ -158,11 +159,43 @@ export function sameJson(a: string, b: string): boolean {
   }
 }
 
-/** 入口规则块（Markdown）。 */
-export function installRules(repoRoot: string, rel: string): void {
+/** 入口规则块（Markdown）。owner 为工具名：AGENTS.md 等文件可能被多个工具共用。 */
+export function installRules(repoRoot: string, rel: string, owner: string): void {
   writeManaged(repoRoot, rel, upsertBlock(readText(repoRoot, rel), RULE_TEXT));
+  const s = loadState(repoRoot);
+  s[rel]!.owners = [...new Set([...(s[rel]!.owners ?? []), owner])];
+  saveState(repoRoot, s);
 }
 
-export function uninstallRules(repoRoot: string, rel: string): void {
+/** 规则块由 owner 写入（且尚未卸载）的文件。 */
+export function rulesOwnedBy(repoRoot: string, owner: string): string[] {
+  return Object.entries(loadState(repoRoot)).filter(([, e]) => e.owners?.includes(owner)).map(([rel]) => rel);
+}
+
+/** 还有其他工具在用这个规则文件时只登记移除，规则块保留；最后一个（或未登记使用者的旧安装）才去掉规则块并恢复原文。 */
+export function uninstallRules(repoRoot: string, rel: string, owner: string): void {
+  const s = loadState(repoRoot);
+  const others = (s[rel]?.owners ?? []).filter((o) => o !== owner);
+  if (s[rel] && others.length) {
+    s[rel]!.owners = others;
+    saveState(repoRoot, s);
+    return;
+  }
   restoreManaged(repoRoot, rel, (cur) => removeBlock(cur), sameText);
+}
+
+/**
+ * 带 YAML 头的独立规则文件（Cursor .mdc、Qoder / Trae 的 rules/*.md）：文件不存在或由我们生成时整份写（YAML 头 + 标记块）；
+ * 用户已有同名文件时只插入标记块。卸载时只剩 YAML 头则删除（或还原原文）。
+ */
+export function installFrontmatterRule(repoRoot: string, rel: string, frontmatter: string): void {
+  const cur = readText(repoRoot, rel);
+  writeManaged(repoRoot, rel, cur === null || cur.startsWith(frontmatter) ? frontmatter + upsertBlock(cur?.slice(frontmatter.length) || null, RULE_TEXT) : upsertBlock(cur, RULE_TEXT));
+}
+
+export function uninstallFrontmatterRule(repoRoot: string, rel: string, frontmatter: string): void {
+  restoreManaged(repoRoot, rel, (cur) => {
+    const left = removeBlock(cur, BLOCK_BEGIN, BLOCK_END);
+    return left.trim() === frontmatter.trim() || !left.trim() ? null : left;
+  }, sameText);
 }

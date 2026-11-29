@@ -8,7 +8,7 @@
 
 ---
 
-象群由年长的母象（matriarch）带领，她记得水源和危险，带着全群避开。Matriarch 为使用 AI 编程工具（Claude Code、Codex、Gemini CLI、Cursor、VS Code Copilot 等）的小团队做同一件事：
+象群由年长的母象（matriarch）带领，她记得水源和危险，带着全群避开。Matriarch 为使用 AI 编程工具（Claude Code、Codex、Gemini CLI、Qoder、Trae、WorkBuddy、Cursor 等）的小团队做同一件事：
 
 - 同事的 Agent 踩坑并解决后，系统从**代码改动和 Agent 会话**里提炼出一条记忆；
 - 记忆经过**干净上下文的独立 AI 审查**，达标（默认 85 分）才能共享；
@@ -67,7 +67,7 @@
 │ 本地召回索引、个人记忆、证据核对          │
 └──────────▲────────────────────────────────┘
            │ MCP / hook（只写项目级配置）
-   Claude Code · Codex · Gemini CLI · Cursor · VS Code Copilot
+   Claude Code · Codex · Gemini CLI · Qoder · DeepSeek Harness · Trae · WorkBuddy · Pi · Cursor · VS Code Copilot
 ```
 
 一条记忆的生命周期：
@@ -113,14 +113,12 @@
 
 ## 平台支持
 
-| 平台 | 服务端 | 员工端 | 测试情况 |
+| 平台 | 安装包后缀 | 服务端运行方式 | 员工端 |
 |---|---|---|---|
-| macOS Apple Silicon（`darwin-arm64`） | ✅ | ✅ | 在真机上做过完整端到端测试 |
-| macOS Intel（`darwin-x64`） | ✅ | ✅ | 交叉编译，只做过单元测试 |
-| Linux x64 / arm64（glibc） | ✅ systemd | ✅ | 交叉编译，只做过单元测试，没有在真机上运行过 |
-| Windows 10/11 x64（ARM64 通过仿真） | ✅ 计划任务 | ✅ | 交叉编译，只做过单元测试，没有在真机上运行过 |
-
-Linux 和 Windows 是新加的平台，欢迎反馈问题。
+| macOS（Apple 芯片） | `darwin-arm64` | launchd | ✅ |
+| macOS（Intel 芯片） | `darwin-x64` | launchd | ✅ |
+| Linux x64 / arm64（glibc） | `linux-x64` / `linux-arm64` | systemd | ✅ |
+| Windows 10 / 11 x64（ARM64 设备通过 x64 仿真运行） | `windows-x64` | 计划任务 | ✅ |
 
 ## 快速开始
 
@@ -131,7 +129,7 @@ Linux 和 Windows 是新加的平台，欢迎反馈问题。
 - 长期开机；
 - 同事的电脑能访问到它：同一局域网或 VPN，防火墙放行服务端口（默认 8741）。macOS 第一次运行时如果弹窗询问是否允许接入网络，点「允许」。
 
-**选择安装包**：可以从本仓库的 Releases 页面下载（如已发布），也可以[从源码构建](#从源码构建)，产物在 `output/release/`。每个安装包都带着**全部平台的员工端**，员工直接从你们的服务端下载，不依赖外网。
+**选择安装包**：从本仓库的 Releases 页面下载，或[从源码构建](#从源码构建)，产物在 `output/release/`。每个安装包都带着**全部平台的员工端**，员工直接从你们的服务端下载，不依赖外网。
 
 | 服务端机器 | 安装包 |
 |---|---|
@@ -174,7 +172,7 @@ Linux 相同。Windows 解压 zip 后双击 `install.cmd`，或在 PowerShell �
 
 ### 2. 初始化（管理员）
 
-1. 浏览器打开后台（如 `http://192.168.1.10:8741`），用 `admin` / `7410` 登录，**立即修改密码**。
+1. 浏览器打开后台（如 `http://192.168.1.10:8741`），用 `admin` / `7410` 登录，**立即修改密码**（点右上角账号）。
 2. **「模型配置」（必须做）**：为生成 AI、审查 AI、整理 AI 选择模型，见[模型配置](#模型配置)。不配置的话，创建记忆会提示服务端未配置模型，经验进不了库。最省事的是选「Claude Code 命令行」：服务端机器上装好并登录了 `claude` 就能用，不用填密钥。
 3. 「项目」：新建项目，填写项目代码。
 4. 「成员与角色」：添加员工，并在项目里分配角色。每个人类成员会自动获得一个默认 Agent。
@@ -271,6 +269,11 @@ matriarch ui            # 默认 http://127.0.0.1:47821，自动打开浏览器
 | `claude` | hook | Claude Code：会话开始 / 提示词 / 改文件前 / 报错时注入；结束时提醒记录 |
 | `codex` | hook | Codex：会话开始 / 提示词 / 改文件前 / 报错时注入；结束时提醒记录 |
 | `gemini` | hook | Gemini CLI：会话开始 / 提示词 / 改文件后 / 报错时注入（改文件召回在改完之后） |
+| `qoder` | hook | Qoder（CLI、IDE、桌面版）：会话开始 / 提示词 / 改文件前 / 报错时注入；结束时提醒记录 |
+| `dsh` | hook | DeepSeek Harness：会话开始 / 提示词 / 改文件后 / 报错时注入；结束时提醒记录 |
+| `trae` | hook | Trae / Trae CN：会话开始 / 提示词 / 改文件前 / 报错时注入；结束时提醒记录 |
+| `workbuddy` | hook | WorkBuddy：会话开始 / 提示词 / 改文件后 / 报错时注入；结束时提醒记录 |
+| `pi` | hook | Pi：会话开始 / 提示词 / 改文件后 / 报错时注入（召回附在工具结果后）；结束时提醒记录 |
 | `cursor` | rules | Cursor：入口规则 + MCP 检索；hook 只做记录 |
 | `vscode` | rules | VS Code / Copilot：入口规则（`.github/copilot-instructions.md`）+ MCP 检索 |
 
@@ -279,6 +282,25 @@ matriarch ui            # 默认 http://127.0.0.1:47821，自动打开浏览器
 - MCP 配置；
 - hook；
 - 一段简短的入口规则（写在 `AGENTS.md` / `CLAUDE.md` 等文件里），提醒 Agent 先查记忆、用完反馈、解决问题后记录。
+
+不写工具名时，`matriarch install` 自动接入本机检测到的工具（命令行工具按 PATH 检测，Qoder、Trae、WorkBuddy、Cursor 也按已安装的桌面应用检测）；`matriarch install --list` 列出全部工具。`matriarch uninstall <工具>` 移除接入，并把改动过的文件逐字节恢复原样。
+
+各工具首次使用前的设置：
+
+| 工具 | 写入的文件 | 首次使用 |
+|---|---|---|
+| Claude Code | `.mcp.json`、`.claude/settings.json`、`CLAUDE.md` | 打开项目时批准 matriarch MCP 服务 |
+| Codex | `.codex/config.toml`、`AGENTS.md` | 首次在本项目打开 Codex 时选择信任 |
+| Gemini CLI | `.gemini/settings.json`、`GEMINI.md` | 信任本项目目录 |
+| Qoder | `.qoder/settings.json`、`.qoder/rules/matriarch.md` | 信任本项目目录并批准 matriarch MCP 服务；修改 hook 后重启 Qoder |
+| DeepSeek Harness | `.dsh/matriarch.patch.yml`、`.dsh/hooks.json`、`AGENTS.md` | 安装 hook 插件：`dsh plugin --profile web add @deepseek-ai/dsh-hooks-claude-code`；启动时加载补丁：`npx @deepseek-ai/dsh web --patch .dsh/matriarch.patch.yml` |
+| Trae | `.trae/mcp.json`、`.trae/hooks.json`、`.trae/rules/matriarch.md` | 设置 → MCP 中开启「项目级 MCP」，设置 → Hooks 中开启 Hooks；Agent 使用本地运行模式 |
+| WorkBuddy | `.workbuddy/mcp.json`、`.codebuddy/settings.json`、`.codebuddy/rules/matriarch.md` | 信任本项目目录，在 MCP 管理中启用 matriarch 服务 |
+| Pi | `.pi/mcp.json`、`.pi/extensions/matriarch.ts`、`AGENTS.md`（仓库只有 `CLAUDE.md` 时写入 `CLAUDE.md`） | 首次在本项目运行 `pi` 时选择信任；已在运行的会话用 `/reload` 重新加载 |
+| Cursor | `.cursor/mcp.json`、`.cursor/hooks.json`、`.cursor/rules/matriarch.mdc` | 在 Cursor 设置中启用 matriarch MCP 服务 |
+| VS Code / Copilot | `.vscode/mcp.json`、`.github/copilot-instructions.md` | 首次启动 MCP 服务时确认；Copilot 使用 Agent 模式 |
+
+MCP 与 hook 配置里记录的是本机 matriarch 程序的路径，每位成员在自己的机器上运行一次 `matriarch install` 即可生成。
 
 入口文件里不放任何记忆内容。仓库里的绑定文件 `.matriarch.json` 只记录项目代码和身份档案名，不含令牌，可以提交。
 
@@ -385,7 +407,7 @@ matriarch check --ci --rules .matriarch/rules.json [--budget 毫秒]   # CI 里�
   - 作者不能批准自己的记忆，一个人和他负责的 Agent 算同一责任方；
   - 解除 AI 暂停、抽查、删除团队标准、清空回收站、彻底删除项目、改写镜像仓库历史，只能由人类执行。
 - **Git 镜像**严格单向，只推送已生效和已过期的记忆。已推送的内容即使在系统里彻底删除，也还在 Git 历史里。
-- **默认账号**：首次启动内置 `admin` / `7410`。用默认密码登录时后台会持续提醒，请立即修改。
+- **默认账号**：首次启动内置 `admin` / `7410`。仍在使用默认密码时，右上角头像带提醒点，「成员与角色」页对应成员带「默认密码」标记；点右上角账号即可修改。
 
 ## 常见问题
 
