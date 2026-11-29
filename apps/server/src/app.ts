@@ -10,6 +10,7 @@ import { registerCuratorRoutes } from './curator/routes';
 import { registerSpotCheckRoutes } from './spotcheck/routes';
 import { wireSpotChecks } from './spotcheck/sample';
 import { HttpError } from './http/errors';
+import { registerInstallRoutes } from './install/routes';
 import { registerMemberRoutes } from './members/routes';
 import { registerMemoryRoutes } from './memories/routes';
 import { onMirrorQueued } from './mirror/queue';
@@ -46,6 +47,8 @@ export interface AppDeps {
   mirrorDir?: string;
   /** 镜像推送使用主机 HOME 与全局 git 配置（凭据助手）；默认隔离。 */
   mirrorUseHostGit?: boolean;
+  /** 员工端程序目录（/downloads 与 /api/v1/install-info）；未提供时按 MATRIARCH_CLIENTS_DIR 或可执行文件旁的 clients/ 解析，null 表示没有。 */
+  clientsDir?: string | null;
 }
 
 export type AppEnv = {
@@ -84,6 +87,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     return c.json({ code: 'INTERNAL', message: 'internal error' }, 500);
   });
 
+  registerInstallRoutes(app);
   registerAuthRoutes(app);
   registerMemberRoutes(app);
   registerCatalogRoutes(app);
