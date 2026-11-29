@@ -362,7 +362,8 @@ test('Windows 模拟：self-install 用 powershell 写用户 PATH；self-uninsta
   expect(r.code).toBe(0);
   expect(spawned.find((a) => a[0] === 'powershell')?.[3]).toContain('Where-Object');
   const cleanup = spawned.find((a) => a[0] === 'cmd');
-  expect(cleanup?.[4]).toContain('rmdir /s /q');
+  expect(cleanup?.[4]).toContain(`del /f /q "${join(home(), 'bin', 'matriarch.exe')}"`);
+  expect(cleanup?.[4]).not.toContain('/s /q');
 });
 
 test('暂停时 MCP 的 search_memory / list_favorites / get_memory / capture_memory 返回暂停说明，恢复后正常', async () => {

@@ -81,8 +81,8 @@ test('Windows：用户 PATH 增删通过 powershell SetEnvironmentVariable，单
   expect(rm[3]).toContain('-ne $b');
 });
 
-test('Windows：运行中的 exe 无法删除 → 分离的 cmd 延迟清理命令', () => {
-  const cmd = windowsCleanupCommand('C:\\Users\\a b\\AppData\\Roaming\\Matriarch\\bin\\matriarch.exe', 'C:\\Users\\a b\\AppData\\Roaming\\Matriarch\\bin');
+test('Windows：运行中的 exe 无法删除 → 分离的 cmd 延迟删除该 exe，再用不递归的 rmdir 删空目录', () => {
+  const cmd = windowsCleanupCommand('C:\\Users\\a b\\AppData\\Roaming\\Matriarch\\bin\\matriarch.exe', ['C:\\Users\\a b\\AppData\\Roaming\\Matriarch\\bin', 'C:\\Users\\a b\\AppData\\Roaming\\Matriarch']);
   expect(cmd.slice(0, 4)).toEqual(['cmd', '/d', '/s', '/c']);
-  expect(cmd[4]).toBe('"ping -n 3 127.0.0.1 >nul & del /f /q "C:\\Users\\a b\\AppData\\Roaming\\Matriarch\\bin\\matriarch.exe" & rmdir /s /q "C:\\Users\\a b\\AppData\\Roaming\\Matriarch\\bin""');
+  expect(cmd[4]).toBe('"ping -n 3 127.0.0.1 >nul & del /f /q "C:\\Users\\a b\\AppData\\Roaming\\Matriarch\\bin\\matriarch.exe" & rmdir "C:\\Users\\a b\\AppData\\Roaming\\Matriarch\\bin" & rmdir "C:\\Users\\a b\\AppData\\Roaming\\Matriarch""');
 });

@@ -96,7 +96,10 @@ export function windowsRemovePathCommand(bin: string): string[] {
   return ['powershell', '-NoProfile', '-Command', script];
 }
 
-/** Windows 不能删除运行中的 exe：分离一个 cmd，等约 2 秒（本进程退出）后删除 exe 与目录。需以原样参数启动。 */
-export function windowsCleanupCommand(exe: string, dir: string): string[] {
-  return ['cmd', '/d', '/s', '/c', `"ping -n 3 127.0.0.1 >nul & del /f /q "${exe}" & rmdir /s /q "${dir}""`];
+/**
+ * Windows 不能删除运行中的 exe：分离一个 cmd，等约 2 秒（本进程退出）后删除这个 exe，
+ * 再按顺序用不递归的 rmdir 删除已经空了的目录（目录里还有别的文件时 rmdir 会失败、原样保留）。需以原样参数启动。
+ */
+export function windowsCleanupCommand(exe: string, emptyDirs: string[]): string[] {
+  return ['cmd', '/d', '/s', '/c', `"ping -n 3 127.0.0.1 >nul & del /f /q "${exe}"${emptyDirs.map((d) => ` & rmdir "${d}"`).join('')}"`];
 }
