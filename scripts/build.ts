@@ -173,10 +173,18 @@ const crlf = (s: string) => s.replace(/\r?\n/g, '\r\n');
 /** 安装包里的一键安装入口：切到安装包目录后运行 matriarch-server install（由服务端实现问答、体检与注册服务）。 */
 export function wrapperFiles(key: PlatformKey): Record<string, string> {
   if (!isWindowsKey(key)) {
+    // macOS 程序只做了 ad-hoc 签名、未经公证：浏览器下载的压缩包带 com.apple.quarantine，解出的文件继承它，
+    // Gatekeeper 会拦下 matriarch-server（"无法验证开发者"），复制到安装目录的 onnxruntime 动态库也会带上。
+    // 先在 cd 之前（$0 可能是相对路径）去掉整个安装包目录的隔离属性；失败不影响后续。
+    const unquarantine = key.startsWith('darwin-')
+      ? `# 去掉浏览器下载带来的隔离属性（com.apple.quarantine），否则 macOS 会拦下未公证的程序
+if [ "$(uname -s)" = Darwin ]; then xattr -dr com.apple.quarantine "$(dirname "$0")" 2>/dev/null || true; fi
+`
+      : '';
     return {
       'install.sh': `#!/bin/sh
 # Matriarch 服务端一键安装：在本目录运行 ./install.sh（参数见 README.txt，例如 ./install.sh --yes）
-cd "$(dirname "$0")" || exit 1
+${unquarantine}cd "$(dirname "$0")" || exit 1
 exec ./matriarch-server install "$@"
 `,
     };
@@ -201,6 +209,16 @@ exit $LASTEXITCODE
   };
 }
 
+const MAC_QUARANTINE_NOTE = `
+  macOS 提示"无法打开 matriarch-server，因为无法验证开发者"时：
+    本程序未经苹果公证。用浏览器下载的压缩包带有隔离属性（com.apple.quarantine），解压出的文件会继承它。
+    ./install.sh 会先自动去掉本目录的隔离属性；如果仍被拦下（例如直接运行了 ./matriarch-server），任选其一：
+      1. 在终端运行：xattr -dr com.apple.quarantine <本目录>   然后重新运行 ./install.sh
+      2. 在访达里按住 Control 点按（或右键）matriarch-server，选择"打开"，在弹窗里再点"打开"；
+         或到"系统设置 → 隐私与安全性"里点"仍要打开"。
+    用 curl / wget 在终端下载的压缩包不带隔离属性，不会遇到这个问题。
+`;
+
 /** 安装包 README.txt（中文）。 */
 export function bundleReadme(key: PlatformKey): string {
   const win = isWindowsKey(key);
@@ -215,7 +233,7 @@ export function bundleReadme(key: PlatformKey): string {
   都有默认值，直接回车即可；加 --yes 则全部使用默认值、不提问。
   随后自动：检查环境 → 下载向量模型 → 注册系统服务并启动 → 打印后台地址、初始账号 admin / 7410 与员工安装命令。
   首次登录后台后请立即修改 admin 的密码。
-
+${key.startsWith('darwin-') ? MAC_QUARANTINE_NOTE : ''}
   可选参数（${win ? 'install.cmd / .\\install.ps1' : './install.sh'} 后面跟参数，等同于 ${srv} install …）：
     --prefix <目录>            安装目录
     --port <端口>              服务端口（默认 8741）

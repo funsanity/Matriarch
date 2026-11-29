@@ -111,6 +111,36 @@ test('安装包 README（中文）：一键安装、停止/启动/状态/自启/
   expect(bundleReadme('windows-x64')).toContain('\r\n');
 });
 
+test('macOS 安装包未公证：install.sh 先去掉解压继承的 com.apple.quarantine（仅 Darwin），README 说明手动办法；Linux 包不带', () => {
+  const XATTR = 'xattr -dr com.apple.quarantine "$(dirname "$0")" 2>/dev/null || true';
+  for (const key of ['darwin-arm64', 'darwin-x64'] as const) {
+    const sh = wrapperFiles(key)['install.sh']!;
+    expect(sh).toContain(XATTR);
+    expect(sh).toContain('[ "$(uname -s)" = Darwin ]');
+    expect(sh.indexOf(XATTR)).toBeLessThan(sh.indexOf('exec ./matriarch-server install'));
+    const f = join(tmp, `install-${key}.sh`);
+    writeFileSync(f, sh);
+    expect(Bun.spawnSync(['/bin/sh', '-n', f]).exitCode).toBe(0);
+    // 实跑：假的 matriarch-server 原样回显参数；从别的目录调用也能找到；xattr 失败也不影响（|| true）
+    const dir = join(tmp, `run-${key}`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'install.sh'), sh);
+    writeFileSync(join(dir, 'matriarch-server'), '#!/bin/sh\necho "ran $*"\n');
+    chmodSync(join(dir, 'install.sh'), 0o755);
+    chmodSync(join(dir, 'matriarch-server'), 0o755);
+    const r = Bun.spawnSync(['/bin/sh', join(dir, 'install.sh'), '--yes'], { cwd: tmp });
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.toString().trim()).toBe('ran install --yes');
+    const readme = bundleReadme(key);
+    for (const s of ['com.apple.quarantine', 'xattr -dr com.apple.quarantine', '右键', '打开', '无法验证开发者'])
+      expect([key, s, readme.includes(s)]).toEqual([key, s, true]);
+  }
+  for (const key of ['linux-x64', 'linux-arm64'] as const) {
+    expect(wrapperFiles(key)['install.sh']).not.toContain('xattr');
+    expect(bundleReadme(key)).not.toContain('com.apple.quarantine');
+  }
+});
+
 test('交叉编译的 macOS 程序签名会失效：只在 macOS 构建机上对 darwin 目标重新做 ad-hoc 签名', () => {
   expect(shouldAdhocSign('darwin-x64', 'darwin')).toBe(true);
   expect(shouldAdhocSign('darwin-arm64', 'darwin')).toBe(true);
