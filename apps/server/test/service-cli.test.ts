@@ -343,6 +343,125 @@ describe('install', () => {
     expect(h.text()).toContain('已有安装');
   });
 
+  test('重新安装：问答中途取消（无效输入 / Ctrl-C）不会停止正在运行的旧服务', async () => {
+    const h = await installed();
+    h.busy.add(8741); // 旧服务占着端口
+    h.answers.push('abc', 'abc', 'abc', 'abc', 'abc');
+    expect(await h.cli('install', '--prefix', h.prefix)).toBe(1);
+    expect(h.text()).toContain('安装已取消');
+    expect(h.svc.calls).toEqual([]);
+    expect(h.svc.state.running).toBe(true);
+    // Ctrl-C：prompt 被中断
+    h.deps.prompt = async () => {
+      throw new Error('SIGINT');
+    };
+    expect(await h.cli('install', '--prefix', h.prefix)).toBe(1);
+    expect(h.text()).toContain('SIGINT');
+    expect(h.svc.calls).toEqual([]);
+    expect(h.svc.state.running).toBe(true);
+  });
+
+  test('重新安装：环境检查失败时不停止旧服务', async () => {
+    if (process.getuid?.() === 0) return;
+    const h = await installed();
+    h.busy.add(8741);
+    const ro = join(h.root, 'ro');
+    mkdirSync(ro);
+    chmodSync(ro, 0o500);
+    try {
+      expect(await h.cli('install', '--prefix', h.prefix, '--yes', '--data', join(ro, 'data'))).toBe(1);
+      expect(h.text()).toContain('✗ 数据目录');
+      expect(h.svc.calls).toEqual([]);
+      expect(h.svc.state.running).toBe(true);
+    } finally {
+      chmodSync(ro, 0o700);
+    }
+  });
+
+  test('重新安装：停止旧服务之后失败（注册失败 / 新服务无响应）→ 恢复原配置并重新启动原服务', async () => {
+    for (const fail of ['register', 'unhealthy'] as const) {
+      const h = await installed({}, '--port', '9200');
+      h.busy.add(9200);
+      const origStop = h.svc.b.stop;
+      h.svc.b.stop = (s) => {
+        origStop(s);
+        h.busy.delete(9200);
+      };
+      const before = readFileSync(join(h.prefix, 'server.json'), 'utf8');
+      const origRegister = h.svc.b.register;
+      if (fail === 'register') {
+        let first = true;
+        h.svc.b.register = (s) => {
+          if (first) {
+            first = false;
+            h.svc.calls.push('register!');
+            throw new ServiceError('注册失败（测试）');
+          }
+          return origRegister(s);
+        };
+      } else {
+        let first = true;
+        h.deps.waitHealthy = async () => {
+          const r = !first;
+          first = false;
+          return r;
+        };
+      }
+      expect(await h.cli('install', '--prefix', h.prefix, '--yes', '--port', '9300')).toBe(1);
+      expect(readFileSync(join(h.prefix, 'server.json'), 'utf8')).toBe(before);
+      expect(h.svc.state.running).toBe(true);
+      expect(h.svc.state.spec!.program).toContain(join(h.prefix, 'server.json'));
+      expect(h.svc.calls[0]).toBe('stop');
+      expect(h.svc.calls.at(-1)).toBe('start');
+      expect(h.text()).toContain('已恢复原配置并重新启动原服务');
+    }
+  });
+
+  test('重新安装 --yes：原端口被其他程序占用 → 失败并说明，不自动换端口、不改访问地址、不停服务', async () => {
+    const h = await installed();
+    h.svc.state.running = false; // 旧服务没在运行，端口被别的程序占了
+    h.busy.add(8741);
+    const before = readFileSync(join(h.prefix, 'server.json'), 'utf8');
+    expect(await h.cli('install', '--prefix', h.prefix, '--yes')).toBe(1);
+    expect(readFileSync(join(h.prefix, 'server.json'), 'utf8')).toBe(before);
+    const t = h.text();
+    expect(t).toContain('端口 8741');
+    expect(t).toContain('其他程序占用');
+    expect(t).toContain('--port');
+    expect(t).not.toContain('建议使用 8742');
+    expect(h.svc.calls).toEqual([]);
+  });
+
+  test('重新安装（问答）：原端口被其他程序占用时默认值仍是原端口，回车会重新检查，可改填新端口', async () => {
+    const h = await installed();
+    h.svc.state.running = false;
+    h.busy.add(8741);
+    h.answers.push('', '9400', '', '');
+    expect(await h.cli('install', '--prefix', h.prefix)).toBe(0);
+    expect(h.prompts[0]).toContain('[8741]');
+    expect(h.text()).toContain('其他程序占用');
+    expect(readServerJson(join(h.prefix, 'server.json')).port).toBe(9400);
+  });
+
+  test('重新安装：端口被自己正在运行的旧服务占用 → 沿用原端口（含显式 --port），停止发生在问答之后', async () => {
+    const h = await installed({}, '--port', '9200');
+    h.busy.add(9200);
+    const origStop = h.svc.b.stop;
+    h.svc.b.stop = (s) => {
+      expect(h.prompts.length).toBe(3); // 问答已完成
+      origStop(s);
+      h.busy.delete(9200);
+    };
+    h.answers.push('', '', '');
+    expect(await h.cli('install', '--prefix', h.prefix)).toBe(0);
+    expect(h.prompts[0]).toContain('[9200]');
+    expect(readServerJson(join(h.prefix, 'server.json')).port).toBe(9200);
+    h.busy.add(9200);
+    h.svc.calls.length = 0;
+    expect(await h.cli('install', '--prefix', h.prefix, '--yes', '--port', '9200')).toBe(0);
+    expect(h.svc.calls).toEqual(['stop', 'register', 'start']);
+  });
+
   test('开发模式（bun 运行源码）：不复制可执行文件，服务用 bun 运行入口文件', async () => {
     const h = harness({ execPath: '/x/bun', devEntry: '/repo/apps/server/src/main.ts' });
     expect(await h.cli('install', '--prefix', h.prefix, '--yes')).toBe(0);
