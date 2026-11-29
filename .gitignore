@@ -13,9 +13,8 @@ build/
 *.tsbuildinfo
 coverage/
 
-# ---- 构建产物：全部放在 output/，只保留测试报告 ----
-output/*
-!output/reports/
+# ---- 构建产物 ----
+output/
 
 # ---- 临时文件与本机测试数据（服务端数据库、被测仓库、员工端本地配置）----
 temp/
@@ -49,3 +48,12 @@ npm-debug.log*
 
 # ---- 子任务并行用的 git worktree ----
 .claude/worktrees/
+
+# ---- 只在本地维护、不上传：测试、端到端脚本与报告、AI 协作说明 ----
+# Git 里只放构建、运行、部署需要的内容
+AGENTS.md
+CLAUDE.md
+bunfig.toml
+tests/
+apps/*/test/
+scripts/e2e-*.ts

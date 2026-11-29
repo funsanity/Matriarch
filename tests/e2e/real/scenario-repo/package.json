@@ -1,6 +1,0 @@
-{
-  "name": "shop-cart",
-  "private": true,
-  "type": "module",
-  "scripts": { "test": "bun test" }
-}

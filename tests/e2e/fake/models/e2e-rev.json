@@ -1,5 +1,0 @@
-[
-  { "match": "（未解决）", "response": { "score": 40, "solved": false, "verified": false, "type": "", "comments": "问题没有解决，不应共享" } },
-  { "match": "【待完善】", "response": { "score": 70, "solved": true, "verified": true, "type": "", "comments": "缺少复现步骤和失败尝试" } },
-  { "response": { "score": 92, "solved": true, "verified": true, "type": "", "comments": "问题、原因、验证清楚" } }
-]
