@@ -151,3 +151,10 @@
 .mx-cmd-reply p { margin: 4px 0 0; }
 .mx-cmd-input { position: sticky; bottom: 0; display: flex; flex-direction: column; gap: 8px; }
 .mx-brief { display: flex; flex-direction: column; gap: 12px; }
+/* 成员页：员工安装 */
+.mx-install-card { margin-bottom: 16px; display: flex; flex-direction: column; gap: 10px; }
+.mx-install-card > p { margin: 0; }
+.mx-install-row { display: flex; flex-direction: column; gap: 4px; }
+.mx-install-label { font-size: 12px; color: var(--mx-text-3); }
+.mx-install-cmd { border-color: var(--mx-border); overflow-x: auto; white-space: nowrap; }
+.mx-install-ops { margin: 0; padding-left: 18px; font-size: 13px; color: var(--mx-text-2); }
