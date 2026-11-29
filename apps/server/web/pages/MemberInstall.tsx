@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { installCommands, isInstallName } from '@matriarch/shared/install';
 import { Badge, useT } from '@matriarch/shared/ui';
 
@@ -79,8 +79,11 @@ export function MemberInstallPanel({ name, serverUrl, onClose }: { name: string;
   const t = useT();
   const title = t('mb.install.forMember', { name });
   const cmds = installCommands(serverUrl, name);
+  const ref = useRef<HTMLElement>(null);
+  // 面板在成员列表上方：点了列表里靠下的成员时滚动过来
+  useEffect(() => { ref.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); }, [name]);
   return (
-    <section className="mx-panel mx-install-card" aria-label={title}>
+    <section ref={ref} className="mx-panel mx-install-card" aria-label={title}>
       <div className="mx-panel-title">{title}<span className="mx-spacer" /><button type="button" className="mx-btn mx-btn-ghost mx-btn-sm" onClick={onClose}>{t('common.close')}</button></div>
       {!isInstallName(name) && <p className="mx-hint mx-tone-warning">{t('mb.install.nameNotPrefilled', { name })}</p>}
       <Commands {...cmds} />
