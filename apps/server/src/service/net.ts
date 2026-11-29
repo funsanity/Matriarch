@@ -42,16 +42,6 @@ export async function findFreePort(start: number, isFree: (p: number) => Promise
   return null;
 }
 
-/** 本机该端口上是否有 HTTP 服务应答（任何状态码都算）。 */
-export async function httpAlive(port: number, timeoutMs = 2000): Promise<boolean> {
-  try {
-    await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(timeoutMs), redirect: 'manual' });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** 该端口上是否是 Matriarch（未登录访问 /api/v1/me 返回 401 JSON）。 */
 export async function matriarchAlive(port: number, timeoutMs = 2000): Promise<boolean> {
   try {

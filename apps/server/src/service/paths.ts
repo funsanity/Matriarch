@@ -1,4 +1,4 @@
-import { posix, win32 } from 'node:path';
+import nativePath, { posix, win32 } from 'node:path';
 import type { Os, Scope } from './types';
 
 export function pathFor(os: Os) {
@@ -26,9 +26,9 @@ export function exeName(os: Os): string {
   return os === 'win32' ? 'matriarch-server.exe' : 'matriarch-server';
 }
 
-/** 安装目录内的固定布局（契约）。 */
+/** 安装目录内的固定布局（契约）。要在本机文件系统上操作，用本机的 path 实现。 */
 export function layout(os: Os, prefix: string) {
-  const p = pathFor(os);
+  const p = nativePath;
   const logs = p.join(prefix, 'logs');
   return {
     exe: p.join(prefix, exeName(os)),

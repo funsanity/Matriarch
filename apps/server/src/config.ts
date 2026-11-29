@@ -22,6 +22,8 @@ export interface ServerJson {
   autostart?: boolean;
   label?: string;
   scope?: 'user' | 'system';
+  /** 系统级服务的运行用户（sudo 安装时的 SUDO_USER）；用户级不写。 */
+  user?: string;
   env?: Record<string, string>;
 }
 
@@ -81,6 +83,7 @@ export function readServerJson(file: string): ServerJson {
   if (typeof o.autostart === 'boolean') out.autostart = o.autostart;
   if (typeof o.label === 'string' && o.label) out.label = o.label;
   if (o.scope === 'user' || o.scope === 'system') out.scope = o.scope;
+  if (typeof o.user === 'string' && o.user) out.user = o.user;
   if (o.env && typeof o.env === 'object' && !Array.isArray(o.env)) {
     out.env = Object.fromEntries(Object.entries(o.env as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string'));
   }
