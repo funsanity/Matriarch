@@ -12,6 +12,7 @@ import { cachedMemory, cacheMemory } from '../local/cache';
 import { enqueue } from '../local/queue';
 import { loadInbox, searchOffline, syncOnce, type SearchHit } from '../local/sync';
 import { emptyBody, PersonalStore } from '../personal/store';
+import { pausedResult } from '../onboard/state';
 import { explain, fail, ok, type McpSession } from './session';
 
 const SECTION_LABELS: [keyof Memory['body'], string][] = [
@@ -47,6 +48,8 @@ export function registerMemberTools(server: McpServer, s: McpSession): void {
     description: '检索团队记忆（摘要）。改动不熟悉的代码、遇到报错、开始新任务前先查一下。返回 id、标题、摘要、召回理由，★ 表示收藏。',
     inputSchema: { query: z.string().min(1).max(500), types: z.array(z.string()).optional(), languages: z.array(z.string()).optional(), limit: z.number().int().min(1).max(20).optional() },
   }, async ({ query, types, languages, limit }) => {
+    const paused = pausedResult();
+    if (paused) return paused;
     let hits: SearchHit[] = [];
     let offline = false;
     let note = '';
@@ -78,6 +81,8 @@ export function registerMemberTools(server: McpServer, s: McpSession): void {
     description: '读取一条团队记忆的全文（含证据与版本核对）。每个会话有读取额度。',
     inputSchema: { id: z.string().min(1).max(100) },
   }, async ({ id }) => {
+    const paused = pausedResult();
+    if (paused) return paused;
     const budget = s.index().budget;
     if (s.getCount >= budget.getMemoryPerSession) {
       return ok(`本会话的全文读取额度（${budget.getMemoryPerSession} 条）已用完。请根据已有摘要继续，或在新会话中再读取。`);
@@ -126,6 +131,8 @@ export function registerMemberTools(server: McpServer, s: McpSession): void {
       range: z.string().max(200).optional().describe('diff_scope=range 时，如 abc123..def456'),
     },
   }, async ({ summary_of_attempts, error_text, diff_scope, range }) => {
+    const paused = pausedResult();
+    if (paused) return paused;
     let scope: DiffScope;
     if (diff_scope === 'range') {
       const [from, to] = (range ?? '').split('..');
@@ -193,6 +200,8 @@ export function registerMemberTools(server: McpServer, s: McpSession): void {
   });
 
   server.registerTool('list_favorites', { description: '列出收藏的记忆（含负责人的收藏）。', inputSchema: {} }, async () => {
+    const paused = pausedResult();
+    if (paused) return paused;
     try {
       if (!s.projectId) throw new ApiUnavailable('项目未同步');
       const { entries } = await s.api.get<{ entries: RecallEntry[] }>('/favorites', { project: s.projectId });

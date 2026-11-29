@@ -1,10 +1,12 @@
 #!/usr/bin/env bun
-import { createInterface } from 'node:readline';
-import { parseArgs } from 'node:util';
-import { Api, ApiError, ApiUnavailable, MODEL_CALL_TIMEOUT_MS } from './api/client';
+import { VERSION } from '@matriarch/shared/version';
+import { Api, ApiUnavailable, MODEL_CALL_TIMEOUT_MS } from './api/client';
 import { bindingDirFor, readBindingFile, resolveBinding, writeBinding } from './config/binding';
-import { matriarchHome } from './config/home';
 import { getProfile, loadProfiles, saveProfile } from './config/profiles';
+import { describeError, opts, readSecretTty } from './onboard/io';
+import type { Sys } from './onboard/sys';
+
+export { readSecretTty };
 
 export interface CliIo {
   cwd: string;
@@ -14,6 +16,12 @@ export interface CliIo {
   choose?(question: string, options: string[]): Promise<string>;
   /** 是 / 否确认；未注入时从标准输入读一行。 */
   confirm?(question: string): Promise<boolean>;
+  /** 读一行文字（如账号）；未注入时在终端里询问。 */
+  ask?(question: string): Promise<string>;
+  /** 能否交互提问；未注入时看 stdin 是否终端。 */
+  interactive?: boolean;
+  /** 系统交互（HOME、SHELL、PATH、外部命令）；测试注入以重定向。 */
+  sys?: Partial<Sys>;
 }
 
 export type Command = (args: string[], io: CliIo) => Promise<number>;
@@ -23,6 +31,17 @@ export const extraCommands = new Map<string, Command>();
 
 const HELP = `用法：matriarch <命令>
 
+快速上手：从管理后台「成员」页复制一键安装命令粘贴运行，然后 cd 你的仓库 && matriarch install
+
+  self-install --server <地址> [--name <账号>] [--yes] [--no-path]
+                                                              安装到用户目录并加入 PATH，然后登录、保存 Agent 档案、体检
+                                                              （一键安装命令会自动运行；--no-path 不改 shell 配置）
+  setup [--server <地址>] [--name <账号>]                     登录并为默认 Agent 签发令牌（保存为档案 agent），然后体检
+  doctor [--server <地址>]                                    体检：安装位置、PATH、登录、Agent 档案、服务端版本、git、Agent 工具
+  pause                                                       暂停：hook 不再注入或记录，MCP 检索返回“已暂停”（仓库配置不变）
+  resume                                                      恢复
+  self-uninstall [--purge] [--yes]                            卸载：移除各仓库接入、PATH 设置与程序；--purge 同时删除档案与个人记忆
+  version                                                     显示版本
   login --server <地址> --name <账号> [--profile <档案名>]   人类登录，保存档案
   profile add --name <档案名> --token <令牌> --server <地址>   保存 Agent 档案
   profile list                                                列出档案
@@ -44,8 +63,10 @@ const HELP = `用法：matriarch <命令>
                                                               处理事件
   sync                                                        立即同步（上传读取记录与会话报告，更新本地召回索引与消息）
   submit-diff --base <sha> --head <sha>                       CI 兜底提交（环境变量档案）
-  install claude|codex|gemini|cursor|vscode [--as <档案名>] [--project <代码>]
-                                                              在项目级配置中接入 Agent 工具（MCP、hook、入口规则）
+  install [claude|codex|gemini|cursor|vscode] [--as <档案名>] [--project <代码>]
+                                                              在项目级配置中接入 Agent 工具（MCP、hook、入口规则）；
+                                                              不写工具 = 接入本机检测到的 claude / codex / gemini / cursor，
+                                                              不写 --as = 用已有绑定或 agent 档案，不写 --project = 自动选择
   install --list                                              列出支持的工具与召回级别（hook / rules）
   uninstall claude|codex|gemini|cursor|vscode                 移除接入
   ui [--port <端口>] [--no-open] [--profile <人类档案>]        打开本地网页（仅本机 127.0.0.1，以人类身份）
@@ -55,33 +76,6 @@ const HELP = `用法：matriarch <命令>
   rules export [--out .matriarch/rules.json]                  导出本项目的检查规则与人类确认的误报位置，供 CI 使用
   mirror status                                               查看本项目记忆 Git 镜像状态（只读；设置在管理后台）`;
 
-function opts(args: string[], spec: Record<string, { type: 'string' | 'boolean' }>) {
-  return parseArgs({ args, options: spec, allowPositionals: true, strict: false }).values as Record<string, string | boolean | undefined>;
-}
-
-/** 终端无回显读取密码；非终端时读一行 stdin。 */
-export async function readSecretTty(prompt: string): Promise<string> {
-  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: !!process.stdin.isTTY });
-  const out = rl as unknown as { _writeToOutput?: (s: string) => void };
-  if (process.stdin.isTTY) {
-    process.stdout.write(prompt);
-    out._writeToOutput = () => {};
-  }
-  return new Promise((resolve) => {
-    rl.question(process.stdin.isTTY ? '' : prompt, (answer) => {
-      rl.close();
-      if (process.stdin.isTTY) process.stdout.write('\n');
-      resolve(answer);
-    });
-  });
-}
-
-function describeError(err: unknown): string {
-  if (err instanceof ApiUnavailable) return `服务端不可达：${err.message}`;
-  if (err instanceof ApiError) return `${err.code}：${err.message}`;
-  return err instanceof Error ? err.message : String(err);
-}
-
 const commands: Record<string, Command> = {
   async login(args, io) {
     const o = opts(args, { server: { type: 'string' }, name: { type: 'string' }, profile: { type: 'string' } });
@@ -89,17 +83,8 @@ const commands: Record<string, Command> = {
       io.err('需要 --server 与 --name');
       return 2;
     }
-    const password = process.env.MATRIARCH_PASSWORD ?? (await (io.readSecret ?? readSecretTty)('密码：'));
-    try {
-      const res = await new Api({ server: o.server, token: '' }).post<{ token: string; member: { id: string; kind: 'human' | 'agent' } }>('/auth/login', { name: o.name, password });
-      const name = typeof o.profile === 'string' ? o.profile : 'me';
-      saveProfile({ name, server: o.server, kind: res.member.kind, memberId: res.member.id, token: res.token });
-      io.out(`已登录，档案「${name}」已保存到 ${matriarchHome()}`);
-      return 0;
-    } catch (err) {
-      io.err(`登录失败：${describeError(err)}`);
-      return 1;
-    }
+    const { loginProfile } = await import('./onboard/setup');
+    return (await loginProfile(o.server, o.name, typeof o.profile === 'string' ? o.profile : 'me', io)) ? 0 : 1;
   },
 
   async profile(args, io) {
@@ -233,32 +218,57 @@ const commands: Record<string, Command> = {
       for (const x of AGENT_TOOLS) io.out(`${x.name}\t${x.level}\t${x.label}：${x.detail}`);
       return 0;
     }
-    const tool = args[0];
-    const spec = agentTool(tool);
-    if (!spec) {
-      io.err(`用法：matriarch install ${AGENT_TOOLS.map((x) => x.name).join('|')} [--as <档案名>] [--project <代码>]；matriarch install --list`);
+    const usage = `用法：matriarch install [${AGENT_TOOLS.map((x) => x.name).join('|')}] [--as <档案名>] [--project <代码>]；matriarch install --list`;
+    const tool = args[0] && !args[0].startsWith('-') ? args[0] : undefined;
+    if (tool && !agentTool(tool)) {
+      io.err(usage);
       return 2;
     }
-    const o = opts(args.slice(1), { as: { type: 'string' }, project: { type: 'string' } });
+    const o = opts(tool ? args.slice(1) : args, { as: { type: 'string' }, project: { type: 'string' } });
+    const { resolveSys } = await import('./onboard/sys');
+    const { detectAgentTools, AGENT_PROFILE } = await import('./onboard/setup');
+    const { recordInstall } = await import('./onboard/state');
+    const tools = tool ? [tool] : detectAgentTools(resolveSys(io.sys));
+    if (tools.length === 0) {
+      io.err('没有在 PATH 中检测到 claude / codex / gemini / cursor。请显式指定工具，例如：matriarch install claude（支持 claude|codex|gemini|cursor|vscode）');
+      return 2;
+    }
+    if (!tool) io.out(`检测到 Agent 工具：${tools.join('、')}`);
     const repoRoot = bindingDirFor(io.cwd);
     const existing = readBindingFile(repoRoot);
-    const project = typeof o.project === 'string' ? o.project : existing?.project;
-    const profile = typeof o.as === 'string' ? o.as : existing?.profile;
-    if (!project || !profile) {
-      io.err('需要 --project 与 --as（或先用 matriarch bind 绑定）');
+    const profile = typeof o.as === 'string' ? o.as : existing?.profile ?? (getProfile(AGENT_PROFILE) ? AGENT_PROFILE : undefined);
+    if (!profile) {
+      io.err('需要 --as <Agent 档案名>（或先运行 matriarch setup 保存档案 agent，或用 matriarch bind 绑定）');
       return 2;
+    }
+    let project = typeof o.project === 'string' ? o.project : existing?.project;
+    if (!project) {
+      const { autoProject } = await import('./onboard/auto');
+      const r = await autoProject(io, getProfile(profile));
+      if (typeof r === 'number') return r;
+      project = r;
     }
     try {
       writeBinding(repoRoot, { project, profile });
-      const files = spec.install(repoRoot);
-      io.out(`已接入 ${tool}（项目 ${project}，身份 ${profile}，召回级别 ${spec.level}）：.matriarch.json、${files.join('、')}`);
-      if (!getProfile(profile)) io.out(`注意：档案「${profile}」尚未保存，用 matriarch profile add 保存后生效。`);
-      if (spec.notice) io.out(spec.notice);
-      return 0;
     } catch (err) {
       io.err(`接入失败：${describeError(err)}`);
       return 1;
     }
+    let failed = 0;
+    for (const name of tools) {
+      const spec = agentTool(name)!;
+      try {
+        const files = spec.install(repoRoot);
+        recordInstall(repoRoot, name);
+        io.out(`已接入 ${name}（项目 ${project}，身份 ${profile}，召回级别 ${spec.level}）：.matriarch.json、${files.join('、')}`);
+        if (spec.notice) io.out(spec.notice);
+      } catch (err) {
+        failed++;
+        io.err(`接入 ${name} 失败：${describeError(err)}`);
+      }
+    }
+    if (!getProfile(profile)) io.out(`注意：档案「${profile}」尚未保存，用 matriarch setup 或 matriarch profile add 保存后生效。`);
+    return failed ? 1 : 0;
   },
 
   async uninstall(args, io) {
@@ -272,6 +282,7 @@ const commands: Record<string, Command> = {
     const repoRoot = bindingDirFor(io.cwd);
     try {
       spec.uninstall(repoRoot);
+      (await import('./onboard/state')).forgetInstall(repoRoot, spec.name);
       io.out(`已移除 ${tool} 接入（.matriarch.json 保留）`);
       return 0;
     } catch (err) {
@@ -426,9 +437,11 @@ const commands: Record<string, Command> = {
   },
 
   async status(_args, io) {
+    const { isPaused } = await import('./onboard/state');
+    if (isPaused()) io.out('状态：已暂停（matriarch resume 恢复）');
     const b = resolveBinding(io.cwd);
     if (!b) {
-      io.out('当前目录未绑定项目。用 matriarch bind --project <代码> --profile <档案名> 绑定。');
+      io.out('当前目录未绑定项目。用 matriarch install 接入，或 matriarch bind --project <代码> --profile <档案名> 绑定。');
       return 0;
     }
     io.out(`项目：${b.project}\n档案：${b.profile.name}（${b.profile.kind === 'agent' ? 'Agent' : '人类'}）\n服务端：${b.profile.server}\n仓库：${b.repoRoot}`);
@@ -444,6 +457,35 @@ const commands: Record<string, Command> = {
   async mirror(args, io) {
     return (await import('./mirror-cmd')).mirrorCommand(args, io);
   },
+
+  async 'self-install'(args, io) {
+    return (await import('./onboard/self')).selfInstallCommand(args, io);
+  },
+
+  async 'self-uninstall'(args, io) {
+    return (await import('./onboard/self')).selfUninstallCommand(args, io);
+  },
+
+  async setup(args, io) {
+    return (await import('./onboard/setup')).setupCommand(args, io);
+  },
+
+  async doctor(args, io) {
+    return (await import('./onboard/setup')).doctorCommand(args, io);
+  },
+
+  async pause(args, io) {
+    return (await import('./onboard/self')).pauseCommand(args, io);
+  },
+
+  async resume(args, io) {
+    return (await import('./onboard/self')).resumeCommand(args, io);
+  },
+
+  async version(_args, io) {
+    io.out(`matriarch ${VERSION}`);
+    return 0;
+  },
 };
 
 export async function main(argv: string[], io: CliIo): Promise<number> {
@@ -452,6 +494,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     io.out(HELP);
     return 0;
   }
+  if (cmd === '--version' || cmd === '-v') return commands.version!(rest, io);
   const fn = commands[cmd] ?? extraCommands.get(cmd);
   if (!fn) {
     io.err(`未知命令：${cmd}\n\n${HELP}`);

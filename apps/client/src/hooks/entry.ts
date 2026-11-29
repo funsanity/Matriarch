@@ -4,6 +4,7 @@ import { enqueue } from '../local/queue';
 import { RecallIndex } from '../local/recall-index';
 import { ruleGuard } from '../check/rules';
 import { safeName } from '../local/fs';
+import { isPaused } from '../onboard/state';
 import * as claude from './claude';
 import * as codex from './codex';
 import * as cursor from './cursor';
@@ -37,6 +38,8 @@ const INTRO = '[Matriarch] 本项目已接入团队记忆：遇到不熟悉的�
 /** 处理一次 hook 调用，返回要写到 stdout 的内容（可能为空）。只读本地，不访问服务端。 */
 export async function handleHook(tool: HookTool, eventName: string, rawInput: HookInput): Promise<string> {
   try {
+    // matriarch pause：不注入、不记录会话
+    if (isPaused()) return '';
     const adapter = ADAPTERS[tool] ?? claude;
     const event = eventName || String(rawInput?.hook_event_name ?? '');
     const input = rawInput && typeof rawInput === 'object' && adapter.normalize ? adapter.normalize(event, rawInput) : rawInput;
@@ -107,7 +110,7 @@ export async function handleHook(tool: HookTool, eventName: string, rawInput: Ho
 export async function runHookProcess(tool: string, eventName: string): Promise<never> {
   const timer = setTimeout(() => process.exit(0), HOOK_BUDGET_MS);
   try {
-    if (!HOOK_TOOLS.includes(tool as HookTool)) process.exit(0);
+    if (!HOOK_TOOLS.includes(tool as HookTool) || isPaused()) process.exit(0);
     const raw = await Bun.stdin.text();
     const delay = Number(process.env.MATRIARCH_HOOK_TEST_DELAY_MS ?? 0);
     if (delay > 0) await Bun.sleep(delay);

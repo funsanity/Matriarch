@@ -9,6 +9,9 @@ export interface Profile {
   kind: MemberKind;
   memberId: Id;
   token: string;
+  /** setup 签发的 Agent 令牌：服务端令牌 id（用于吊销）与标签（matriarch@<主机名>）。 */
+  tokenId?: string;
+  tokenLabel?: string;
 }
 
 interface ConfigFile {
