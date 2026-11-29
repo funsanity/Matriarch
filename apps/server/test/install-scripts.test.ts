@@ -133,13 +133,13 @@ test('sh 脚本里变量后面紧跟中文时必须写成 ${var}：bash 会把�
     expect(bad).toEqual([]);
   }
   // 真实运行：key 后面紧跟全角括号仍能正确展开
-  const p = Bun.spawnSync(['sh', '-c', `${installSh({ serverUrl: 'http://srv:8741' }).split('\nmain()')[0]}\nkey=darwin-arm64; say "下载员工端（\${key}）…"`]);
+  const p = Bun.spawnSync(['sh', '-c', `${installSh({ serverUrl: 'http://srv:8741', name: null }).split('\nmain()')[0]}\nkey=darwin-arm64; say "下载员工端（\${key}）…"`]);
   expect(p.stdout.toString() + p.stderr.toString()).toContain('下载员工端（darwin-arm64）…');
 });
 
 test('没有终端时：设置了 MATRIARCH_PASSWORD 就不再提示“没有可用的终端”', () => {
-  const head = installSh({ serverUrl: 'http://srv:8741' }).split('\nmain()')[0];
-  const script = installSh({ serverUrl: 'http://srv:8741' });
+  const head = installSh({ serverUrl: 'http://srv:8741', name: null }).split('\nmain()')[0];
+  const script = installSh({ serverUrl: 'http://srv:8741', name: null });
   const block = script.slice(script.indexOf('  tty=${MATRIARCH_INSTALL_TTY'), script.indexOf('  fi', script.indexOf('  tty=${MATRIARCH_INSTALL_TTY')) + 4);
   const run = (pw: string) => {
     const p = Bun.spawnSync(['sh', '-c', `${head}\nMATRIARCH_INSTALL_TTY=/nonexistent/tty\n${pw}\n${block.replace(/"\$tmp"[^<]*</g, 'true <')}`]);
