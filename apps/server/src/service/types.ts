@@ -58,6 +58,8 @@ export class ServiceError extends Error {}
 
 export function runOk(run: Runner, cmd: string[], what: string): RunResult {
   const r = run(cmd);
-  if (r.code !== 0) throw new ServiceError(`${what}失败（${cmd.join(' ')}）：${(r.stderr || r.stdout).trim() || `退出码 ${r.code}`}`);
+  // -EncodedCommand 后面是一长串 base64，错误信息里不展示
+  const shown = cmd.includes('-EncodedCommand') ? 'powershell' : cmd.join(' ');
+  if (r.code !== 0) throw new ServiceError(`${what}失败（${shown}）：${(r.stderr || r.stdout).trim() || `退出码 ${r.code}`}`);
   return r;
 }
