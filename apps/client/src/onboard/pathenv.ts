@@ -10,12 +10,20 @@ const FISH_FILE = ['.config', 'fish', 'conf.d', 'matriarch.fish'];
 const homeOf = (env: Env) => env.HOME || homedir();
 const zdot = (env: Env) => env.ZDOTDIR || homeOf(env);
 
-/** 当前 $SHELL 要写的 rc 文件：zsh → .zshrc；bash → .bashrc（macOS 另加 .bash_profile）；fish → conf.d/matriarch.fish；其他 → .profile。 */
+/**
+ * macOS 的终端启动登录 bash，只读 .bash_profile、.bash_login、.profile 中第一个存在的。
+ * 写进那一个；都不存在时才新建 .bash_profile——否则新建的 .bash_profile 会让 bash 不再读用户已有的 .profile（Homebrew、nvm 的 PATH 丢失）。
+ */
+function bashLoginFile(home: string): string {
+  return ['.bash_profile', '.bash_login', '.profile'].map((f) => join(home, f)).find((f) => existsSync(f)) ?? join(home, '.bash_profile');
+}
+
+/** 当前 $SHELL 要写的 rc 文件：zsh → .zshrc；bash → .bashrc（macOS 另加登录文件）；fish → conf.d/matriarch.fish；其他 → .profile。 */
 export function posixRcFiles(env: Env, platform: NodeJS.Platform): string[] {
   const home = homeOf(env);
   const shell = basename(env.SHELL ?? '');
   if (shell === 'zsh') return [join(zdot(env), '.zshrc')];
-  if (shell === 'bash') return platform === 'darwin' ? [join(home, '.bashrc'), join(home, '.bash_profile')] : [join(home, '.bashrc')];
+  if (shell === 'bash') return platform === 'darwin' ? [join(home, '.bashrc'), bashLoginFile(home)] : [join(home, '.bashrc')];
   if (shell === 'fish') return [join(home, ...FISH_FILE)];
   return [join(home, '.profile')];
 }
@@ -23,7 +31,7 @@ export function posixRcFiles(env: Env, platform: NodeJS.Platform): string[] {
 /** 卸载时没有安装记录的兜底：所有可能写过的文件。 */
 function allRcFiles(env: Env): string[] {
   const home = homeOf(env);
-  return [...new Set([join(zdot(env), '.zshrc'), join(home, '.zshrc'), join(home, '.bashrc'), join(home, '.bash_profile'), join(home, '.profile'), join(home, ...FISH_FILE)])];
+  return [...new Set([join(zdot(env), '.zshrc'), join(home, '.zshrc'), join(home, '.bashrc'), join(home, '.bash_profile'), join(home, '.bash_login'), join(home, '.profile'), join(home, ...FISH_FILE)])];
 }
 
 /** 双引号内需要转义的字符：\ " $ `。 */
@@ -96,7 +104,10 @@ export function windowsRemovePathCommand(bin: string): string[] {
   return ['powershell', '-NoProfile', '-Command', script];
 }
 
-/** Windows 不能删除运行中的 exe：分离一个 cmd，等约 2 秒（本进程退出）后删除 exe 与目录。需以原样参数启动。 */
-export function windowsCleanupCommand(exe: string, dir: string): string[] {
-  return ['cmd', '/d', '/s', '/c', `"ping -n 3 127.0.0.1 >nul & del /f /q "${exe}" & rmdir /s /q "${dir}""`];
+/**
+ * Windows 不能删除运行中的 exe：分离一个 cmd，等约 2 秒（本进程退出）后删除这个 exe，
+ * 再按顺序用不递归的 rmdir 删除已经空了的目录（目录里还有别的文件时 rmdir 会失败、原样保留）。需以原样参数启动。
+ */
+export function windowsCleanupCommand(exe: string, emptyDirs: string[]): string[] {
+  return ['cmd', '/d', '/s', '/c', `"ping -n 3 127.0.0.1 >nul & del /f /q "${exe}"${emptyDirs.map((d) => ` & rmdir "${d}"`).join('')}"`];
 }

@@ -16,7 +16,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const rel = (files: string[]) => files.map((f) => f.slice(home.length + 1));
 
-test('按 $SHELL 选择 rc 文件：zsh / bash（macOS 另加 .bash_profile）/ fish / 其他 → .profile；ZDOTDIR 生效', () => {
+test('按 $SHELL 选择 rc 文件：zsh / bash（macOS 另加登录文件，都不存在时为 .bash_profile）/ fish / 其他 → .profile；ZDOTDIR 生效', () => {
   expect(rel(posixRcFiles({ HOME: home, SHELL: '/bin/zsh' }, 'darwin'))).toEqual(['.zshrc']);
   expect(posixRcFiles({ HOME: home, SHELL: '/bin/zsh', ZDOTDIR: join(home, 'zd') }, 'darwin')).toEqual([join(home, 'zd', '.zshrc')]);
   expect(rel(posixRcFiles({ HOME: home, SHELL: '/bin/bash' }, 'darwin'))).toEqual(['.bashrc', '.bash_profile']);
@@ -43,6 +43,35 @@ test('PATH 标记块：幂等追加、保留原内容、卸载逐字节恢复；
   expect(removed.sort()).toEqual([join(home, '.bash_profile'), join(home, '.bashrc')].sort());
   expect(readFileSync(join(home, '.bashrc'), 'utf8')).toBe(orig);
   expect(existsSync(join(home, '.bash_profile'))).toBe(false);
+});
+
+test('macOS + bash：写进 bash 登录时实际读取的第一个文件（.bash_profile → .bash_login → .profile），不新建 .bash_profile 遮住已有的 .profile', () => {
+  const env = { HOME: home, SHELL: '/bin/bash' };
+  const profile = '# Homebrew\neval "$(/opt/homebrew/bin/brew shellenv)"\nexport NVM_DIR="$HOME/.nvm"\n';
+  writeFileSync(join(home, '.profile'), profile);
+  expect(rel(posixRcFiles(env, 'darwin'))).toEqual(['.bashrc', '.profile']);
+  const recs = addPosixPath(bin, env, 'darwin');
+  expect(recs).toEqual([{ file: join(home, '.bashrc'), created: true }, { file: join(home, '.profile'), created: false }]);
+  expect(existsSync(join(home, '.bash_profile'))).toBe(false);
+  expect(readFileSync(join(home, '.profile'), 'utf8')).toContain(`export PATH="${bin}:$PATH"`);
+  removePosixPath(recs);
+  expect(readFileSync(join(home, '.profile'), 'utf8')).toBe(profile);
+  expect(existsSync(join(home, '.bashrc'))).toBe(false);
+
+  writeFileSync(join(home, '.bash_login'), 'export A=1\n');
+  expect(rel(posixRcFiles(env, 'darwin'))).toEqual(['.bashrc', '.bash_login']);
+  writeFileSync(join(home, '.bash_profile'), 'export B=1\n');
+  expect(rel(posixRcFiles(env, 'darwin'))).toEqual(['.bashrc', '.bash_profile']);
+  // Linux 的 bash 照旧只写 .bashrc
+  expect(rel(posixRcFiles(env, 'linux'))).toEqual(['.bashrc']);
+});
+
+test('removePosixPath 没有安装记录时也清理 .bash_login 中的标记块', () => {
+  writeFileSync(join(home, '.bash_login'), 'export A=1\n');
+  addPosixPath(bin, { HOME: home, SHELL: '/bin/bash' }, 'darwin');
+  expect(readFileSync(join(home, '.bash_login'), 'utf8')).toContain('# matriarch:begin');
+  expect(removePosixPath(undefined, { HOME: home })).toContain(join(home, '.bash_login'));
+  expect(readFileSync(join(home, '.bash_login'), 'utf8')).toBe('export A=1\n');
 });
 
 test('fish：conf.d 独立文件用 fish_add_path；路径中的特殊字符被转义', () => {
@@ -81,8 +110,8 @@ test('Windows：用户 PATH 增删通过 powershell SetEnvironmentVariable，单
   expect(rm[3]).toContain('-ne $b');
 });
 
-test('Windows：运行中的 exe 无法删除 → 分离的 cmd 延迟清理命令', () => {
-  const cmd = windowsCleanupCommand('C:\\Users\\a b\\AppData\\Roaming\\Matriarch\\bin\\matriarch.exe', 'C:\\Users\\a b\\AppData\\Roaming\\Matriarch\\bin');
+test('Windows：运行中的 exe 无法删除 → 分离的 cmd 延迟删除该 exe，再用不递归的 rmdir 删空目录', () => {
+  const cmd = windowsCleanupCommand('C:\\Users\\a b\\AppData\\Roaming\\Matriarch\\bin\\matriarch.exe', ['C:\\Users\\a b\\AppData\\Roaming\\Matriarch\\bin', 'C:\\Users\\a b\\AppData\\Roaming\\Matriarch']);
   expect(cmd.slice(0, 4)).toEqual(['cmd', '/d', '/s', '/c']);
-  expect(cmd[4]).toBe('"ping -n 3 127.0.0.1 >nul & del /f /q "C:\\Users\\a b\\AppData\\Roaming\\Matriarch\\bin\\matriarch.exe" & rmdir /s /q "C:\\Users\\a b\\AppData\\Roaming\\Matriarch\\bin""');
+  expect(cmd[4]).toBe('"ping -n 3 127.0.0.1 >nul & del /f /q "C:\\Users\\a b\\AppData\\Roaming\\Matriarch\\bin\\matriarch.exe" & rmdir "C:\\Users\\a b\\AppData\\Roaming\\Matriarch\\bin" & rmdir "C:\\Users\\a b\\AppData\\Roaming\\Matriarch""');
 });
