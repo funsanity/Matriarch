@@ -63,19 +63,18 @@ export function systemdBackend(ctx: SystemdContext): ServiceBackend {
     runOk(run, ctl(spec, 'daemon-reload'), '重新加载 systemd');
   };
   const applyAutostart = (spec: ServiceSpec): string[] => {
-    if (!spec.autostart) {
-      run(ctl(spec, 'disable', unit(spec)));
-      return [];
-    }
-    runOk(run, ctl(spec, 'enable', unit(spec)), '开启开机自启');
+    if (spec.autostart) runOk(run, ctl(spec, 'enable', unit(spec)), '开启开机自启');
+    else run(ctl(spec, 'disable', unit(spec)));
     if (spec.scope !== 'user') return [];
-    // 用户级服务默认只在该用户登录后运行；linger 让它开机即启动、退出登录后继续运行
+    // 用户级服务默认只在该用户登录期间运行：没有 linger，退出登录（含断开 SSH）后服务随之停止。
+    // linger 管的是"退出登录后继续运行"（自启管的是"开机时启动"），所以不论是否自启都要开启
     const r = run(['loginctl', 'enable-linger', ctx.user]);
     if (r.code === 0) return [];
-    return [
-      `未能开启 linger（loginctl enable-linger ${ctx.user}：${(r.stderr || r.stdout).trim() || `退出码 ${r.code}`}）。` +
-        `服务只会在你登录后启动；需要开机即启动请让管理员执行：sudo loginctl enable-linger ${ctx.user}`,
-    ];
+    const why = `未能开启 linger（loginctl enable-linger ${ctx.user}：${(r.stderr || r.stdout).trim() || `退出码 ${r.code}`}）。`;
+    const effect = spec.autostart
+      ? '服务只会在你登录后启动，且在你退出登录（包括断开 SSH）后停止'
+      : '你退出登录（包括断开 SSH）后服务会随之停止';
+    return [`${why}${effect}。请让有 sudo 权限的管理员执行：sudo loginctl enable-linger ${ctx.user}`];
   };
   return {
     kind: 'systemd',

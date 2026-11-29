@@ -178,6 +178,28 @@ describe('systemd 后端', () => {
     expect(w[0]).toContain('sudo loginctl enable-linger alice');
   });
 
+  test('用户级关闭自启：仍开启 linger（否则退出登录 / 断开 SSH 后服务随之停止）', () => {
+    const r = fakeRunner();
+    const b = systemdBackend(ctx(r.run));
+    const s = spec({ os: 'linux', label: 'matriarch', autostart: false });
+    expect(b.register(s)).toEqual([]);
+    expect(r.text()).toEqual([`systemctl --user link ${b.definitionPath(s)}`, 'systemctl --user daemon-reload', 'systemctl --user disable matriarch.service', 'loginctl enable-linger alice']);
+    // autostart off 也一样
+    r.calls.length = 0;
+    expect(b.setAutostart(s)).toEqual([]);
+    expect(r.text()).toContain('loginctl enable-linger alice');
+  });
+
+  test('用户级关闭自启且 linger 失败 → 警告：退出登录后服务会停止，并给出管理员命令', () => {
+    const r = fakeRunner((c) => (c[0] === 'loginctl' ? { code: 1, stderr: 'Access denied' } : undefined));
+    const b = systemdBackend(ctx(r.run));
+    const w = b.register(spec({ os: 'linux', label: 'matriarch', autostart: false }));
+    expect(w).toHaveLength(1);
+    expect(w[0]).toContain('Access denied');
+    expect(w[0]).toContain('退出登录');
+    expect(w[0]).toContain('sudo loginctl enable-linger alice');
+  });
+
   test('系统级关闭自启：disable，不调用 linger，不带 --user', () => {
     const r = fakeRunner();
     const b = systemdBackend(ctx(r.run));
