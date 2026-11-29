@@ -533,7 +533,14 @@ export async function release(platforms: readonly PlatformKey[], root = resolve(
     sums.push(`${await sha256File(b.archive)}  ${b.archive.slice(plan.releaseDir.length + 1)}`);
   }
   writeFileSync(plan.sums, `${sums.join('\n')}\n`);
+  removeStaging(plan);
   return plan;
+}
+
+/** 打包完成后只保留压缩包与 SHA256SUMS.txt：删除各平台的解压目录和员工端暂存目录（内容都已在压缩包里）。 */
+export function removeStaging(plan: ReleasePlan): void {
+  for (const b of plan.bundles) rmSync(b.dir, { recursive: true, force: true });
+  rmSync(plan.clientsDir, { recursive: true, force: true });
 }
 
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
