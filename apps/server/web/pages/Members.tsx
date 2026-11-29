@@ -3,6 +3,7 @@ import type { Member } from '@matriarch/shared/types';
 import { Badge, DataTable, useT } from '@matriarch/shared/ui';
 import { errorText, useSession } from '../app';
 import { Field } from '../components';
+import { InstallCard, MemberInstallPanel, type InstallInfo } from './MemberInstall';
 
 type Row = Member & { ownerName: string | null };
 
@@ -84,8 +85,13 @@ export function Members() {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [token, setToken] = useState<{ name: string; token: string } | null>(null);
   const [editing, setEditing] = useState<{ id: string; emails: string } | null>(null);
+  const [install, setInstall] = useState<{ info: InstallInfo | null; error: string | null }>({ info: null, error: null });
+  const [installFor, setInstallFor] = useState<string | null>(null);
   const load = () => s.api.get<{ members: Row[] }>('/members').then((r) => setRows(r.members)).catch((e) => { s.notify(errorText(e), 'danger'); setRows([]); });
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    s.api.get<InstallInfo>('/install-info').then((info) => setInstall({ info, error: null })).catch((e) => setInstall({ info: null, error: errorText(e) }));
+  }, []);
   const patch = async (id: string, body: Record<string, unknown>) => {
     try {
       await s.api.patch(`/members/${id}`, body);
@@ -108,6 +114,8 @@ export function Members() {
     <>
       <div className="mx-page-head"><h1 className="mx-page-title">{t('mb.title')}</h1></div>
       {token && <TokenOnce name={token.name} token={token.token} onClose={() => setToken(null)} />}
+      <InstallCard info={install.info} error={install.error} />
+      {installFor !== null && install.info && <MemberInstallPanel name={installFor} serverUrl={install.info.serverUrl} onClose={() => setInstallFor(null)} />}
       {rows === null ? <p className="mx-muted">{t('common.loading')}</p> : (
         <DataTable<Row>
           rows={rows}
@@ -123,6 +131,7 @@ export function Members() {
             { key: 'status', header: t('mb.status'), render: (m) => <Badge tone={m.disabled ? 'danger' : 'success'}>{m.disabled ? t('mb.disabled') : t('mb.enabled')}</Badge> },
             { key: 'actions', header: '', align: 'right', render: (m) => (
               <div className="mx-row-actions">
+                {m.kind === 'human' && !m.disabled && install.info && <button type="button" className="mx-btn mx-btn-sm" onClick={() => setInstallFor(m.name)}>{t('mb.install.copyFor')}</button>}
                 {m.kind === 'agent' && !m.disabled && <button type="button" className="mx-btn mx-btn-sm" onClick={() => issue(m)}>{t('mb.token')}</button>}
                 {m.id !== s.me.id && <button type="button" className="mx-btn mx-btn-sm mx-btn-ghost" onClick={() => patch(m.id, { disabled: !m.disabled })}>{m.disabled ? t('mb.enable') : t('mb.disable')}</button>}
               </div>
