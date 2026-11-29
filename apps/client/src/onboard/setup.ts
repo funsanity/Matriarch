@@ -7,7 +7,7 @@ import type { CliIo } from '../cli';
 import { matriarchHome } from '../config/home';
 import { loadProfiles, saveProfile, type Profile } from '../config/profiles';
 import { askLine, describeError, normServer, opts, readSecretTty, sameServer } from './io';
-import { isPaused, pausedSince } from './state';
+import { isPaused, pausedSince, readPathState } from './state';
 import { isCompiledBinary, resolveSys, type Sys } from './sys';
 
 export const AGENT_PROFILE = 'agent';
@@ -197,7 +197,10 @@ export async function runDoctor(io: CliIo, o: { server?: string } = {}): Promise
   if (onPath && installed && real(onPath) === real(target)) add({ level: 'ok', title: 'PATH', detail: `matriarch 可直接使用（${dirname(target)}）` });
   else if (onPath && installed) add({ level: 'warn', title: 'PATH', detail: `PATH 中的 matriarch 是 ${onPath}，不是 ${target}`, fix: `删除或移走旧的 ${onPath}，或调整 PATH 顺序` });
   else if (onPath) add({ level: 'ok', title: 'PATH', detail: `matriarch：${onPath}` });
-  else if (installed) add({ level: 'warn', title: 'PATH', detail: `${dirname(target)} 还不在当前终端的 PATH 中`, fix: `新开一个终端即可；现在可以直接用 ${self}` });
+  else if (installed && readPathState()?.bin === dirname(target)) {
+    // self-install 已写入 shell 配置 / 用户 PATH，只是当前终端还没重新加载
+    add({ level: 'ok', title: 'PATH', detail: `已加入（新开一个终端后可直接用 matriarch；现在可用 ${self}）` });
+  } else if (installed) add({ level: 'warn', title: 'PATH', detail: `${dirname(target)} 还不在当前终端的 PATH 中`, fix: `新开一个终端即可；现在可以直接用 ${self}` });
 
   // 服务端
   const agentProfile = profiles[AGENT_PROFILE] ?? Object.values(profiles).find((p) => p.kind === 'agent') ?? null;

@@ -205,7 +205,7 @@ test('真实 curl | sh：按本机 uname 下载对应员工端，chmod 后运行
   expect(rec.self.endsWith(`/${clientFileName(host)}`)).toBe(true);
   expect(rec.pw).toBe('pw-from-env'); // 环境变量传给员工端
   expect(rec.stdin).toBe(''); // 没有终端：stdin 接 /dev/null，不会读到脚本剩余内容
-  expect(err).toContain('没有可用的终端');
+  expect(err).not.toContain('没有可用的终端'); // 已经提供了密码，不再提示
   expect(existsSync(rec.self)).toBe(false);
   expect(readdirSync(r.tmp)).toEqual([]);
 }, 30000);

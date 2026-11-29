@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PLATFORM_KEYS, isWindowsKey, platformKeyFromUname } from '@matriarch/shared/platforms';
-import { installPs1, installSh, psQuote, shQuote, uninstallPs1, uninstallSh } from '../src/install/scripts';
+import { errorSh, installPs1, installSh, psQuote, shQuote, uninstallPs1, uninstallSh } from '../src/install/scripts';
 
 const TEMP = join(import.meta.dir, '../../../temp');
 mkdirSync(TEMP, { recursive: true });
@@ -125,4 +125,26 @@ test('uninstall.ps1 / uninstall.sh：找已安装的 matriarch 并调用 self-un
   expect(s).toContain('${MATRIARCH_HOME:-$HOME/.matriarch}/bin/matriarch');
   expect(s).toContain('self-uninstall "$@"');
   expect(s).toMatch(/没有找到/);
+});
+
+test('sh 脚本里变量后面紧跟中文时必须写成 ${var}：bash 会把多字节字符当成变量名的一部分（下载提示曾显示乱码）', () => {
+  for (const text of [installSh({ serverUrl: 'http://srv:8741', name: 'alice' }), uninstallSh(), errorSh('出错了')]) {
+    const bad = text.split('\n').filter((l) => /(?<!\\)\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/.test(l));
+    expect(bad).toEqual([]);
+  }
+  // 真实运行：key 后面紧跟全角括号仍能正确展开
+  const p = Bun.spawnSync(['sh', '-c', `${installSh({ serverUrl: 'http://srv:8741' }).split('\nmain()')[0]}\nkey=darwin-arm64; say "下载员工端（\${key}）…"`]);
+  expect(p.stdout.toString() + p.stderr.toString()).toContain('下载员工端（darwin-arm64）…');
+});
+
+test('没有终端时：设置了 MATRIARCH_PASSWORD 就不再提示“没有可用的终端”', () => {
+  const head = installSh({ serverUrl: 'http://srv:8741' }).split('\nmain()')[0];
+  const script = installSh({ serverUrl: 'http://srv:8741' });
+  const block = script.slice(script.indexOf('  tty=${MATRIARCH_INSTALL_TTY'), script.indexOf('  fi', script.indexOf('  tty=${MATRIARCH_INSTALL_TTY')) + 4);
+  const run = (pw: string) => {
+    const p = Bun.spawnSync(['sh', '-c', `${head}\nMATRIARCH_INSTALL_TTY=/nonexistent/tty\n${pw}\n${block.replace(/"\$tmp"[^<]*</g, 'true <')}`]);
+    return p.stdout.toString() + p.stderr.toString();
+  };
+  expect(run('unset MATRIARCH_PASSWORD')).toContain('没有可用的终端');
+  expect(run('export MATRIARCH_PASSWORD=x')).not.toContain('没有可用的终端');
 });

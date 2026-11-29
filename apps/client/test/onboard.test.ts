@@ -192,8 +192,9 @@ test('doctor：逐项 ✓/⚠/✗，没有 ✗ 返回 0；未配置时 ✗ 返�
   expect(r.out).toContain('claude');
   // 服务端提供 /install-info：版本一致
   expect(r.out).toMatch(/✓ 服务端版本：.*一致/);
-  // 已安装但不在当前 PATH
-  expect(r.out).toContain('新开一个终端');
+  // 已安装、已写入 shell 配置但当前终端还没生效：不算提醒，只说明新开终端即可
+  expect(r.out).toMatch(/✓ PATH：已加入.*新开一个终端/);
+  expect(r.out).not.toMatch(/⚠ PATH/);
 });
 
 test('doctor：服务端版本与员工端不一致 → ⚠ 并给出重装命令；一致 → ✓', async () => {

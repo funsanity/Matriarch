@@ -44,7 +44,7 @@ const SH_RUN_WITH_TTY = (cmd: string) => `  tty=\${MATRIARCH_INSTALL_TTY:-/dev/t
   if (exec <"$tty") 2>/dev/null; then
     ${cmd} <"$tty"
   else
-    say "提示：当前没有可用的终端，无法交互输入；可先设置环境变量 MATRIARCH_PASSWORD 再运行。"
+    [ -n "\${MATRIARCH_PASSWORD:-}" ] || say "提示：当前没有可用的终端，无法交互输入；可先设置环境变量 MATRIARCH_PASSWORD 再运行。"
     ${cmd} </dev/null
   fi`;
 
@@ -82,7 +82,7 @@ ${SH_ARCH.map(([p, v]) => `    ${p}) _arch=${v} ;;`).join('\n')}
 main() {
   sysname=$(uname -s 2>/dev/null)
   machine=$(uname -m 2>/dev/null)
-  key=$(detect_platform "$sysname" "$machine") || fail "不支持的系统或架构：$sysname $machine（支持 macOS、Linux 的 x64 / arm64；Windows 请在 PowerShell 里运行 irm \\"$MATRIARCH_SERVER/install.ps1\\" | iex）"
+  key=$(detect_platform "$sysname" "$machine") || fail "不支持的系统或架构：$sysname \${machine}（支持 macOS、Linux 的 x64 / arm64；Windows 请在 PowerShell 里运行 irm \\"$MATRIARCH_SERVER/install.ps1\\" | iex）"
   file="matriarch-$key"
   url="$MATRIARCH_SERVER/downloads/$file"
 
@@ -91,9 +91,9 @@ main() {
   trap 'rm -rf "$tmpdir"; exit 130' INT TERM HUP
   tmp="$tmpdir/$file"
 
-  say "正在从 $MATRIARCH_SERVER 下载员工端（$key）…"
+  say "正在从 $MATRIARCH_SERVER 下载员工端（\${key}）…"
   if command -v curl >/dev/null 2>&1; then
-    status=$(curl -sSL -o "$tmp" -w '%{http_code}' "$url") || fail "无法连接服务端 $MATRIARCH_SERVER，请检查网络或联系管理员"
+    status=$(curl -sSL -o "$tmp" -w '%{http_code}' "$url") || fail "无法连接服务端 \${MATRIARCH_SERVER}，请检查网络或联系管理员"
   elif command -v wget >/dev/null 2>&1; then
     if wget -q -O "$tmp" "$url"; then status=200; else status=wget; fi
   else
@@ -101,9 +101,9 @@ main() {
   fi
   case "$status" in
     200) ;;
-    404) fail "服务端安装包里没有 $key 平台的员工端程序，请联系管理员（$url）" ;;
-    wget) fail "下载员工端失败：服务端可能没有 $key 平台的员工端程序，或无法连接（$url）" ;;
-    *) fail "下载员工端失败（HTTP $status）：$url" ;;
+    404) fail "服务端安装包里没有 $key 平台的员工端程序，请联系管理员（\${url}）" ;;
+    wget) fail "下载员工端失败：服务端可能没有 $key 平台的员工端程序，或无法连接（\${url}）" ;;
+    *) fail "下载员工端失败（HTTP \${status}）：$url" ;;
   esac
   [ -s "$tmp" ] || fail "下载到的员工端是空文件：$url"
   chmod +x "$tmp" || fail "无法设置执行权限：$tmp"
@@ -112,7 +112,7 @@ main() {
   set -- self-install --server "$MATRIARCH_SERVER" "$@"
 ${SH_RUN_WITH_TTY('"$tmp" "$@"')}
   rc=$?
-  [ "$rc" -eq 0 ] || say "员工端安装没有完成（退出码 $rc）。"
+  [ "$rc" -eq 0 ] || say "员工端安装没有完成（退出码 \${rc}）。"
   exit "$rc"
 }
 
