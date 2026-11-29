@@ -101,6 +101,7 @@
 .mx-member { display: flex; align-items: center; gap: 10px; }
 .mx-avatar.is-agent { background: var(--mx-primary-soft); color: var(--mx-primary); font-size: 14px; }
 .mx-emails { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.mx-copy-manual { margin: 6px 0 0; }
 .mx-token-once { border-color: var(--mx-warning); background: var(--mx-warning-soft); }
 .mx-token-row { display: flex; align-items: center; gap: 10px; }
 .mx-token { font-size: 13px; padding: 6px 10px; flex: 1; user-select: all; background: var(--mx-surface); border: 1px dashed var(--mx-warning); }

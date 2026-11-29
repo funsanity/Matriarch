@@ -230,6 +230,7 @@
   "common.name": "名称",
   "common.copy": "复制",
   "common.copied": "已复制",
+  "common.copyManual": "已选中，请按 Ctrl+C / ⌘C 复制",
   "common.saved": "已保存",
   "common.yes": "是",
   "common.no": "否",

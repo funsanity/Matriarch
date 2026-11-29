@@ -3,26 +3,18 @@ import type { Member } from '@matriarch/shared/types';
 import { Badge, DataTable, useT } from '@matriarch/shared/ui';
 import { errorText, useSession } from '../app';
 import { Field } from '../components';
+import { CopyField } from '../copy';
 import { InstallCard, MemberInstallPanel, type InstallInfo } from './MemberInstall';
 
 type Row = Member & { ownerName: string | null };
 
 function TokenOnce({ name, token, onClose }: { name: string; token: string; onClose(): void }) {
   const t = useT();
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(token);
-      setCopied(true);
-    } catch {
-      // 剪贴板不可用：用户手动复制
-    }
-  };
   return (
     <div className="mx-panel mx-token-once" role="alert">
       <div className="mx-panel-title">🔑 {name}<span className="mx-spacer" /><button type="button" className="mx-btn mx-btn-ghost mx-btn-sm" onClick={onClose}>{t('common.close')}</button></div>
       <p className="mx-muted">{t('mb.tokenOnce')}</p>
-      <div className="mx-token-row"><code className="mx-token">{token}</code><button type="button" className="mx-btn mx-btn-sm mx-btn-primary" onClick={copy}>{copied ? t('common.copied') : t('common.copy')}</button></div>
+      <CopyField text={token} />
     </div>
   );
 }

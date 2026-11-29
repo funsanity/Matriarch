@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { installCommands, isInstallName } from '@matriarch/shared/install';
 import { Badge, useT } from '@matriarch/shared/ui';
+import { CopyField } from '../copy';
 
 /** GET /api/v1/install-info */
 export interface InstallInfo {
@@ -11,24 +12,10 @@ export interface InstallInfo {
 }
 
 function CopyRow({ label, command, copyLabel }: { label: string; command: string; copyLabel: string }) {
-  const t = useT();
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // 剪贴板不可用（非 HTTPS 的局域网地址常见）：命令可全选手动复制
-    }
-  };
   return (
     <div className="mx-install-row">
       <span className="mx-install-label">{label}</span>
-      <div className="mx-token-row">
-        <code className="mx-token mx-install-cmd">{command}</code>
-        <button type="button" className="mx-btn mx-btn-sm mx-btn-primary" aria-label={copyLabel} onClick={copy}>{copied ? t('common.copied') : t('common.copy')}</button>
-      </div>
+      <CopyField text={command} label={copyLabel} codeClassName="mx-token mx-install-cmd" />
     </div>
   );
 }

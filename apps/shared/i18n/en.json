@@ -230,6 +230,7 @@
   "common.name": "Name",
   "common.copy": "Copy",
   "common.copied": "Copied",
+  "common.copyManual": "Selected. Press Ctrl+C / ⌘C to copy",
   "common.saved": "Saved",
   "common.yes": "Yes",
   "common.no": "No",
