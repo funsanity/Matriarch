@@ -125,15 +125,33 @@ Linux 和 Windows 是新加的平台，欢迎反馈问题。
 
 ### 1. 安装服务端（管理员）
 
-准备一台内网机器，按系统获取服务端安装包 `matriarch-server-<平台>`。可以从本仓库的 Releases 页面下载（如已发布），也可以[从源码构建](#从源码构建)。每个安装包都带着**全部平台的员工端**，员工直接从你们的服务端下载，不依赖外网。
+**准备一台机器**，要求：
 
-解压后在解压目录里运行：
+- 长期开机；
+- 同事的电脑能访问到它：同一局域网或 VPN，防火墙放行服务端口（默认 8741）。macOS 第一次运行时如果弹窗询问是否允许接入网络，点「允许」。
+
+**选择安装包**：可以从本仓库的 Releases 页面下载（如已发布），也可以[从源码构建](#从源码构建)，产物在 `output/release/`。每个安装包都带着**全部平台的员工端**，员工直接从你们的服务端下载，不依赖外网。
+
+| 服务端机器 | 安装包 |
+|---|---|
+| Mac（Apple 芯片：M1 / M2 / M3 / M4…） | `matriarch-server-darwin-arm64.tar.gz` |
+| Mac（Intel 芯片） | `matriarch-server-darwin-x64.tar.gz` |
+| Linux x64 / arm64 | `matriarch-server-linux-x64.tar.gz` / `matriarch-server-linux-arm64.tar.gz` |
+| Windows x64 | `matriarch-server-windows-x64.zip` |
+
+不确定 Mac 是哪种芯片：点左上角  →「关于本机」，「芯片」一栏写 Apple M… 选 arm64，写 Intel 选 x64。也可以在终端运行 `uname -m`：输出 `arm64` 或 `x86_64`。
+
+**解压并安装**（以 Apple 芯片的 Mac 为例）：
 
 ```sh
-./install.sh                 # macOS / Linux
+tar -xzf matriarch-server-darwin-arm64.tar.gz
+cd matriarch-server-darwin-arm64
+./install.sh
 ```
 
-Windows 双击 `install.cmd`，或在 PowerShell 里运行 `.\install.ps1`。
+Linux 相同。Windows 解压 zip 后双击 `install.cmd`，或在 PowerShell 里运行 `.\install.ps1`。
+
+> 安装包使用临时签名（没有苹果开发者证书）。从浏览器下载后直接双击程序会被 macOS 拦截，请用 `./install.sh` 安装：它会先清除这个拦截标记。
 
 安装程序会问三件事，都有默认值，直接回车即可（加 `--yes` 全部用默认值）：
 
@@ -151,12 +169,12 @@ Windows 双击 `install.cmd`，或在 PowerShell 里运行 `.\install.ps1`。
 4. 注册系统服务并启动（macOS launchd、Linux systemd 用户服务、Windows 计划任务）；
 5. 打印后台地址、初始账号和员工安装命令。
 
-> 加 `--system` 安装为系统级服务（需要 sudo / 管理员权限，开机即启动、不必登录）。全部选项见 `matriarch-server help`。
+> **默认是用户级服务**：macOS 在安装者登录后启动，所以机器重启后要有人登录，服务才会起来。想开机就运行、不必登录，安装时加 `--system`（需要 sudo / 管理员权限）。全部选项见 `matriarch-server help`。
 
 ### 2. 初始化（管理员）
 
 1. 浏览器打开后台（如 `http://192.168.1.10:8741`），用 `admin` / `7410` 登录，**立即修改密码**。
-2. 「模型配置」：为生成 AI、审查 AI、整理 AI 选择模型（见[模型配置](#模型配置)）。
+2. **「模型配置」（必须做）**：为生成 AI、审查 AI、整理 AI 选择模型，见[模型配置](#模型配置)。不配置的话，创建记忆会提示服务端未配置模型，经验进不了库。最省事的是选「Claude Code 命令行」：服务端机器上装好并登录了 `claude` 就能用，不用填密钥。
 3. 「项目」：新建项目，填写项目代码。
 4. 「成员与角色」：添加员工，并在项目里分配角色。每个人类成员会自动获得一个默认 Agent。
 
@@ -192,7 +210,11 @@ matriarch install
 
 ## 服务端管理
 
-服务端程序在安装目录里，安装结束时会打印完整路径。
+服务端程序在安装目录里，安装结束时会打印完整路径。例如 macOS 上：
+
+```sh
+"$HOME/Library/Application Support/Matriarch/server/matriarch-server" status
+```
 
 | 命令 | 作用 |
 |---|---|

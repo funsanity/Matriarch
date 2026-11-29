@@ -147,15 +147,33 @@ Linux and Windows support is new. Bug reports are welcome.
 
 ### 1. Install the server (admin)
 
-Pick a machine on your network and get the server package `matriarch-server-<platform>`. Download it from this repository's Releases page if one is published, or [build it from source](#building-from-source). Every package bundles **clients for all platforms**, so team members download the client from your own server, with no internet access required.
+**Pick a machine** that:
 
-Unpack it and run, inside the unpacked folder:
+- stays on;
+- your teammates can reach: same LAN or VPN, with the service port (8741 by default) allowed through the firewall. If macOS asks whether to accept incoming network connections on first run, click **Allow**.
+
+**Choose a package.** Download it from this repository's Releases page if one is published, or [build it from source](#building-from-source); built packages land in `output/release/`. Every package bundles **clients for all platforms**, so team members download the client from your own server, with no internet access required.
+
+| Server machine | Package |
+|---|---|
+| Mac with Apple silicon (M1 / M2 / M3 / M4…) | `matriarch-server-darwin-arm64.tar.gz` |
+| Mac with an Intel chip | `matriarch-server-darwin-x64.tar.gz` |
+| Linux x64 / arm64 | `matriarch-server-linux-x64.tar.gz` / `matriarch-server-linux-arm64.tar.gz` |
+| Windows x64 | `matriarch-server-windows-x64.zip` |
+
+Not sure which Mac you have? Open  → **About This Mac**. If **Chip** says Apple M…, use arm64; if it says Intel, use x64. You can also run `uname -m`, which prints `arm64` or `x86_64`.
+
+**Unpack and install** (Apple silicon Mac shown):
 
 ```sh
-./install.sh                 # macOS / Linux
+tar -xzf matriarch-server-darwin-arm64.tar.gz
+cd matriarch-server-darwin-arm64
+./install.sh
 ```
 
-On Windows, double-click `install.cmd`, or run `.\install.ps1` in PowerShell.
+Linux works the same way. On Windows, unzip and double-click `install.cmd`, or run `.\install.ps1` in PowerShell.
+
+> The packages are ad-hoc signed (no Apple Developer ID). macOS blocks the binaries if you double-click them after a browser download, so install with `./install.sh`, which clears the quarantine flag first.
 
 The installer asks three questions. All have defaults, so you can just press Enter, or pass `--yes` to accept them all:
 
@@ -176,12 +194,12 @@ It then:
 4. Registers and starts a service: a launchd agent on macOS, a systemd user service on Linux, a Scheduled Task on Windows.
 5. Prints the console URL, the initial account and the client install command.
 
-> Add `--system` to install a system-wide service. This needs sudo or Administrator rights, and the service starts at boot without anyone logging in. See `matriarch-server help` for all options.
+> **By default this is a per-user service.** On macOS it starts when the installing user logs in, so after a reboot someone has to log in before the service comes up. To run at boot without a login, install with `--system`, which needs sudo or Administrator rights. See `matriarch-server help` for all options.
 
 ### 2. First-time setup (admin)
 
 1. Open the console in a browser (for example `http://192.168.1.10:8741`), sign in as `admin` / `7410`, and **change the password right away**.
-2. **Models**: choose a model for the generator, reviewer and curator AIs (see [Model configuration](#model-configuration)).
+2. **Models (required)**: choose a model for the generator, reviewer and curator AIs; see [Model configuration](#model-configuration). Until you do, capturing a memory fails with a "model not configured" error and nothing enters the store. The simplest option is **Claude Code CLI**: if `claude` is installed and signed in on the server machine, no API key is needed.
 3. **Projects**: create a project and give it a project code.
 4. **Members & roles**: add team members and assign their project roles. Each human gets a default agent automatically.
 
@@ -217,7 +235,11 @@ With no arguments, it connects every agent tool it detects on the machine, picks
 
 ## Managing the server
 
-The server binary lives in the install directory; the installer prints its full path.
+The server binary lives in the install directory; the installer prints its full path. For example, on macOS:
+
+```sh
+"$HOME/Library/Application Support/Matriarch/server/matriarch-server" status
+```
 
 | Command | Purpose |
 |---|---|
