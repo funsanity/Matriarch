@@ -113,7 +113,7 @@ export function Members() {
           rows={rows}
           rowKey={(m) => m.id}
           columns={[
-            { key: 'name', header: t('common.name'), render: (m) => <div className="mx-member"><span className={`mx-avatar${m.kind === 'agent' ? ' is-agent' : ''}`}>{m.kind === 'agent' ? '🤖' : m.name.slice(0, 1).toUpperCase()}</span><div><b>{m.name}</b>{m.kind === 'agent' && <div className="mx-muted">{t('mb.ownerOf', { name: m.ownerName ?? '—' })}{m.isDefaultAgent && ` · ${t('mb.defaultAgent')}`}</div>}</div></div> },
+            { key: 'name', header: t('common.name'), render: (m) => <div className="mx-member"><span className={`mx-avatar${m.kind === 'agent' ? ' is-agent' : ''}`}>{m.kind === 'agent' ? '🤖' : m.name.slice(0, 1).toUpperCase()}</span><div><b>{m.name}</b>{m.kind === 'human' && m.usingDefaultPassword && <> <Badge tone="warning" title={t('mb.defaultPasswordHint')}>{t('mb.defaultPassword')}</Badge></>}{m.kind === 'agent' && <div className="mx-muted">{t('mb.ownerOf', { name: m.ownerName ?? '—' })}{m.isDefaultAgent && ` · ${t('mb.defaultAgent')}`}</div>}</div></div> },
             { key: 'kind', header: t('mb.kind'), render: (m) => <Badge tone={m.kind === 'agent' ? 'primary' : 'neutral'}>{m.kind === 'agent' ? t('mb.agent') : t('mb.human')}</Badge> },
             { key: 'admin', header: t('mb.admin'), render: (m) => (m.isAdmin ? <Badge tone="warning">{t('mb.admin')}</Badge> : null) },
             { key: 'emails', header: t('mb.gitEmails'), render: (m) => m.kind === 'agent' ? <span className="mx-muted">—</span> : editing?.id === m.id ? (

@@ -13,6 +13,15 @@
 .mx-top-search { width: 280px; flex: 0 1 280px; }
 .mx-top-search .mx-input { height: 32px; background: var(--mx-surface-2); }
 .mx-account { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: 13px; padding-left: 6px; }
+.mx-account-wrap { position: relative; display: inline-flex; }
+button.mx-account { border: 0; background: none; color: inherit; font: inherit; font-weight: 500; font-size: 13px; cursor: pointer; border-radius: 999px; padding: 2px 8px 2px 2px; }
+button.mx-account:hover, button.mx-account[aria-expanded='true'] { background: var(--mx-surface-2, rgba(127, 127, 127, 0.12)); }
+.mx-avatar { position: relative; }
+.mx-avatar-alert { position: absolute; top: -2px; right: -2px; width: 9px; height: 9px; border-radius: 50%; background: var(--mx-warning); box-shadow: 0 0 0 2px var(--mx-surface); }
+.mx-account-pop { position: absolute; top: calc(100% + 8px); right: 0; z-index: 50; width: 260px; padding: 14px; border: 1px solid var(--mx-border); border-radius: 10px; background: var(--mx-surface); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18); display: flex; flex-direction: column; gap: 10px; }
+.mx-account-warn { margin: 0; padding: 8px 10px; border-radius: 8px; font-size: 13px; background: var(--mx-warning-soft); color: var(--mx-warning); }
+.mx-account-form { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.mx-account-form .mx-btn { align-self: flex-end; }
 .mx-avatar { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--mx-ink); color: var(--mx-surface); font-size: 12px; font-weight: 700; }
 .mx-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mx-warning); display: inline-block; }
 .mx-dot-live { background: var(--mx-success); box-shadow: 0 0 0 0 var(--mx-success-soft); animation: mx-live 2s infinite; }

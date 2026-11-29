@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { can } from '@matriarch/shared/permissions';
 import type { Id, Member, MemoryType, Permission, RoleName } from '@matriarch/shared/types';
 import { AppShell, Banner, I18nProvider, LangSwitch, ThemeToggle, useT, type Lang, type NavItem } from '@matriarch/shared/ui';
@@ -142,34 +142,72 @@ function PausedBanner() {
   );
 }
 
-function PasswordBanner() {
+/** 账号菜单：点头像展开，可修改密码；仍在用默认密码时头像带提醒点，菜单里给出提示（不强制）。 */
+function AccountMenu() {
   const s = useSession();
   const t = useT();
   const [open, setOpen] = useState(false);
   const [oldPassword, setOld] = useState('');
   const [newPassword, setNew] = useState('');
-  const [done, setDone] = useState(false);
-  if (!s.me.usingDefaultPassword || done) return null;
-  const submit = async () => {
+  const [changed, setChanged] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const isDefault = s.me.usingDefaultPassword && !changed;
+  const human = s.me.kind !== 'agent';
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
     try {
       await s.api.post('/auth/password', { oldPassword, newPassword });
-      setDone(true);
+      setChanged(true);
+      setOld('');
+      setNew('');
+      setOpen(false);
       s.notify(t('password.done'));
     } catch (err) {
       s.notify(errorText(err), 'danger');
     }
   };
   return (
-    <Banner tone="warning" action={!open && <button type="button" className="mx-btn mx-btn-sm" onClick={() => setOpen(true)}>{t('top.changePassword')}</button>}>
-      {t('password.banner')}
-      {open && (
-        <span className="mx-inline-form">
-          <input className="mx-input" type="password" placeholder={t('password.old')} value={oldPassword} onChange={(e) => setOld(e.target.value)} />
-          <input className="mx-input" type="password" placeholder={t('password.new')} value={newPassword} onChange={(e) => setNew(e.target.value)} />
-          <button type="button" className="mx-btn mx-btn-sm mx-btn-primary" onClick={submit} disabled={newPassword.length < 4}>{t('common.save')}</button>
+    <div className="mx-account-wrap" ref={ref}>
+      <button
+        type="button" className="mx-account" aria-haspopup="dialog" aria-expanded={open}
+        title={isDefault ? t('password.hint') : s.me.kind === 'agent' ? 'Agent' : undefined}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="mx-avatar" aria-hidden="true">
+          {s.me.name.slice(0, 1).toUpperCase()}
+          {isDefault && <span className="mx-avatar-alert" />}
         </span>
+        {s.me.name}
+      </button>
+      {open && (
+        <div className="mx-account-pop" role="dialog" aria-label={t('top.changePassword')}>
+          {isDefault && <p className="mx-account-warn">{t('password.banner')}</p>}
+          {human && (
+            <form className="mx-account-form" onSubmit={submit}>
+              <strong>{t('top.changePassword')}</strong>
+              <input className="mx-input" type="password" autoComplete="current-password" placeholder={t('password.old')} value={oldPassword} onChange={(e) => setOld(e.target.value)} />
+              <input className="mx-input" type="password" autoComplete="new-password" placeholder={t('password.new')} value={newPassword} onChange={(e) => setNew(e.target.value)} />
+              <button type="submit" className="mx-btn mx-btn-sm mx-btn-primary" disabled={newPassword.length < 4}>{t('common.save')}</button>
+            </form>
+          )}
+        </div>
       )}
-    </Banner>
+    </div>
   );
 }
 
@@ -189,10 +227,7 @@ function TopRight() {
       <AiControl />
       <LangSwitch />
       <ThemeToggle />
-      <span className="mx-account" title={s.me.kind === 'agent' ? 'Agent' : undefined}>
-        <span className="mx-avatar" aria-hidden="true">{s.me.name.slice(0, 1).toUpperCase()}</span>
-        {s.me.name}
-      </span>
+      <AccountMenu />
       <button type="button" className="mx-btn mx-btn-ghost mx-btn-sm" onClick={s.logout}>{t('top.logout')}</button>
     </>
   );
@@ -213,7 +248,7 @@ function Shell() {
     key: p.key, label: p.label, group: p.group, href: p.path, active: p === current, onClick: () => navigate(p.path), badge: p.key === 'events' ? pending : undefined,
   }));
   return (
-    <AppShell nav={nav} topRight={<TopRight />} banner={<><PausedBanner /><PasswordBanner /></>} subtitle={t('nav.admin')}>
+    <AppShell nav={nav} topRight={<TopRight />} banner={<PausedBanner />} subtitle={t('nav.admin')}>
       {current.render()}
     </AppShell>
   );
