@@ -22,7 +22,7 @@ irm "http://<服务端地址>:8741/install.ps1?name=<账号>" | iex             
 
 然后在自己的仓库里运行 `matriarch install`（自动接入检测到的 Agent 工具）。
 
-**停止**：服务端 `matriarch-server stop`（`start` / `restart` / `status`，开机自启 `matriarch-server autostart on|off`）；员工端 `matriarch pause`（恢复 `matriarch resume`）。
+**停止**：服务端 `matriarch-server stop`（程序在安装目录里，安装结束时会打印各命令的完整路径）（`start` / `restart` / `status`，开机自启 `matriarch-server autostart on|off`）；员工端 `matriarch pause`（恢复 `matriarch resume`）。
 
 **卸载**：服务端 `matriarch-server uninstall`（加 `--purge` 同时删除数据）；员工端 `matriarch self-uninstall`。
 
