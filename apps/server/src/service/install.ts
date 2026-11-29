@@ -2,12 +2,12 @@
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { VERSION } from '@matriarch/shared/version';
 import { DEFAULT_PORT, isValidPort, readServerJson, writeServerJson, type ServerJson } from '../config';
-import { backendFor, commandPath, no, portOf, specFor, yes, type CliDeps, type Installation } from './common';
+import { backendFor, commandPath, dataDirProblem, no, portOf, specFor, yes, type CliDeps, type Installation } from './common';
 import { formatChecks, runChecks, type CheckResult } from './doctor';
 import { modelEndpoints } from './model';
 import { findFreePort } from './net';
 import * as p from 'node:path';
-import { defaultLabel, defaultPrefix, layout } from './paths';
+import { defaultLabel, defaultPrefix, isMatriarchPrefix, layout } from './paths';
 import { ServiceError, type Scope, type ServiceSpec } from './types';
 
 export interface InstallFlags {
@@ -194,7 +194,24 @@ export async function cmdInstall(flags: InstallFlags, deps: CliDeps): Promise<nu
   }
   const prefix = p.resolve(flags.prefix ?? defaultPrefix(deps.os, scope, deps.env, deps.home));
   const L = layout(deps.os, prefix);
+  // 安装、卸载会整个替换 / 删除安装目录里的 onnxruntime/、clients/、logs/，所以安装目录必须是 Matriarch 专用的
+  const home = p.resolve(deps.home);
+  const badPrefix =
+    prefix === p.parse(prefix).root ? '不能是文件系统根目录' : prefix === home ? '不能是主目录' : !isMatriarchPrefix(prefix) ? '里已有其他内容' : null;
+  if (badPrefix) {
+    deps.err(
+      `安装目录 ${prefix} ${badPrefix}：安装和卸载会替换、删除其中的 onnxruntime、clients、logs 等目录。` +
+        `请用 --prefix 指定一个新的或空的目录（默认 ${defaultPrefix(deps.os, scope, deps.env, deps.home)}）`,
+    );
+    return 1;
+  }
   const existing = existsSync(L.config) ? readServerJson(L.config) : null;
+  const dataDir = p.resolve(flags.data ?? existing?.dataDir ?? L.data);
+  const dataProblem = dataDirProblem(deps, dataDir);
+  if (dataProblem) {
+    deps.err(`${dataProblem}（--data <目录>）`);
+    return 1;
+  }
   const interactive = !flags.yes && deps.isTTY;
   const backend = backendFor(deps);
 
@@ -220,7 +237,6 @@ export async function cmdInstall(flags: InstallFlags, deps: CliDeps): Promise<nu
   const publicUrl = await choosePublicUrl(deps, flags, existing, port, interactive);
   if (publicUrl === null) return 1;
   const autostart = await chooseAutostart(deps, flags, existing, interactive);
-  const dataDir = p.resolve(flags.data ?? existing?.dataDir ?? L.data);
 
   const env: Record<string, string> = { ...existing?.env, PATH: deps.env.PATH ?? existing?.env?.PATH ?? '' };
   if (flags['model-dir']) env.MATRIARCH_EMBED_MODEL_DIR = p.resolve(flags['model-dir']);
@@ -305,7 +321,7 @@ export async function cmdInstall(flags: InstallFlags, deps: CliDeps): Promise<nu
     mkdirSync(L.logs, { recursive: true });
     deps.out(`已写入配置 ${L.config}`);
     if (runAsUser && runAsUser !== 'root') {
-      // 系统级：数据与日志目录交给运行用户
+      // 系统级：数据与日志目录交给运行用户（开头已确认数据目录是新的、空的或 Matriarch 自己的，不会波及无关文件）
       const r = deps.run(['chown', '-R', runAsUser, dataDir, L.logs]);
       if (r.code !== 0) deps.out(`⚠ 无法把 ${dataDir} 交给用户 ${runAsUser}：${r.stderr.trim()}`);
     }

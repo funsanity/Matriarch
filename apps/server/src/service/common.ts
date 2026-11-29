@@ -5,7 +5,7 @@ import type { DoctorProbes } from './doctor';
 import { launchdBackend } from './launchd';
 import type { DownloadOptions, DownloadResult } from './model';
 import * as p from 'node:path';
-import { defaultLabel, defaultPrefix, layout } from './paths';
+import { defaultLabel, defaultPrefix, isMatriarchDataDir, layout } from './paths';
 import { systemdBackend } from './systemd';
 import type { Os, Runner, Scope, ServiceBackend, ServiceSpec } from './types';
 import { windowsBackend } from './windows';
@@ -90,6 +90,19 @@ export function specFor(deps: CliDeps, inst: Installation): ServiceSpec {
     runAsUser: scope === 'system' ? (inst.cfg.user ?? (deps.env.SUDO_USER || deps.user)) : undefined,
     serviceDir: deps.env.MATRIARCH_SERVICE_DIR || undefined,
   };
+}
+
+/**
+ * 数据目录必须是新的、空的或 Matriarch 自己的：系统级安装会 chown -R 交给运行用户，uninstall --purge 会删除其中的数据。
+ * 不合格时返回给用户的中文说明。
+ */
+export function dataDirProblem(deps: CliDeps, dir: string): string | null {
+  const d = p.resolve(dir);
+  if (d !== p.parse(d).root && d !== p.resolve(deps.home) && isMatriarchDataDir(d)) return null;
+  return (
+    `数据目录 ${d} 里已有其他内容，不能用作 Matriarch 的数据目录（系统级安装会把它整个交给服务的运行用户，` +
+    'uninstall --purge 会删除其中的数据）。请指定一个新的或空的目录'
+  );
 }
 
 export function portOf(cfg: ServerJson): number {
