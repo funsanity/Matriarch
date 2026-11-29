@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { join, resolve } from 'node:path';
 import { PLATFORM_KEYS } from '@matriarch/shared/platforms';
 import { VERSION } from '@matriarch/shared/version';
-import { buildPlan, bundleReadme, cacheEnv, ortLibFiles, parseBuildArgs, releasePlan, sha256File, tarGz, wrapperFiles, writeZip } from '../../../scripts/build';
+import { buildPlan, bundleReadme, cacheEnv, shouldAdhocSign, ortLibFiles, parseBuildArgs, releasePlan, sha256File, tarGz, wrapperFiles, writeZip } from '../../../scripts/build';
 
 const root = resolve(import.meta.dir, '../../..');
 const TEMP = join(root, 'temp');
@@ -109,6 +109,14 @@ test('安装包 README（中文）：一键安装、停止/启动/状态/自启/
   expect(bundleReadme('linux-x64')).toContain('./install.sh');
   expect(bundleReadme('windows-x64')).toContain('install.cmd');
   expect(bundleReadme('windows-x64')).toContain('\r\n');
+});
+
+test('交叉编译的 macOS 程序签名会失效：只在 macOS 构建机上对 darwin 目标重新做 ad-hoc 签名', () => {
+  expect(shouldAdhocSign('darwin-x64', 'darwin')).toBe(true);
+  expect(shouldAdhocSign('darwin-arm64', 'darwin')).toBe(true);
+  expect(shouldAdhocSign('linux-x64', 'darwin')).toBe(false);
+  expect(shouldAdhocSign('windows-x64', 'darwin')).toBe(false);
+  expect(shouldAdhocSign('darwin-x64', 'linux')).toBe(false);
 });
 
 test('tar.gz 保留可执行位；zip（纯 TS）可被 unzip 校验与解出', async () => {

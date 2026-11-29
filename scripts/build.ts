@@ -447,6 +447,25 @@ export async function build(target: BuildTarget, root = resolve(import.meta.dir,
   return plan;
 }
 
+/**
+ * Bun 交叉编译 macOS 目标时把代码追加进运行时，原签名随之失效（arm64 的 macOS 拒绝运行签名无效的程序）。
+ * 在 macOS 构建机上对 darwin 目标重新做 ad-hoc 签名；其他构建机上没有 codesign，只能给出警告。
+ */
+export function shouldAdhocSign(key: PlatformKey, hostPlatform: string): boolean {
+  return key.startsWith('darwin-') && hostPlatform === 'darwin';
+}
+
+function adhocSign(key: PlatformKey, file: string, log: (s: string) => void): void {
+  if (!key.startsWith('darwin-')) return;
+  if (!shouldAdhocSign(key, process.platform)) {
+    log(`警告：不在 macOS 上构建，${file} 未重新签名；请在 macOS 上运行 codesign --force --sign - <文件>`);
+    return;
+  }
+  if (Bun.spawnSync(['codesign', '-v', file], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0) return;
+  const p = Bun.spawnSync(['codesign', '--force', '--sign', '-', file], { stdout: 'ignore', stderr: 'pipe' });
+  if (p.exitCode !== 0) throw new Error(`ad-hoc 签名失败：${file}：${p.stderr.toString()}`);
+}
+
 /** 硬链接（不占额外磁盘）；跨文件系统等失败时复制。 */
 function linkOrCopy(from: string, to: string): void {
   try {
@@ -464,6 +483,7 @@ export async function release(platforms: readonly PlatformKey[], root = resolve(
   for (const c of plan.clients) {
     log(`编译员工端 ${c.key}…`);
     await compile(root, CLIENT_ENTRY, c.outfile, false, c.target);
+    adhocSign(c.key, c.outfile, log);
   }
 
   const sums: string[] = [];
@@ -471,6 +491,7 @@ export async function release(platforms: readonly PlatformKey[], root = resolve(
     log(`组装服务端安装包 ${b.name}…`);
     mkdirSync(b.dir, { recursive: true });
     await compile(root, SERVER_ENTRY, join(b.dir, b.server), true, b.target);
+    adhocSign(b.key, join(b.dir, b.server), log);
 
     const ortBin = ortBinDir(root, b.ort);
     const ortFiles = ortLibFiles(b.ort.platform, readdirSync(ortBin));
