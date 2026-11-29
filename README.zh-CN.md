@@ -33,6 +33,7 @@
 - [数据、备份与安全](#数据备份与安全)
 - [常见问题](#常见问题)
 - [从源码构建](#从源码构建)
+- [许可证](#许可证)
 
 ## 为什么不是"又一个记忆库"
 
@@ -437,3 +438,7 @@ scripts/       构建脚本
 ```
 
 技术栈：TypeScript、Bun（编译为单文件可执行程序，内置 SQLite）、React、SQLite FTS5、onnxruntime + `Xenova/bge-small-zh-v1.5` 本地向量模型、MCP TypeScript SDK。
+
+## 许可证
+
+本项目以 [Apache License 2.0](LICENSE) 授权。

@@ -35,6 +35,7 @@ The admin console and client UI are bilingual (Chinese by default, English avail
 - [Data, backup and security](#data-backup-and-security)
 - [Troubleshooting](#troubleshooting)
 - [Building from source](#building-from-source)
+- [License](#license)
 
 ## Why not "just another memory store"
 
@@ -472,3 +473,7 @@ Tech stack:
 - SQLite FTS5 for keyword search
 - onnxruntime with the local `Xenova/bge-small-zh-v1.5` embedding model
 - the MCP TypeScript SDK
+
+## License
+
+Matriarch is licensed under the [Apache License 2.0](LICENSE).

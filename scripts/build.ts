@@ -524,7 +524,7 @@ export async function release(platforms: readonly PlatformKey[], root = resolve(
       writeFileSync(join(b.dir, f), text);
       if (f.endsWith('.sh')) chmodSync(join(b.dir, f), 0o755);
     }
-    writeFileSync(join(b.dir, 'README.txt'), bundleReadme(b.key));
+    for (const [f, text] of Object.entries(bundleDocs(root, b.key))) writeFileSync(join(b.dir, f), text);
     if (!isWindowsKey(b.key)) chmodSync(join(b.dir, b.server), 0o755);
 
     log(`打包 ${b.archive}…`);
@@ -535,6 +535,11 @@ export async function release(platforms: readonly PlatformKey[], root = resolve(
   writeFileSync(plan.sums, `${sums.join('\n')}\n`);
   removeStaging(plan);
   return plan;
+}
+
+/** 安装包里的说明文件：中文 README 与许可证（Apache 2.0 要求再分发时附上许可证全文）。 */
+export function bundleDocs(root: string, key: PlatformKey): Record<string, string> {
+  return { 'README.txt': bundleReadme(key), LICENSE: readFileSync(join(root, 'LICENSE'), 'utf8') };
 }
 
 /** 打包完成后只保留压缩包与 SHA256SUMS.txt：删除各平台的解压目录和员工端暂存目录（内容都已在压缩包里）。 */
