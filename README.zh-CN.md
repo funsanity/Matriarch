@@ -2,13 +2,17 @@
 
 <h1 align="center">Matriarch</h1>
 
+<p align="center"><code>Agent = Loop(Model, Harness, Context)</code></p>
+
 <p align="center"><b>团队知识库，员工和 Agent 共用：踩过的坑、解决经验自动沉淀，下次遇到时自动出现。</b></p>
 
 <p align="center"><a href="README.md">English</a> · 简体中文</p>
 
 ---
 
-象群由年长的母象（matriarch）带领，她记得水源和危险，带着全群避开。Matriarch 为使用 AI 编程工具（Claude Code、Codex、Gemini CLI、Qoder、Trae、WorkBuddy、Cursor 等）的小团队做同一件事：
+每个 Agent 都是一个这样的 Loop，而一个团队里同时运行着许多个：每位成员、每个会话各一个。模型和运行框架大家用的都差不多，差别在 Context，而这些 Loop 的 Context 彼此隔离：同事的 Agent 上周踩过并解决了的坑，你的 Agent 并不知道，于是同一个坑被反复踩。
+
+Matriarch 补上的就是团队共享的这一份 Context。象群由年长的母象（matriarch）带领，她记得水源和危险，带着全群避开。Matriarch 为使用 AI 编程工具（Claude Code、Codex、Gemini CLI、Qoder、Trae、WorkBuddy、Cursor 等）的小团队做同一件事：
 
 - 同事的 Agent 踩坑并解决后，系统从**代码改动和 Agent 会话**里提炼出一条记忆；
 - 记忆经过**干净上下文的独立 AI 审查**，达标（默认 85 分）才能共享；
@@ -16,6 +20,8 @@
 - 系统把这次记为"避坑 1 次"，并持续整理记忆库，让它**越整理越少**。
 
 整套系统部署在你们自己的内网：一个服务端（带管理后台），每位员工一个员工端。数据是一个 SQLite 文件，备份时复制即可。面向 2–30 人的团队。
+
+<p align="center"><a href="assets/demo/matriarch-demo.mp4"><img src="assets/demo/matriarch-demo-cover.jpg" width="860" alt="Matriarch 演示视频"></a></p>
 
 ## 目录
 
@@ -48,6 +54,16 @@
 | 召回不准也不会变好 | 人工调整 | **漏召回自学习**：整理 AI 根据漏召回改写摘要、关键词和错误特征 |
 | AI 管理不可信 | 不治理，或全靠人审 | 干净上下文审查、人类抽查、推翻即撤销、推翻率超限自动暂停 |
 | 为什么给我这条？ | 只返回结果 | 每条召回都附**理由**："你正在改 TopBar.ts""报错与此记忆一致" |
+
+### 在 Agent 体系中的位置
+
+在 `Loop(Model, Harness, Context)` 中，Model 是模型，Harness 是驱动模型的运行框架，Context 是每一轮能看到的上下文。多个 Agent 组合成更大的体系时，每多一层 Agent 就多一层 Loop。体系是否有效，取决于新增的这一层是否挤占或稀释了每个 Agent 真正需要的上下文。
+
+Matriarch 只负责其中的 Context，而且是跨会话、跨成员的那一部分：
+
+- **不替换模型和运行框架**：通过各工具自带的 hook 与 MCP 接入，Claude Code、Codex 等照常工作；
+- **按需注入，而非全量灌入**：只在将要修改某个文件、出现某个报错时注入相关记忆的摘要，默认单次最多 3 条、单个会话最多 12 条，全文由 Agent 需要时再取；
+- **上下文越用越精**：AI 审查把关入库，复审以"净减少"为目标，漏召回反过来改进召回条件。团队人数和 Agent 数量增长时，每个 Agent 拿到的仍是少而准的上下文。
 
 ## 工作原理
 

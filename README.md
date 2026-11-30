@@ -2,13 +2,17 @@
 
 <h1 align="center">Matriarch</h1>
 
+<p align="center"><code>Agent = Loop(Model, Harness, Context)</code></p>
+
 <p align="center"><b>A team knowledge base shared by people and AI agents: pitfalls and proven fixes are captured automatically and surface right when they're needed.</b></p>
 
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
 
 ---
 
-An elephant herd is led by its matriarch, who remembers where the water is and where the danger lies. Matriarch does the same for small teams that code with AI tools (Claude Code, Codex, Gemini CLI, Qoder, Trae, WorkBuddy, Cursor and others):
+Every agent is such a loop, and a team runs many of them at once: one per person, one per session. Everyone uses much the same models and harnesses; what differs is the context, and each loop's context is isolated. The pitfall your teammate's agent hit and solved last week is unknown to yours, so the same pitfall gets hit again and again.
+
+Matriarch supplies the shared team context. An elephant herd is led by its matriarch, who remembers where the water is and where the danger lies. Matriarch does the same for small teams that code with AI tools (Claude Code, Codex, Gemini CLI, Qoder, Trae, WorkBuddy, Cursor and others):
 
 - When a teammate's agent hits a problem and solves it, the system distills a memory from the **code change and the agent session**.
 - The memory goes through an **independent AI review with a clean context**. Only memories that score at least 85 (configurable) are shared.
@@ -18,6 +22,8 @@ An elephant herd is led by its matriarch, who remembers where the water is and w
 Everything runs on your own network: one server with an admin console, and one client per team member. All data lives in a single SQLite file, so a backup is a copy. Matriarch is designed for teams of 2–30 people.
 
 The admin console and client UI are bilingual (Chinese by default, English available). Command-line messages are in Chinese.
+
+<p align="center"><a href="assets/demo/matriarch-demo.mp4"><img src="assets/demo/matriarch-demo-cover-en.jpg" width="860" alt="Matriarch demo video"></a></p>
 
 ## Contents
 
@@ -50,6 +56,16 @@ The admin console and client UI are bilingual (Chinese by default, English avail
 | Recall stays inaccurate | Manual tuning | **Missed-recall learning**: the curator AI rewrites summary, keywords and error signatures |
 | AI management can't be trusted | No governance, or humans review everything | Clean-context review, human spot checks, overturn = undo, automatic pause when the overturn rate is too high |
 | "Why am I seeing this?" | Results only | Every recall comes with a **reason**: "you are editing TopBar.ts", "the error matches this memory" |
+
+### Where it fits in an agent system
+
+In `Loop(Model, Harness, Context)`, the model is the LLM, the harness is what drives it, and the context is what it sees on each turn. When agents are composed into larger systems, every added layer of agents adds another loop. Whether the system works depends on whether that extra layer crowds out or dilutes the context each agent actually needs.
+
+Matriarch handles only the Context part, specifically the part that spans sessions and teammates:
+
+- **Keeps your model and harness**: it plugs in through each tool's own hooks and MCP, so Claude Code, Codex and the rest work as usual;
+- **Injects on demand instead of all at once**: only when the agent is about to edit a file or hits an error, and only summaries, by default at most 3 per injection and 12 per session; the agent fetches the full text when it needs it;
+- **Context gets sharper over time**: AI review gates what gets in, curation aims for a net reduction, and missed recalls improve the recall conditions. As the team and the number of agents grow, each agent still gets a small, precise context.
 
 ## How it works
 
