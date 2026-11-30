@@ -228,6 +228,13 @@ export function bundleReadme(key: PlatformKey): string {
   const text = `Matriarch 服务端 ${VERSION}（${key}）
 团队知识库，员工和 Agent 共用：踩过的坑、解决经验自动沉淀，下次遇到时自动出现。
 
+本目录内容：
+  ${exe}${' '.repeat(Math.max(1, 26 - exe.length))}服务端程序（内含管理后台网页）
+  onnxruntime/              向量检索用的运行库
+  clients/                  5 个平台的员工端，员工安装时从服务端下载这里的文件；请勿删除，
+                            否则员工无法一键安装（只用到部分系统时，可删掉用不到的平台）
+  安装程序会把以上内容复制到安装目录，安装完成后本目录可以删除（用 --prefix 把安装目录指定为本目录时除外）。
+
 一、一键安装
   ${win ? '双击 install.cmd；或在 PowerShell 里运行 .\\install.ps1' : '在本目录运行 ./install.sh'}
   安装程序会问：端口（默认 8741）、员工访问地址（员工电脑能访问到的地址，如 http://192.168.1.10:8741）、是否开机自启。

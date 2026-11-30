@@ -131,6 +131,17 @@ flowchart BT
 | Linux x64 / arm64 | [`matriarch-server-linux-x64.tar.gz`](https://github.com/funsanity/Matriarch/releases/latest/download/matriarch-server-linux-x64.tar.gz) / [`matriarch-server-linux-arm64.tar.gz`](https://github.com/funsanity/Matriarch/releases/latest/download/matriarch-server-linux-arm64.tar.gz) |
 | Windows x64 | [`matriarch-server-windows-x64.zip`](https://github.com/funsanity/Matriarch/releases/latest/download/matriarch-server-windows-x64.zip) |
 
+**安装包里有什么**（以 Linux x64 为例，下载约 290 MB，解压后约 630 MB）：
+
+| 内容 | 大小 | 用途 |
+|---|---|---|
+| `matriarch-server` | 约 110 MB | 服务端程序（内含管理后台网页） |
+| `onnxruntime/` | 约 20 MB | 向量检索用的运行库 |
+| `clients/` | 约 500 MB | **5 个平台的员工端**（macOS arm64 / x64、Linux x64 / arm64、Windows x64），员工安装时从你们的服务端下载这里的文件 |
+| `install.sh`（Windows 为 `install.cmd` / `install.ps1`）、`README.txt`、`LICENSE` | — | 安装脚本、说明、许可证 |
+
+安装包体积主要来自 `clients/`：每个员工端都是自带运行环境的单文件程序，不需要员工电脑另装任何依赖。请不要删除 `clients/`，否则员工无法一键安装（后台「员工安装」卡片会显示对应平台「缺失」）。团队只用到部分系统时，可以只删掉用不到的那几个平台的文件。安装程序会把程序、`onnxruntime/` 和 `clients/` 一起复制到安装目录，安装完成后解压出来的目录可以删除（用 `--prefix` 把安装目录指定为解压目录本身时除外）。
+
 不确定 Mac 是哪种芯片：点左上角  →「关于本机」，「芯片」一栏写 Apple M… 选 arm64，写 Intel 选 x64。也可以在终端运行 `uname -m`：输出 `arm64` 或 `x86_64`。
 
 **下载、解压并安装**（以 Apple 芯片的 Mac 为例；没有浏览器的服务器可以直接用 `curl` 下载）：

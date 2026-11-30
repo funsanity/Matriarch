@@ -153,6 +153,17 @@ The life of a memory:
 | Linux x64 / arm64 | [`matriarch-server-linux-x64.tar.gz`](https://github.com/funsanity/Matriarch/releases/latest/download/matriarch-server-linux-x64.tar.gz) / [`matriarch-server-linux-arm64.tar.gz`](https://github.com/funsanity/Matriarch/releases/latest/download/matriarch-server-linux-arm64.tar.gz) |
 | Windows x64 | [`matriarch-server-windows-x64.zip`](https://github.com/funsanity/Matriarch/releases/latest/download/matriarch-server-windows-x64.zip) |
 
+**What's in a package** (Linux x64 shown: about 290 MB to download, about 630 MB unpacked):
+
+| Item | Size | Purpose |
+|---|---|---|
+| `matriarch-server` | ~110 MB | The server (with the admin console built in) |
+| `onnxruntime/` | ~20 MB | Runtime library for vector search |
+| `clients/` | ~500 MB | **Clients for 5 platforms** (macOS arm64 / x64, Linux x64 / arm64, Windows x64); team members download these from your server when they install |
+| `install.sh` (`install.cmd` / `install.ps1` on Windows), `README.txt`, `LICENSE` | — | Installer, notes, license |
+
+Most of the size is `clients/`: each client is a single self-contained executable, so team members' computers need no extra dependencies. Do not delete `clients/`, or team members cannot use the one-line install (the **Employee install** card in the console shows those platforms as "missing"). If your team only uses some operating systems, you can delete the files for the platforms you don't need. The installer copies the server, `onnxruntime/` and `clients/` into the install directory, so you can delete the unpacked folder once installation finishes (unless you used `--prefix` to install into that folder itself).
+
 Not sure which Mac you have? Open  → **About This Mac**. If **Chip** says Apple M…, use arm64; if it says Intel, use x64. You can also run `uname -m`, which prints `arm64` or `x86_64`.
 
 **Download, unpack and install** (Apple silicon Mac shown; on a server without a browser, download with `curl`):
