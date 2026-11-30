@@ -23,7 +23,8 @@ Everything runs on your own network: one server with an admin console, and one c
 
 The admin console and client UI are bilingual (Chinese by default, English available). Command-line messages are in Chinese.
 
-<p align="center"><a href="assets/demo/matriarch-demo.mp4"><img src="assets/demo/matriarch-demo-cover-en.jpg" width="860" alt="Matriarch demo video"></a></p>
+<p align="center"><a href="assets/demo/matriarch-demo.mp4"><img src="assets/demo/matriarch-demo-preview.webp" width="860" alt="Matriarch demo animation"></a></p>
+<p align="center"><sub>Highlights only. <a href="assets/demo/matriarch-demo.mp4">Watch the full 62-second demo video</a></sub></p>
 
 ## Contents
 

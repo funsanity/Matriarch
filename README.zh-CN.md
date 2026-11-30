@@ -21,7 +21,8 @@ Matriarch 补上的就是团队共享的这一份 Context。象群由年长的�
 
 整套系统部署在你们自己的内网：一个服务端（带管理后台），每位员工一个员工端。数据是一个 SQLite 文件，备份时复制即可。面向 2–30 人的团队。
 
-<p align="center"><a href="assets/demo/matriarch-demo.mp4"><img src="assets/demo/matriarch-demo-cover.jpg" width="860" alt="Matriarch 演示视频"></a></p>
+<p align="center"><a href="assets/demo/matriarch-demo.mp4"><img src="assets/demo/matriarch-demo-preview.webp" width="860" alt="Matriarch 演示动图"></a></p>
+<p align="center"><sub>动图为精选片段，<a href="assets/demo/matriarch-demo.mp4">点击观看完整 62 秒演示视频</a></sub></p>
 
 ## 目录
 
