@@ -168,3 +168,15 @@ button.mx-account:hover, button.mx-account[aria-expanded='true'] { background: v
 .mx-install-label { font-size: 12px; color: var(--mx-text-3); }
 .mx-install-cmd { border-color: var(--mx-border); overflow-x: auto; white-space: nowrap; }
 .mx-install-ops { margin: 0; padding-left: 18px; font-size: 13px; color: var(--mx-text-2); }
+
+/* 吸顶保存栏：滚动时保存按钮始终可见（铺满内容区左右留白，避免下面的内容从两侧露出） */
+.mx-sticky-bar {
+  position: sticky; top: 56px; z-index: 5;
+  margin: -20px -24px 0; padding: 14px 24px;
+  background: var(--mx-bg); border-bottom: 1px solid var(--mx-border);
+}
+.mx-unsaved { display: inline-flex; align-items: center; gap: 6px; color: var(--mx-warning); font-size: 13px; }
+.mx-unsaved::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--mx-warning); }
+@media (max-width: 900px) {
+  .mx-sticky-bar { margin: -16px -16px 0; padding: 12px 16px; }
+}

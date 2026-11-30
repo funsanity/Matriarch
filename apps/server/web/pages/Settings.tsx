@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Chips, useT } from '@matriarch/shared/ui';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Chips, useLeaveGuard, useT } from '@matriarch/shared/ui';
 import { errorText, useSession } from '../app';
 import { Field, Toggle } from '../components';
 
@@ -68,24 +68,46 @@ export function Settings() {
       setV(rest as unknown as Settings);
     }).catch((e) => s.notify(errorText(e), 'danger'));
   }, []);
-  if (!v || !base) return <p className="mx-muted">{t('common.loading')}</p>;
-  const set = <K extends keyof Settings>(k: K, val: Settings[K]) => setV({ ...v, [k]: val });
+  const patch = v && base ? settingsDiff(base as unknown as Record<string, unknown>, v as unknown as Record<string, unknown>) : {};
+  const dirty = Object.keys(patch).length > 0;
+  const [saving, setSaving] = useState(false);
   const save = async () => {
-    const patch = settingsDiff(base as unknown as Record<string, unknown>, v as unknown as Record<string, unknown>);
-    if (!Object.keys(patch).length) return s.notify(t('set.noChanges'));
+    if (!v || saving) return;
+    if (!dirty) return s.notify(t('set.noChanges'));
+    setSaving(true);
     try {
       await s.api.patch('/settings', patch);
       setBase(v);
       s.notify(t('common.saved'));
     } catch (err) {
       s.notify(errorText(err), 'danger');
+    } finally {
+      setSaving(false);
     }
   };
+  useLeaveGuard(dirty ? t('set.leaveConfirm') : null);
+  // Ctrl / ⌘ + S 保存（用 ref 取最新的 save，监听只注册一次）
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void saveRef.current(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  if (!v || !base) return <p className="mx-muted">{t('common.loading')}</p>;
+  const set = <K extends keyof Settings>(k: K, val: Settings[K]) => setV({ ...v, [k]: val });
   const ci = (pid: string) => v.ciFallback[pid] ?? { enabled: true, dailyLimit: 20 };
   const { health, reviewSchedule, spotCheck, brief } = v;
   return (
     <>
-      <div className="mx-page-head"><h1 className="mx-page-title">{t('set.title')}</h1><span className="mx-spacer" /><button type="button" className="mx-btn mx-btn-primary" onClick={save}>{t('set.save')}</button></div>
+      <div className="mx-page-head mx-sticky-bar">
+        <h1 className="mx-page-title">{t('set.title')}</h1>
+        <span className="mx-spacer" />
+        {dirty && <span className="mx-unsaved" role="status">{t('set.unsaved')}</span>}
+        <button type="button" className="mx-btn mx-btn-primary" disabled={!dirty || saving} title={t('set.saveShortcut')} onClick={save}>{t('set.save')}</button>
+      </div>
       <Group title={t('set.executionMode')}>
         {(['confirm', 'direct'] as const).map((m) => (
           <label key={m} className="mx-radio"><input type="radio" name="mode" checked={v.executionMode === m} onChange={() => set('executionMode', m)} />{t(`set.executionMode.${m}`)}</label>
