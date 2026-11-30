@@ -29,6 +29,7 @@ The admin console and client UI are bilingual (Chinese by default, English avail
 - [Managing the server](#managing-the-server)
 - [The client](#the-client)
 - [Agent tool integration](#agent-tool-integration)
+- [How memories are recalled](#how-memories-are-recalled)
 - [CI integration](#ci-integration)
 - [Model configuration](#model-configuration)
 - [Configuration reference](#configuration-reference)
@@ -348,6 +349,49 @@ No memory content is ever written into entry files. The binding file `.matriarch
 - **Admins** also get: `admin_members`, `admin_projects`, `admin_settings`
 
 Spot checks and reviews are never exposed over MCP.
+
+## How memories are recalled
+
+Once a repository is connected, team members just use their agents as usual. Memories reach the agent in three ways.
+
+### 1. Contextual recall (hooks, automatic)
+
+At key moments the agent tool calls the client's `matriarch hook`. The client matches against its local recall index and injects **summaries** of relevant memories into the agent's context:
+
+| When | Matched on | Reason shown |
+|---|---|---|
+| Session start | Your favorites, plus a note that the project uses team memory | Favorite |
+| You send a prompt | Keywords and file names in the prompt, plus local full-text search | Prompt mentions "…" |
+| Before a file edit | Files a memory is linked to (globs supported) | You are editing `src/…` |
+| A command fails | The error output against known error signatures | The team has seen this error: … |
+| After a file edit | Check rules attached to memories: if the edited file reintroduces a known pitfall, the guardrail goes first | — |
+| Session end | The session failed first and was fixed later | Reminds the agent to record it with `capture_memory`, once verified |
+
+An injection looks like this:
+
+```text
+[Matriarch] "TopBar flickers on refresh" — summary… (recalled because: you are editing src/TopBar.tsx) Use get_memory M123 for the full text
+```
+
+- **Summaries only**: when the agent decides a memory is relevant, it reads the full text with `get_memory`. On a full-text read the client checks that evidence files still exist and dependency versions match, and flags "evidence invalid" or "version may not apply" when they don't.
+- **Local matching, no slowdown**: the client periodically syncs the recall index (without memory bodies) from the server, and all matching happens on the local machine. Each hook has a 1.2-second budget; if it runs out, the hook is skipped and the agent carries on.
+- **Bounded volume**: by default at most 3 memories per injection and 12 per session, and each memory is injected at most once per session. Admins can change this under **Settings → Recall budget**.
+- **Easy to switch off**: `matriarch pause` stops injection and logging on this machine; `matriarch resume` turns it back on.
+
+Which moments a tool supports is listed in the table under [Agent tool integration](#agent-tool-integration): Gemini CLI, DeepSeek Harness, WorkBuddy and Pi recall **after** a file edit; the hooks of Cursor and VS Code Copilot cannot inject context, so they rely on the two channels below.
+
+### 2. Agent-initiated search (MCP)
+
+The entry rule tells the agent to check favorites with `list_favorites` before a task, search with `search_memory`, and call `get_memory` only for relevant entries. Server-side search is hybrid (keywords plus vectors), so it finds memories that contextual recall did not match.
+
+### 3. Feedback and capture
+
+After using a memory, the agent reports "useful / not useful / wrong" with `feedback_memory`, which feeds the health score. Once a problem is solved and verified, it submits the new experience with `capture_memory`, which then goes through generation and review.
+
+### Checking recall
+
+- **Agent reads** in the console: which memories were injected, when, and why.
+- **`matriarch doctor`** on a team member's computer: checks sign-in, the agent identity, and each tool's integration.
 
 ## CI integration
 
