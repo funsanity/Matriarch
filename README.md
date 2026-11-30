@@ -151,20 +151,21 @@ The life of a memory:
 - stays on;
 - your teammates can reach: same LAN or VPN, with the service port (8741 by default) allowed through the firewall. If macOS asks whether to accept incoming network connections on first run, click **Allow**.
 
-**Choose a package.** Download it from this repository's Releases page, or [build it from source](#building-from-source); built packages land in `output/release/`. Every package bundles **clients for all platforms**, so team members download the client from your own server, with no internet access required.
+**Choose a package.** Download it from this repository's [Releases page](https://github.com/funsanity/Matriarch/releases/latest) (click a file name in the table below to download the latest version; every release includes a `SHA256SUMS.txt` checksum file), or [build it from source](#building-from-source); built packages land in `output/release/`. Every package bundles **clients for all platforms**, so team members download the client from your own server, with no internet access required.
 
 | Server machine | Package |
 |---|---|
-| Mac with Apple silicon (M1 / M2 / M3 / M4…) | `matriarch-server-darwin-arm64.tar.gz` |
-| Mac with an Intel chip | `matriarch-server-darwin-x64.tar.gz` |
-| Linux x64 / arm64 | `matriarch-server-linux-x64.tar.gz` / `matriarch-server-linux-arm64.tar.gz` |
-| Windows x64 | `matriarch-server-windows-x64.zip` |
+| Mac with Apple silicon (M1 / M2 / M3 / M4…) | [`matriarch-server-darwin-arm64.tar.gz`](https://github.com/funsanity/Matriarch/releases/latest/download/matriarch-server-darwin-arm64.tar.gz) |
+| Mac with an Intel chip | [`matriarch-server-darwin-x64.tar.gz`](https://github.com/funsanity/Matriarch/releases/latest/download/matriarch-server-darwin-x64.tar.gz) |
+| Linux x64 / arm64 | [`matriarch-server-linux-x64.tar.gz`](https://github.com/funsanity/Matriarch/releases/latest/download/matriarch-server-linux-x64.tar.gz) / [`matriarch-server-linux-arm64.tar.gz`](https://github.com/funsanity/Matriarch/releases/latest/download/matriarch-server-linux-arm64.tar.gz) |
+| Windows x64 | [`matriarch-server-windows-x64.zip`](https://github.com/funsanity/Matriarch/releases/latest/download/matriarch-server-windows-x64.zip) |
 
 Not sure which Mac you have? Open  → **About This Mac**. If **Chip** says Apple M…, use arm64; if it says Intel, use x64. You can also run `uname -m`, which prints `arm64` or `x86_64`.
 
-**Unpack and install** (Apple silicon Mac shown):
+**Download, unpack and install** (Apple silicon Mac shown; on a server without a browser, download with `curl`):
 
 ```sh
+curl -fLO https://github.com/funsanity/Matriarch/releases/latest/download/matriarch-server-darwin-arm64.tar.gz
 tar -xzf matriarch-server-darwin-arm64.tar.gz
 cd matriarch-server-darwin-arm64
 ./install.sh

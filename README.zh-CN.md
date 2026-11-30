@@ -129,20 +129,21 @@
 - 长期开机；
 - 同事的电脑能访问到它：同一局域网或 VPN，防火墙放行服务端口（默认 8741）。macOS 第一次运行时如果弹窗询问是否允许接入网络，点「允许」。
 
-**选择安装包**：从本仓库的 Releases 页面下载，或[从源码构建](#从源码构建)，产物在 `output/release/`。每个安装包都带着**全部平台的员工端**，员工直接从你们的服务端下载，不依赖外网。
+**选择安装包**：从本仓库的 [Releases 页面](https://github.com/funsanity/Matriarch/releases/latest)下载（点下表文件名直接下载最新版本，每个版本附带 `SHA256SUMS.txt` 校验文件），或[从源码构建](#从源码构建)，产物在 `output/release/`。每个安装包都带着**全部平台的员工端**，员工直接从你们的服务端下载，不依赖外网。
 
 | 服务端机器 | 安装包 |
 |---|---|
-| Mac（Apple 芯片：M1 / M2 / M3 / M4…） | `matriarch-server-darwin-arm64.tar.gz` |
-| Mac（Intel 芯片） | `matriarch-server-darwin-x64.tar.gz` |
-| Linux x64 / arm64 | `matriarch-server-linux-x64.tar.gz` / `matriarch-server-linux-arm64.tar.gz` |
-| Windows x64 | `matriarch-server-windows-x64.zip` |
+| Mac（Apple 芯片：M1 / M2 / M3 / M4…） | [`matriarch-server-darwin-arm64.tar.gz`](https://github.com/funsanity/Matriarch/releases/latest/download/matriarch-server-darwin-arm64.tar.gz) |
+| Mac（Intel 芯片） | [`matriarch-server-darwin-x64.tar.gz`](https://github.com/funsanity/Matriarch/releases/latest/download/matriarch-server-darwin-x64.tar.gz) |
+| Linux x64 / arm64 | [`matriarch-server-linux-x64.tar.gz`](https://github.com/funsanity/Matriarch/releases/latest/download/matriarch-server-linux-x64.tar.gz) / [`matriarch-server-linux-arm64.tar.gz`](https://github.com/funsanity/Matriarch/releases/latest/download/matriarch-server-linux-arm64.tar.gz) |
+| Windows x64 | [`matriarch-server-windows-x64.zip`](https://github.com/funsanity/Matriarch/releases/latest/download/matriarch-server-windows-x64.zip) |
 
 不确定 Mac 是哪种芯片：点左上角  →「关于本机」，「芯片」一栏写 Apple M… 选 arm64，写 Intel 选 x64。也可以在终端运行 `uname -m`：输出 `arm64` 或 `x86_64`。
 
-**解压并安装**（以 Apple 芯片的 Mac 为例）：
+**下载、解压并安装**（以 Apple 芯片的 Mac 为例；没有浏览器的服务器可以直接用 `curl` 下载）：
 
 ```sh
+curl -fLO https://github.com/funsanity/Matriarch/releases/latest/download/matriarch-server-darwin-arm64.tar.gz
 tar -xzf matriarch-server-darwin-arm64.tar.gz
 cd matriarch-server-darwin-arm64
 ./install.sh
