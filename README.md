@@ -53,24 +53,16 @@ The admin console and client UI are bilingual (Chinese by default, English avail
 
 ## How it works
 
-```text
-┌──────────────── Server (one machine on your LAN) ──────────────────┐
-│ HTTP API + admin console (中文 / English)                           │
-│ Pipeline: generator AI → clean-context reviewer AI → approve/return │
-│ Curation: health score → merge/delete/update/promote → spot checks  │
-│ Hybrid search: keyword (SQLite FTS5) + local embedding model        │
-│ SQLite (single source of truth) ──one-way push──▶ Git mirror (opt.) │
-└─────────────────────────────────────────────────────────────────────┘
-        ▲ HTTP (recall index sync, notification polling)   ▲ submit-diff (CI fallback)
-┌──── Client (each team member's machine) ──┐      ┌──── CI ──────────┐
-│ matriarch        command line              │      │ uploads diff only │
-│ matriarch mcp    MCP server for agents     │      └───────────────────┘
-│ matriarch hook   contextual recall         │
-│ matriarch ui     local web UI (127.0.0.1)  │
-│ local recall index, personal memories      │
-└──────────▲─────────────────────────────────┘
-           │ MCP / hooks (project-level config only)
-   Claude Code · Codex · Gemini CLI · Qoder · DeepSeek Harness · Trae · WorkBuddy · Pi · Cursor · VS Code Copilot
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 760}}}%%
+flowchart BT
+    AGENT["<b>Agent tools</b><br/>Claude Code · Codex · Gemini CLI · Qoder · DeepSeek Harness<br/>Trae · WorkBuddy · Pi · Cursor · VS Code Copilot"]
+    CLIENT["<b>Client (each team member's machine)</b><br/>matriarch: command line<br/>matriarch mcp: MCP server for agents<br/>matriarch hook: contextual recall, end-of-session reminder<br/>matriarch ui: local web UI (127.0.0.1 only)<br/>local recall index · personal memories · evidence checks"]
+    CI["<b>CI</b><br/>uploads diffs only"]
+    SERVER["<b>Server (one machine on your LAN)</b><br/>HTTP API + admin console (Chinese / English)<br/>Pipeline: generator AI → clean-context reviewer AI → approve or return by type policy<br/>Curation: health score → merge / delete / update / promote → human spot checks<br/>Hybrid search: keywords (SQLite FTS5) + local embedding model (data stays on your network)<br/>SQLite (single source of truth) —one-way push→ Git mirror of memories (optional)"]
+    AGENT -- "MCP / hooks<br/>project-level config only" --> CLIENT
+    CLIENT -- "HTTP<br/>recall index sync, notification polling" --> SERVER
+    CI -- "submit-diff<br/>CI fallback" --> SERVER
 ```
 
 The life of a memory:

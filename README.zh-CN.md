@@ -51,24 +51,16 @@
 
 ## 工作原理
 
-```text
-┌──────────────── 服务端（内网一台机器）────────────────────────────┐
-│ HTTP API + 管理后台网页（中文 / English）                          │
-│ 记忆流水线：生成 AI → 干净上下文审查 AI → 按类型策略批准或退回     │
-│ 复审循环：健康分 → 合并 / 删除 / 更新 / 升级建议 → 人类抽查        │
-│ 混合检索：关键词（SQLite FTS5）+ 本地向量模型（数据不出内网）      │
-│ SQLite（唯一权威数据） ──单向推送──▶ 记忆 Git 仓库（可选）         │
-└───────────────────────────────────────────────────────────────────┘
-        ▲ HTTP（同步召回索引、轮询通知）              ▲ submit-diff（CI 兜底）
-┌──── 员工端（每位员工的电脑）─────────────┐      ┌──── CI ──────────┐
-│ matriarch 命令行                          │      │ 只上传 diff       │
-│ matriarch mcp   给 Agent 用的 MCP 服务    │      └───────────────────┘
-│ matriarch hook  情境召回、会话结束提醒    │
-│ matriarch ui    本地网页（仅 127.0.0.1）  │
-│ 本地召回索引、个人记忆、证据核对          │
-└──────────▲────────────────────────────────┘
-           │ MCP / hook（只写项目级配置）
-   Claude Code · Codex · Gemini CLI · Qoder · DeepSeek Harness · Trae · WorkBuddy · Pi · Cursor · VS Code Copilot
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 760}}}%%
+flowchart BT
+    AGENT["<b>Agent 工具</b><br/>Claude Code · Codex · Gemini CLI · Qoder · DeepSeek Harness<br/>Trae · WorkBuddy · Pi · Cursor · VS Code Copilot"]
+    CLIENT["<b>员工端（每位员工的电脑）</b><br/>matriarch 命令行<br/>matriarch mcp：给 Agent 用的 MCP 服务<br/>matriarch hook：情境召回、会话结束提醒<br/>matriarch ui：本地网页（仅 127.0.0.1）<br/>本地召回索引 · 个人记忆 · 证据核对"]
+    CI["<b>CI</b><br/>只上传 diff"]
+    SERVER["<b>服务端（内网一台机器）</b><br/>HTTP API + 管理后台网页（中文 / English）<br/>记忆流水线：生成 AI → 干净上下文审查 AI → 按类型策略批准或退回<br/>复审循环：健康分 → 合并 / 删除 / 更新 / 升级建议 → 人类抽查<br/>混合检索：关键词（SQLite FTS5）+ 本地向量模型（数据不出内网）<br/>SQLite（唯一权威数据）—单向推送→ 记忆 Git 仓库（可选）"]
+    AGENT -- "MCP / hook<br/>只写项目级配置" --> CLIENT
+    CLIENT -- "HTTP<br/>同步召回索引、轮询通知" --> SERVER
+    CI -- "submit-diff<br/>CI 兜底" --> SERVER
 ```
 
 一条记忆的生命周期：
