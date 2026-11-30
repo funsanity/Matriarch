@@ -226,7 +226,7 @@ export function bundleReadme(key: PlatformKey): string {
   const exe = win ? 'matriarch-server.exe' : 'matriarch-server';
   const srv = 'matriarch-server';
   const text = `Matriarch 服务端 ${VERSION}（${key}）
-团队 Agent 共享记忆系统：一个成员踩过的坑，全团队（人和 Agent）不再踩。
+团队知识库，员工和 Agent 共用：踩过的坑、解决经验自动沉淀，下次遇到时自动出现。
 
 一、一键安装
   ${win ? '双击 install.cmd；或在 PowerShell 里运行 .\\install.ps1' : '在本目录运行 ./install.sh'}

@@ -2,7 +2,7 @@
 
 <h1 align="center">Matriarch</h1>
 
-<p align="center"><b>Shared memory for teams of humans and AI agents: a pitfall one member hits once, nobody on the team hits again.</b></p>
+<p align="center"><b>A team knowledge base shared by people and AI agents: pitfalls and proven fixes are captured automatically and surface right when they're needed.</b></p>
 
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
 

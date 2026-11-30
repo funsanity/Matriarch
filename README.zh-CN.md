@@ -2,7 +2,7 @@
 
 <h1 align="center">Matriarch</h1>
 
-<p align="center"><b>团队 Agent 共享记忆系统：一个成员踩过的坑，全团队（人和 Agent）不再踩。</b></p>
+<p align="center"><b>团队知识库，员工和 Agent 共用：踩过的坑、解决经验自动沉淀，下次遇到时自动出现。</b></p>
 
 <p align="center"><a href="README.md">English</a> · 简体中文</p>
 
