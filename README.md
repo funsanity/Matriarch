@@ -204,7 +204,14 @@ It then:
 
 ### 3. Install the client (each team member)
 
-In the console, open **Members & roles** → the **Employee install** card, copy the command for your account, paste it into a terminal, and enter your password once:
+The admin sends each team member an install command. The team member pastes it into a terminal (PowerShell on Windows) and enters their password once. The commands are on the **Members & roles** page of the console:
+
+- **Copy install command** on each row of the member list: the member's account is already filled in, so you can send it straight to that person.
+- The generic commands at the top of the **Employee install** card: no account included; the installer asks for it. Handy for posting in a team channel.
+
+The server and your team members' computers do not need to run the same operating system. Every server package bundles the client for all platforms, and the install command detects each computer's system and downloads the matching client. For example, with the server on a Mac, colleagues on Windows can install just the same, and vice versa.
+
+The commands look like this (the generic ones omit `?name=`):
 
 ```sh
 # macOS / Linux
