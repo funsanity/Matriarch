@@ -48,10 +48,10 @@ function NewMember({ humans, onCreated }: { humans: Row[]; onCreated(): void }) 
             <option value="human">{t('mb.human')}</option><option value="agent">{t('mb.agent')}</option>
           </select>
         </Field>
-        <Field label={t('common.name')} required><input className="mx-input" value={name} onChange={(e) => setName(e.target.value)} /></Field>
+        <Field label={t('common.name')} required><input className="mx-input" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} /></Field>
         {kind === 'human' ? (
           <>
-            <Field label={t('mb.password')} required><input className="mx-input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+            <Field label={t('mb.password')} required><input className="mx-input" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
             <Field label={t('mb.gitEmails')} hint={t('mb.gitEmailsHint')}><input className="mx-input" value={emails} onChange={(e) => setEmails(e.target.value)} /></Field>
           </>
         ) : (
