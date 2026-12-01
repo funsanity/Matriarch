@@ -30,8 +30,8 @@ export function registerSettingsRoutes(app: Hono<AppEnv>): void {
       if (changed.length) httpError(403, 'HUMAN_ONLY', `只有人类可以修改：${changed.join('、')}`);
     }
     const next = patchSettings(db, patch, actorOf(c.get('member')), now());
-    // 重排开关变化：同步到重排模型持有者（关闭会清掉 missing，再开启重试一次）
-    c.get('deps').reranker?.setEnabled(next.retrieval.rerank);
+    // 重排开关同步到重排模型持有者：开启时立即在后台开始加载（不必等第一次检索），关闭会清掉 missing，再开启重试一次
+    c.get('deps').reranker?.poll(next.retrieval.rerank);
     return c.json({ settings: next });
   });
 
