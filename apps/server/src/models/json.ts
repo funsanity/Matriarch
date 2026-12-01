@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import { ModelNotConfiguredError, ModelOutputError, type ModelAdapter, type ModelRequest } from './types';
+import { MODEL_CALL_TIMEOUT_MS, ModelNotConfiguredError, ModelOutputError, type ModelAdapter, type ModelRequest } from './types';
 
 /** 从文本中找出第一个配平的 JSON 对象（忽略字符串内的花括号）。 */
 function extractObject(text: string): string | null {
@@ -45,12 +45,22 @@ export function parseModelJson<S extends z.ZodTypeAny>(raw: string, schema: S): 
   return parsed.data;
 }
 
-/** 调用模型并解析为结构化结果；输出不合格或调用失败时重试，最多 1 + retries 次。 */
+/** 给一次模型调用加硬时限：适配器自身没按时结束时也按时失败，避免持有的锁、队列一直不释放。 */
+function withDeadline<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`模型调用超时（${Math.round(ms / 1000)} 秒）`)), ms);
+  });
+  return Promise.race([p, expired]).finally(() => clearTimeout(timer));
+}
+
+/** 调用模型并解析为结构化结果；输出不合格、调用失败或超时时重试，最多 1 + retries 次。 */
 export async function callJson<S extends z.ZodTypeAny>(adapter: ModelAdapter, req: ModelRequest, schema: S, retries = 2): Promise<z.output<S>> {
   let last: unknown;
+  const timeoutMs = req.timeoutMs ?? MODEL_CALL_TIMEOUT_MS;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
-      return parseModelJson(await adapter.complete(req), schema);
+      return parseModelJson(await withDeadline(adapter.complete({ ...req, timeoutMs }), timeoutMs), schema);
     } catch (err) {
       if (err instanceof ModelNotConfiguredError) throw err;
       last = err;

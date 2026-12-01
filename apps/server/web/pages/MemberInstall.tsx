@@ -30,7 +30,7 @@ function Commands({ unix, windows }: { unix: string; windows: string }) {
   );
 }
 
-/** 成员页「员工安装」卡片：两条一键安装命令、各平台员工端是否可下载、停止与卸载方法。 */
+/** 成员页「成员安装」卡片：两条一键安装命令、各平台客户端是否可下载、停止与卸载方法。 */
 export function InstallCard({ info, error }: { info: InstallInfo | null; error: string | null }) {
   const t = useT();
   const title = t('mb.install.title');

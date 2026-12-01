@@ -13,6 +13,8 @@ export function memberFromRow(r: any): Member {
     gitEmails: json.parse<string[]>(r.git_emails, []),
     isDefaultAgent: r.is_default_agent === 1,
     usingDefaultPassword: r.using_default_password === 1,
+    searchTierCap: r.search_tier_cap ?? null,
+    searchTier: r.search_tier ?? null,
   };
 }
 

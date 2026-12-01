@@ -296,3 +296,6 @@ button.mx-stat { cursor: pointer; }
   .mx-grid-2 { grid-template-columns: 1fr; }
   .mx-main { padding: 16px; }
 }
+
+.mx-fav-control { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mx-fav-menu { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }

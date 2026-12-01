@@ -23,6 +23,7 @@ import { ReviewCenter } from './pages/ReviewCenter';
 import { SpotChecks } from './pages/SpotChecks';
 import { Briefs } from './pages/Briefs';
 import { CuratorCommand } from './pages/CuratorCommand';
+import { Transfer } from './pages/Transfer';
 
 export interface ProjectView { id: Id; code: string; name: string; builtin: boolean }
 export interface RoleView { projectId: Id; code: string; name: string; role: RoleName | null }
@@ -88,6 +89,7 @@ function pages(t: (k: string) => string): PageDef[] {
     { key: 'models', path: '/models', label: t('nav.models'), group: t('nav.group.system'), visible: (s) => s.can('admin.models'), render: () => <Models /> },
     { key: 'notifications', path: '/notifications', label: t('nav.notifications'), group: t('nav.group.system'), visible: (s) => s.can('admin.settings'), render: () => <Notifications /> },
     { key: 'settings', path: '/settings', label: t('nav.settings'), group: t('nav.group.system'), visible: (s) => s.can('admin.settings'), render: () => <Settings /> },
+    { key: 'transfer', path: '/transfer', label: t('nav.transfer'), group: t('nav.group.system'), visible: (s) => s.me.kind === 'human' && s.can('admin.settings'), render: () => <Transfer /> },
     { key: 'audit', path: '/audit', label: t('nav.audit'), group: t('nav.group.system'), visible: (s) => s.can('admin.settings'), render: () => <Audit /> },
     { key: 'recycle', path: '/recycle', label: t('nav.recycle'), group: t('nav.group.system'), visible: (s) => s.can('memory.delete', s.projectId), render: () => <RecycleBin /> },
   ];

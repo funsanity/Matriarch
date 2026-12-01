@@ -37,7 +37,7 @@ export function raiseEvent(db: Database, e: RaiseEventInput, now: Date = new Dat
   if (reason) enqueueTrigger(db, e.memoryId!, reason, now);
   // 漏召回 → 排一次漏召回改写（整理 AI 补全召回线索）
   if (e.type === 'missed-recall' && e.memoryId) enqueueTrigger(db, e.memoryId, relearnReason(e.payload), now, { relearnEventId: id });
-  // 坑复发 → 通知作者与维护者（复审已由 triggerReason 排队）
+  // 问题复现 → 通知作者与维护者（复审已由 triggerReason 排队）
   if (e.type === 'pit-recurred' && e.memoryId) {
     const m = getMemory(db, e.memoryId);
     const p = (e.payload ?? {}) as { file?: string; line?: number };
@@ -46,10 +46,10 @@ export function raiseEvent(db: Database, e: RaiseEventInput, now: Date = new Dat
   return id;
 }
 
-/** 坑复发通知的去重窗口：同一记忆每人这段时间内最多一条。 */
+/** 问题复现通知的去重窗口：同一记忆每人这段时间内最多一条。 */
 export const PIT_NOTIFY_WINDOW_MS = 24 * 3600_000;
 
-/** 通知作者与维护者"坑复发"；同一记忆 24 小时内已收到过的人跳过。 */
+/** 通知作者与维护者"问题复现"；同一记忆 24 小时内已收到过的人跳过。 */
 export function notifyPitRecurred(db: Database, m: Memory, loc: { file: string | null; line: number | null }, now: Date = new Date()): Id[] {
   const since = new Date(now.getTime() - PIT_NOTIFY_WINDOW_MS).toISOString();
   const recent = (db.query("select member_id from notifications where kind = 'pit-recurred' and json_extract(payload, '$.memoryId') = ? and created_at > ?").all(m.id, since) as { member_id: Id }[]).map((r) => r.member_id);

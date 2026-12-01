@@ -22,7 +22,7 @@ import { createRun, EMPTY_SUMMARY, finishRun } from './runs';
 export const PROJECT_TOP = 20;
 export const PUBLIC_TOP = 5;
 
-export const CURATOR_COMMAND_SYSTEM = `你是团队记忆系统的整理员。团队的 AI 编程助手会读取这些记忆来避开踩过的坑。管理员或项目维护者会用自然语言给你下达整理指令，例如"把讲超时重试的几条合并"。
+export const CURATOR_COMMAND_SYSTEM = `你是团队记忆系统的整理员。团队的 AI 编程助手会读取这些记忆来避免重复遇到已经解决过的问题。管理员或项目维护者会用自然语言给你下达整理指令，例如"把讲超时重试的几条合并"。
 你会收到指令，以及按指令检索到的候选记忆（每条以 "### 记忆 <id>" 开头，附使用统计、证据状态、健康分）。只根据指令和候选记忆给出整理建议，不要做指令之外的事；你的建议只是预览，人类确认后才会执行。
 
 输出一个 JSON 对象：

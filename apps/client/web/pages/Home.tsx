@@ -6,7 +6,7 @@ import { useLocal } from '../app';
 interface MyStats { reminded: number; avoided: number; missed: number }
 interface InboxItem { id: string; kind: string; payload: any; createdAt: string }
 
-/** 首页：我的 Agent 本周被提醒/避坑/漏召回、最近被召回的记忆、待处理消息。 */
+/** 首页：我的 Agent 本周被提醒/复用/漏召回、最近被召回的记忆、待处理消息。 */
 export function Home() {
   const s = useLocal();
   const t = useT();

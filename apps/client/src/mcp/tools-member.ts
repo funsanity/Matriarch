@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import type { Memory, RecallEntry } from '@matriarch/shared/types';
+import type { Memory, RecallEntry, SearchTier } from '@matriarch/shared/types';
 import { ApiError, ApiUnavailable, MODEL_CALL_TIMEOUT_MS } from '../api/client';
 import { collectDiff, scopeError, type DiffScope } from '../capture/git';
 import { isAbsolute } from 'node:path';
@@ -19,8 +19,10 @@ const SECTION_LABELS: [keyof Memory['body'], string][] = [
   ['problem', '问题'], ['cause', '原因'], ['attempts', '尝试过（无效）'], ['solution', '解决办法'], ['verification', '验证'], ['limits', '限制'],
 ];
 
-function line(h: SearchHit, offline: boolean): string {
-  return `- [${h.entry.id}]${h.favorite ? ' ★' : ''} ${h.entry.title} — ${h.entry.summary}（${offline && !h.reason.startsWith('离线') ? `离线·${h.reason}` : h.reason}）`;
+const publicMark = (e: RecallEntry, s: McpSession) => (e.projectId !== s.projectId ? '（公共）' : '');
+
+function line(h: SearchHit, offline: boolean, s: McpSession): string {
+  return `- [${h.entry.id}]${h.favorite ? ' ★' : ''} ${h.entry.title}${publicMark(h.entry, s)} — ${h.entry.summary}（${offline && !h.reason.startsWith('离线') ? `离线·${h.reason}` : h.reason}）`;
 }
 
 export function formatMemory(m: Memory, notes: string[], bodyMax: number): string {
@@ -43,34 +45,73 @@ function fallbackNote(err: unknown): string | null {
   return null;
 }
 
-export function registerMemberTools(server: McpServer, s: McpSession): void {
+type FavoriteEntry = RecallEntry & { pushUntil?: string | null; pushing?: boolean };
+const pad2 = (n: number) => String(n).padStart(2, '0');
+function pushLabel(e: FavoriteEntry): string {
+  if (e.pushing === false) return '（已过期）';
+  if (e.pushUntil == null) return '（长期）';
+  const d = new Date(Date.parse(e.pushUntil));
+  if (Number.isNaN(d.getTime())) return '（长期）';
+  return `（推送至 ${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}）`;
+}
+
+const SEARCH_DESC = '检索团队记忆（摘要）。改动不熟悉的代码、遇到报错、开始新任务前先查一下。返回 id、标题、摘要、召回理由，★ 表示收藏。';
+const SEARCH_DESC_AGENT = `${SEARCH_DESC}可以一次给多个 queries（原话、报错原文、模块或文件名等不同说法）；结果不相关就换个说法再查一次。`;
+
+export function registerMemberTools(server: McpServer, s: McpSession, opts: { tier: SearchTier } = { tier: 'off' }): void {
+  const agentTier = opts.tier === 'agent';
+  const common = { types: z.array(z.string()).optional(), languages: z.array(z.string()).optional(), limit: z.number().int().min(1).max(20).optional() };
+  const searchSchema = agentTier
+    ? { query: z.string().min(1).max(500).optional(), queries: z.array(z.string().min(1).max(500)).min(1).max(4).optional(), ...common }
+    : { query: z.string().min(1).max(500), ...common };
   server.registerTool('search_memory', {
-    description: '检索团队记忆（摘要）。改动不熟悉的代码、遇到报错、开始新任务前先查一下。返回 id、标题、摘要、召回理由，★ 表示收藏。',
-    inputSchema: { query: z.string().min(1).max(500), types: z.array(z.string()).optional(), languages: z.array(z.string()).optional(), limit: z.number().int().min(1).max(20).optional() },
-  }, async ({ query, types, languages, limit }) => {
+    description: agentTier ? SEARCH_DESC_AGENT : SEARCH_DESC,
+    inputSchema: searchSchema as any,
+  }, async (args: { query?: string; queries?: string[]; types?: string[]; languages?: string[]; limit?: number }) => {
+    const { types, languages, limit } = args;
     const paused = pausedResult();
     if (paused) return paused;
+    const qs = agentTier ? [...new Set([...(args.queries ?? []), ...(args.query ? [args.query] : [])])].slice(0, 4) : [args.query as string];
+    if (qs.length === 0) return fail('需要提供 query 或 queries。');
+    const query = qs.join(' | ');
     let hits: SearchHit[] = [];
     let offline = false;
     let note = '';
     const filtered = !!(types?.length || languages?.length);
     try {
       if (!s.projectId) throw new ApiUnavailable('项目未同步');
-      const params: Record<string, string | number> = { project: s.projectId, q: query, limit: limit ?? 8 };
-      if (types?.length) params.types = types.join(',');
-      if (languages?.length) params.languages = languages.join(',');
-      hits = (await s.api.get<{ hits: SearchHit[] }>('/search', params)).hits;
+      if (agentTier) {
+        const body: Record<string, unknown> = { project: s.projectId, queries: qs, limit: limit ?? 8 };
+        if (types?.length) body.types = types;
+        if (languages?.length) body.languages = languages;
+        hits = (await s.api.post<{ hits: SearchHit[] }>('/search', body)).hits;
+      } else {
+        const params: Record<string, string | number> = { project: s.projectId, q: qs[0], limit: limit ?? 8 };
+        if (types?.length) params.types = types.join(',');
+        if (languages?.length) params.languages = languages.join(',');
+        hits = (await s.api.get<{ hits: SearchHit[] }>('/search', params)).hits;
+      }
     } catch (err) {
       const fb = fallbackNote(err);
       if (fb === null) return fail(explain(err));
       offline = true;
       // 本地索引没有类型 / 语言名称：离线时不过滤并如实说明
       note = filtered ? `${fb || '离线结果，来自本地索引'}；离线时未按类型 / 语言过滤` : fb;
-      hits = searchOffline(s.binding.project, query, limit ?? 8);
+      const seen = new Set<string>();
+      hits = [];
+      for (const q of qs) {
+        for (const h of searchOffline(s.binding.project, q, limit ?? 8)) {
+          if (!seen.has(h.entry.id)) {
+            seen.add(h.entry.id);
+            hits.push(h);
+          }
+        }
+      }
+      hits = hits.slice(0, limit ?? 8);
     }
-    const personal = PersonalStore.search(s.binding.project, query, 3);
+    const personal = qs.flatMap((q) => PersonalStore.search(s.binding.project, q, 3)).filter((p, i, arr) => arr.findIndex((x) => x.id === p.id) === i).slice(0, 3);
     s.logRead('search', { query, memoryIds: hits.map((h) => h.entry.id), reason: 'search_memory', recallKind: 'search' });
-    const lines = hits.map((h) => line(h, offline));
+    const lines = hits.map((h) => line(h, offline, s));
     for (const p of personal) lines.push(`- [个人:${p.id}] ${p.title} — ${p.summary}（个人记忆，仅本机）`);
     const head = note ? `（${note}）` : offline ? '（离线结果，来自本地索引）' : '';
     if (lines.length === 0) return ok(`没有找到与「${query}」相关的记忆。${note ? `（${note}）` : offline ? '（当前离线，只搜索了本地索引）' : ''}`);
@@ -181,7 +222,7 @@ export function registerMemberTools(server: McpServer, s: McpSession): void {
   });
 
   server.registerTool('report_rule_false_positive', {
-    description: '检查规则误报：护栏提示"这段写法正是…里的坑"、但你确认那处代码其实没有问题时调用。Agent 的标记只是建议，需人类复核后才生效（复核前该位置仍会上报、CI 仍会检出）；护栏不再对这个位置重复提示。',
+    description: '检查规则误报：护栏提示"这段写法正是…里记录的问题"、但你确认那处代码其实没有问题时调用。Agent 的标记只是建议，需人类复核后才生效（复核前该位置仍会上报、CI 仍会检出）；护栏不再对这个位置重复提示。',
     inputSchema: { id: z.string().min(1).max(100).describe('记忆 id'), file: z.string().min(1).max(500).describe('提示里的文件（仓库相对路径）'), line: z.number().int().min(1) },
   }, async ({ id, file, line }) => {
     const rel = isAbsolute(file) ? toRepoPath(file, s.binding.repoRoot) : file.replace(/\\/g, '/').replace(/^\.\//, '');
@@ -204,21 +245,21 @@ export function registerMemberTools(server: McpServer, s: McpSession): void {
     if (paused) return paused;
     try {
       if (!s.projectId) throw new ApiUnavailable('项目未同步');
-      const { entries } = await s.api.get<{ entries: RecallEntry[] }>('/favorites', { project: s.projectId });
+      const { entries } = await s.api.get<{ entries: FavoriteEntry[] }>('/favorites', { project: s.projectId });
       s.logRead('favorites', { memoryIds: entries.map((e) => e.id), reason: 'list_favorites', recallKind: 'favorites' });
       if (entries.length === 0) return ok('还没有收藏。');
-      return ok(entries.map((e) => `- [${e.id}] ★ ${e.title} — ${e.summary}`).join('\n'));
+      return ok(entries.map((e) => `- [${e.id}] ★ ${e.title}${publicMark(e, s)}${pushLabel(e)} — ${e.summary}`).join('\n'));
     } catch (err) {
       return fail(explain(err));
     }
   });
 
   server.registerTool('favorite_memory', {
-    description: '收藏或取消收藏一条记忆。',
-    inputSchema: { id: z.string().min(1), on: z.boolean() },
-  }, async ({ id, on }) => {
+    description: '收藏或取消收藏一条记忆。days：主动推送天数（默认 7，0 表示长期）；过期后仍保留在收藏里，只是不再主动推送。',
+    inputSchema: { id: z.string().min(1), on: z.boolean(), days: z.number().int().min(0).max(365).optional() },
+  }, async ({ id, on, days }) => {
     try {
-      if (on) await s.api.post(`/memories/${encodeURIComponent(id)}/favorite`);
+      if (on) await s.api.post(`/memories/${encodeURIComponent(id)}/favorite`, days === undefined ? undefined : { days: days === 0 ? null : days });
       else await s.api.del(`/memories/${encodeURIComponent(id)}/favorite`);
       return ok(on ? '已收藏。' : '已取消收藏。');
     } catch (err) {

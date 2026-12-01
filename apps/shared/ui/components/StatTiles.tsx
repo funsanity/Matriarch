@@ -2,7 +2,7 @@ import { useT } from '../i18n';
 
 export type StatKey = 'avoided' | 'missed' | 'added' | 'netReduced';
 
-/** 价值看板四个关键数字：避坑、漏召回、新增、净减少。 */
+/** 价值看板四个关键数字：复用、漏召回、新增、净减少。 */
 export function StatTiles({ avoided, missed, added, netReduced, selected, onSelect }: {
   avoided: number;
   missed: number;

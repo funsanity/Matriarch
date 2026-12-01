@@ -9,7 +9,8 @@ const HEALTH_PARTS = ['review', 'usage', 'evidence', 'freshness'] as const;
 
 interface Settings {
   executionMode: 'confirm' | 'direct';
-  recall: { perInjectMax: number; perSessionMax: number; getMemoryPerSession: number; bodyMaxChars: number };
+  recall: { perInjectMax: number; perSessionMax: number; getMemoryPerSession: number; bodyMaxChars: number; maybeMax?: number };
+  retrieval?: { promptSemantic: boolean; rerank: boolean; defaultTierCap: 'off' | 'split' | 'agent' };
   ciFallback: Record<string, { enabled: boolean; dailyLimit: number }>;
   captureDailyLimit: number;
   readLogRetentionDays: number;
@@ -50,8 +51,12 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   return <section className="mx-panel"><h3 className="mx-panel-title">{title}</h3><div className="mx-form-grid">{children}</div></section>;
 }
 
-function Num({ label, value, onChange, min = 0, max, step }: { label: string; value: number; onChange(v: number): void; min?: number; max?: number; step?: number }) {
-  return <Field label={label}><input className="mx-input" type="number" min={min} max={max} step={step} value={value} aria-label={label} onChange={(e) => onChange(Number(e.target.value))} /></Field>;
+/** 重排状态（off / loading / loaded / missing）的本地化文字；未知值原样显示。 */
+const RERANK_STATUSES = ['off', 'loading', 'loaded', 'missing'];
+const rerankStatusLabel = (t: (k: string) => string, status: string): string => (RERANK_STATUSES.includes(status) ? t(`set.retrieval.status.${status}`) : status);
+
+function Num({ label, value, onChange, min = 0, max, step, hint }: { label: string; value: number; onChange(v: number): void; min?: number; max?: number; step?: number; hint?: string }) {
+  return <Field label={label} hint={hint}><input className="mx-input" type="number" min={min} max={max} step={step} value={value} aria-label={label} onChange={(e) => onChange(Number(e.target.value))} /></Field>;
 }
 
 /** 设置：全部字段分组编辑；保存时只提交改动过的字段，即时生效。 */
@@ -60,8 +65,10 @@ export function Settings() {
   const t = useT();
   const [base, setBase] = useState<Settings | null>(null);
   const [v, setV] = useState<Settings | null>(null);
+  const [rerank, setRerank] = useState<{ status: string; path: string } | null>(null);
   useEffect(() => {
-    s.api.get<{ settings: Settings & Record<string, unknown> }>('/settings').then((r) => {
+    s.api.get<{ settings: Settings & Record<string, unknown>; rerankStatus?: string; rerankModelPath?: string }>('/settings').then((r) => {
+      if (r.rerankStatus !== undefined) setRerank({ status: r.rerankStatus, path: r.rerankModelPath ?? '' });
       const rest: Record<string, unknown> = { ...r.settings };
       for (const k of READ_ONLY) delete rest[k];
       setBase(rest as unknown as Settings);
@@ -99,7 +106,7 @@ export function Settings() {
   if (!v || !base) return <p className="mx-muted">{t('common.loading')}</p>;
   const set = <K extends keyof Settings>(k: K, val: Settings[K]) => setV({ ...v, [k]: val });
   const ci = (pid: string) => v.ciFallback[pid] ?? { enabled: true, dailyLimit: 20 };
-  const { health, reviewSchedule, spotCheck, brief } = v;
+  const { health, reviewSchedule, spotCheck, brief, retrieval } = v;
   return (
     <>
       <div className="mx-page-head mx-sticky-bar">
@@ -117,7 +124,26 @@ export function Settings() {
         {(['perInjectMax', 'perSessionMax', 'getMemoryPerSession', 'bodyMaxChars'] as const).map((k) => (
           <Num key={k} label={t(`set.recall.${k}`)} value={v.recall[k]} min={1} onChange={(n) => set('recall', { ...v.recall, [k]: n })} />
         ))}
+        {v.recall.maybeMax !== undefined && <Num label={t('set.recall.maybeMax')} hint={t('set.recall.maybeMaxHint')} value={v.recall.maybeMax} min={0} max={5} onChange={(n) => set('recall', { ...v.recall, maybeMax: n })} />}
       </Group>
+      {retrieval && (
+        <Group title={t('set.retrieval')}>
+          <div>
+            <label className="mx-check"><Toggle checked={retrieval.promptSemantic} label={t('set.retrieval.promptSemantic')} onChange={(e) => set('retrieval', { ...retrieval, promptSemantic: e })} />{t('set.retrieval.promptSemantic')}</label>
+            <p className="mx-hint">{t('set.retrieval.promptSemanticHint')}</p>
+          </div>
+          <Field label={t('set.retrieval.defaultTierCap')} hint={t('set.retrieval.defaultTierCapHint')}>
+            <select className="mx-select" aria-label={t('set.retrieval.defaultTierCap')} value={retrieval.defaultTierCap} onChange={(e) => set('retrieval', { ...retrieval, defaultTierCap: e.target.value as 'off' | 'split' | 'agent' })}>
+              {(['off', 'split', 'agent'] as const).map((x) => <option key={x} value={x}>{t(`tier.${x}`)}</option>)}
+            </select>
+          </Field>
+          <div>
+            <label className="mx-check"><Toggle checked={retrieval.rerank} label={t('set.retrieval.rerank')} onChange={(e) => set('retrieval', { ...retrieval, rerank: e })} />{t('set.retrieval.rerank')}</label>
+            <p className="mx-hint">{t('set.retrieval.rerankHint')}</p>
+            {rerank && <p className="mx-hint">{t('set.retrieval.rerankStatus', { status: rerankStatusLabel(t, rerank.status) })}{rerank.path && <><br />{t('set.retrieval.rerankPath', { path: rerank.path })}</>}</p>}
+          </div>
+        </Group>
+      )}
       <Group title={t('set.ci')}>
         <Num label={t('set.captureDailyLimit')} value={v.captureDailyLimit} onChange={(n) => set('captureDailyLimit', n)} />
         {s.projects.filter((p) => !p.builtin).map((p) => (
@@ -134,7 +160,7 @@ export function Settings() {
         {v.recycleRetentionDays !== undefined && <Num label={t('set.recycleRetentionDays')} value={v.recycleRetentionDays} min={0} onChange={(n) => set('recycleRetentionDays', n)} />}
       </Group>
       <Group title={t('set.poll')}>
-        <Num label={t('set.pollSeconds')} value={v.pollSeconds} min={1} onChange={(n) => set('pollSeconds', n)} />
+        <Num label={t('set.pollSeconds')} value={v.pollSeconds} min={5} max={3600} onChange={(n) => set('pollSeconds', n)} />
         {v.realtime && (['poll', 'websocket'] as const).map((m) => (
           <label key={m} className="mx-radio"><input type="radio" name="realtime" aria-label={t(`set.realtime.${m}`)} checked={v.realtime === m} onChange={() => set('realtime', m)} />{t(`set.realtime.${m}`)}</label>
         ))}

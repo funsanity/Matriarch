@@ -247,7 +247,7 @@ export function openRegexSession(rules: RegexRule[], deadline: number): RegexSes
         else finish(false);
       };
       w.onerror = () => finish(false);
-      // 按行切分在主线程用 splitLines（CRLF / CR / LF 都算一个换行），行号与员工端其他地方一致
+      // 按行切分在主线程用 splitLines（CRLF / CR / LF 都算一个换行），行号与客户端其他地方一致
       const payload = files.map((f) => ({ file: f.file, ruleIds: f.ruleIds, lines: splitLines(f.text) }));
       try {
         w.postMessage({ type: 'batch', batch, files: payload });

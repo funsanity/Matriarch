@@ -1,5 +1,5 @@
 /**
- * 员工一键安装 / 卸载脚本（服务端按请求生成，地址与账号写死在脚本里）。
+ * 成员一键安装 / 卸载脚本（服务端按请求生成，地址与账号写死在脚本里）。
  * - install.sh / uninstall.sh：POSIX sh（macOS、Linux），`curl -fsSL … | sh`。
  * - install.ps1 / uninstall.ps1：Windows PowerShell 5.1 起可用，`irm … | iex`。
  * 注入脚本的值一律经过 shQuote / psQuote；账号名另外按白名单校验（调用方负责，见 isInstallName）。
@@ -19,7 +19,7 @@ export function psQuote(s: string): string {
 
 export interface ScriptInput {
   serverUrl: string;
-  /** 员工账号；null 表示不预填（self-install 会询问）。 */
+  /** 成员账号；null 表示不预填（self-install 会询问）。 */
   name: string | null;
 }
 
@@ -39,7 +39,7 @@ const SH_ARCH: [pattern: string, arch: string][] = [
 ];
 const UNIX_KEYS = PLATFORM_KEYS.filter((k) => !isWindowsKey(k));
 
-/** 有可用终端时 stdin 接终端（curl | sh 时 stdin 是管道，员工端需要终端才能输入密码）。MATRIARCH_INSTALL_TTY 仅供测试替换。 */
+/** 有可用终端时 stdin 接终端（curl | sh 时 stdin 是管道，客户端需要终端才能输入密码）。MATRIARCH_INSTALL_TTY 仅供测试替换。 */
 const SH_RUN_WITH_TTY = (cmd: string) => `  tty=\${MATRIARCH_INSTALL_TTY:-/dev/tty}
   if (exec <"$tty") 2>/dev/null; then
     ${cmd} <"$tty"
@@ -51,8 +51,8 @@ const SH_RUN_WITH_TTY = (cmd: string) => `  tty=\${MATRIARCH_INSTALL_TTY:-/dev/t
 export function installSh({ serverUrl, name }: ScriptInput): string {
   const n = checkName(name);
   return `#!/bin/sh
-# Matriarch 员工端一键安装（由团队服务端生成）
-# 流程：识别系统与架构 → 从本团队服务端下载员工端 → 运行 self-install（装到用户目录、加入 PATH、登录）→ 删除临时文件
+# Matriarch 客户端一键安装（由团队服务端生成）
+# 流程：识别系统与架构 → 从本团队服务端下载客户端 → 运行 self-install（装到用户目录、加入 PATH、登录）→ 删除临时文件
 # 额外参数会传给 self-install，例如：curl -fsSL "<地址>/install.sh" | sh -s -- --yes
 MATRIARCH_SERVER=${shQuote(serverUrl)}
 MATRIARCH_NAME=${shQuote(n)}
@@ -91,28 +91,28 @@ main() {
   trap 'rm -rf "$tmpdir"; exit 130' INT TERM HUP
   tmp="$tmpdir/$file"
 
-  say "正在从 $MATRIARCH_SERVER 下载员工端（\${key}）…"
+  say "正在从 $MATRIARCH_SERVER 下载客户端（\${key}）…"
   if command -v curl >/dev/null 2>&1; then
     status=$(curl -sSL -o "$tmp" -w '%{http_code}' "$url") || fail "无法连接服务端 \${MATRIARCH_SERVER}，请检查网络或联系管理员"
   elif command -v wget >/dev/null 2>&1; then
     if wget -q -O "$tmp" "$url"; then status=200; else status=wget; fi
   else
-    fail "需要 curl 或 wget 才能下载员工端，请先安装其中之一"
+    fail "需要 curl 或 wget 才能下载客户端，请先安装其中之一"
   fi
   case "$status" in
     200) ;;
-    404) fail "服务端安装包里没有 $key 平台的员工端程序，请联系管理员（\${url}）" ;;
-    wget) fail "下载员工端失败：服务端可能没有 $key 平台的员工端程序，或无法连接（\${url}）" ;;
-    *) fail "下载员工端失败（HTTP \${status}）：$url" ;;
+    404) fail "服务端安装包里没有 $key 平台的客户端程序，请联系管理员（\${url}）" ;;
+    wget) fail "下载客户端失败：服务端可能没有 $key 平台的客户端程序，或无法连接（\${url}）" ;;
+    *) fail "下载客户端失败（HTTP \${status}）：$url" ;;
   esac
-  [ -s "$tmp" ] || fail "下载到的员工端是空文件：$url"
+  [ -s "$tmp" ] || fail "下载到的客户端是空文件：$url"
   chmod +x "$tmp" || fail "无法设置执行权限：$tmp"
 
   if [ -n "$MATRIARCH_NAME" ]; then set -- --name "$MATRIARCH_NAME" "$@"; fi
   set -- self-install --server "$MATRIARCH_SERVER" "$@"
 ${SH_RUN_WITH_TTY('"$tmp" "$@"')}
   rc=$?
-  [ "$rc" -eq 0 ] || say "员工端安装没有完成（退出码 \${rc}）。"
+  [ "$rc" -eq 0 ] || say "客户端安装没有完成（退出码 \${rc}）。"
   exit "$rc"
 }
 
@@ -122,7 +122,7 @@ main "$@"
 
 export function uninstallSh(): string {
   return `#!/bin/sh
-# Matriarch 员工端卸载（由团队服务端生成）：调用已安装的 matriarch self-uninstall
+# Matriarch 客户端卸载（由团队服务端生成）：调用已安装的 matriarch self-uninstall
 # 额外参数会传给 self-uninstall，例如：curl -fsSL "<地址>/uninstall.sh" | sh -s -- --purge
 say() { printf '%s\\n' "$*" >&2; }
 
@@ -143,13 +143,13 @@ main "$@"
 `;
 }
 
-/** Windows 只有 x64 员工端：ARM64 的 Windows 11 能仿真运行 x64 程序。 */
+/** Windows 只有 x64 客户端：ARM64 的 Windows 11 能仿真运行 x64 程序。 */
 const WINDOWS_FILE = clientFileName('windows-x64');
 
 export function installPs1({ serverUrl, name }: ScriptInput): string {
   const n = checkName(name);
-  return `# Matriarch 员工端一键安装（由团队服务端生成；Windows PowerShell 5.1 及以上）
-# 流程：识别架构 → 从本团队服务端下载员工端到 TEMP → 运行 self-install（装到用户目录、加入 PATH、登录）→ 删除临时文件
+  return `# Matriarch 客户端一键安装（由团队服务端生成；Windows PowerShell 5.1 及以上）
+# 流程：识别架构 → 从本团队服务端下载客户端到 TEMP → 运行 self-install（装到用户目录、加入 PATH、登录）→ 删除临时文件
 & {
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'
@@ -161,7 +161,7 @@ export function installPs1({ serverUrl, name }: ScriptInput): string {
     $key = 'windows-x64'
   } elseif ($arch -eq 'ARM64') {
     $key = 'windows-x64'
-    Write-Host '检测到 ARM64 处理器：使用 x64 版员工端（Windows on ARM 会通过仿真运行）。'
+    Write-Host '检测到 ARM64 处理器：使用 x64 版客户端（Windows on ARM 会通过仿真运行）。'
   } else {
     Write-Host "安装失败：不支持的处理器架构 $($arch)（仅支持 64 位 Windows）。" -ForegroundColor Red
     return
@@ -171,16 +171,16 @@ export function installPs1({ serverUrl, name }: ScriptInput): string {
   $tmp = Join-Path $env:TEMP ('matriarch-install-' + [guid]::NewGuid().ToString('N') + '.exe')
   try {
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
-    Write-Host "正在从 $($server) 下载员工端（$($key)）..."
+    Write-Host "正在从 $($server) 下载客户端（$($key)）..."
     try {
       Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tmp
     } catch {
       $status = 0
       if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
       if ($status -eq 404) {
-        Write-Host "安装失败：服务端安装包里没有 $($key) 平台的员工端程序，请联系管理员（$($url)）。" -ForegroundColor Red
+        Write-Host "安装失败：服务端安装包里没有 $($key) 平台的客户端程序，请联系管理员（$($url)）。" -ForegroundColor Red
       } else {
-        Write-Host "安装失败：无法下载员工端（$($url)）：$($_.Exception.Message)" -ForegroundColor Red
+        Write-Host "安装失败：无法下载客户端（$($url)）：$($_.Exception.Message)" -ForegroundColor Red
       }
       return
     }
@@ -188,7 +188,7 @@ export function installPs1({ serverUrl, name }: ScriptInput): string {
     if ($name) { $cliArgs += @('--name', $name) }
     $ErrorActionPreference = 'Continue'
     & $tmp @cliArgs
-    if ($LASTEXITCODE -ne 0) { Write-Host "员工端安装没有完成（退出码 $($LASTEXITCODE)）。" -ForegroundColor Yellow }
+    if ($LASTEXITCODE -ne 0) { Write-Host "客户端安装没有完成（退出码 $($LASTEXITCODE)）。" -ForegroundColor Yellow }
   } finally {
     Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
   }
@@ -197,7 +197,7 @@ export function installPs1({ serverUrl, name }: ScriptInput): string {
 }
 
 export function uninstallPs1(): string {
-  return `# Matriarch 员工端卸载（由团队服务端生成；Windows PowerShell 5.1 及以上）：调用已安装的 matriarch self-uninstall
+  return `# Matriarch 客户端卸载（由团队服务端生成；Windows PowerShell 5.1 及以上）：调用已安装的 matriarch self-uninstall
 & {
   $bin = $null
   $cmd = Get-Command matriarch -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1

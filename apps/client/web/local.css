@@ -1,4 +1,4 @@
-/* 员工端本地网页：在 admin.css 基础上补充的页面样式。 */
+/* 客户端本地网页：在 admin.css 基础上补充的页面样式。 */
 .mx-ctx-chip { font-size: 12px; color: var(--mx-text-2); background: var(--mx-neutral-soft); padding: 3px 10px; border-radius: 999px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mx-mono { font-family: var(--mx-mono); font-size: 12px; }
 .mx-link { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; text-align: left; }
@@ -73,3 +73,7 @@
   .mx-inbox-item { grid-template-columns: minmax(0, 1fr); }
   .mx-ctx-chip { display: none; }
 }
+
+.mx-tier-opt { margin: 6px 0; }
+.mx-tier-agent { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 8px 0; }
+.mx-tier-agent .mx-select { width: auto; min-width: 180px; }

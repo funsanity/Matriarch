@@ -1,25 +1,37 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Memory } from '@matriarch/shared/types';
-import { Badge, EmptyState, MemoryCard, MemoryDetail, useT, type DetailTab, type MemoryExtras, type MemoryLike } from '@matriarch/shared/ui';
-import { errorText } from '../api';
+import { Badge, EmptyState, FavoriteControl, MemoryCard, MemoryDetail, useT, type DetailTab, type MemoryExtras, type MemoryLike } from '@matriarch/shared/ui';
+import { errorText, qs } from '../api';
 import { useLocal } from '../app';
 
 interface DetailData { memory: Memory; thread?: MemoryExtras['thread']; likes?: MemoryExtras['likes']; feedback?: MemoryExtras['feedback']; favorite?: boolean }
 interface EvidenceCheck { status: 'ok' | 'pending-merge' | 'invalid'; missing: { path: string }[] }
-/** 颜色按默认阈值（低于 30 建议删除、低于 60 建议复审）；员工端不读服务端设置。 */
+/** 颜色按默认阈值（低于 30 建议删除、低于 60 建议复审）；客户端不读服务端设置。 */
 const healthTone = (n: number) => (n < 30 ? 'danger' : n < 60 ? 'warning' : 'success');
 
-/** 员工端记忆详情：点赞仅人类、收藏、本机证据核对。 */
+/** 客户端记忆详情：点赞仅人类、收藏、本机证据核对。 */
 export function LocalDetail({ id, onChanged }: { id: string; onChanged?(): void }) {
   const s = useLocal();
   const t = useT();
   const [data, setData] = useState<DetailData | null>(null);
   const [extras, setExtras] = useState<Partial<MemoryExtras>>({});
   const [evidence, setEvidence] = useState<EvidenceCheck | null>(null);
+  const [push, setPush] = useState<{ pushUntil: string | null; pushing: boolean } | null>(null);
 
   const load = useCallback(async () => {
     try {
-      setData(await s.client.server.get<DetailData>(`/memories/${id}`));
+      const d = await s.client.server.get<DetailData>(`/memories/${id}`);
+      setData(d);
+      setPush(null);
+      if (d.favorite) {
+        // 详情不带推送状态：从收藏列表取（旧服务端没有这两个字段则不显示状态）
+        s.client.server.get<{ entries: { id: string; pushUntil?: string | null; pushing?: boolean }[] }>(`/favorites${qs({ project: d.memory.projectId, limit: 100 })}`)
+          .then((r) => {
+            const e = r.entries.find((x) => x.id === id);
+            if (e && e.pushing !== undefined) setPush({ pushUntil: e.pushUntil ?? null, pushing: e.pushing });
+          })
+          .catch(() => {});
+      }
       setExtras({});
       s.client.local.get<EvidenceCheck>(`/evidence/${id}`).then(setEvidence).catch(() => setEvidence(null));
     } catch (err) {
@@ -60,9 +72,13 @@ export function LocalDetail({ id, onChanged }: { id: string; onChanged?(): void 
         </button>
       )}
       {!s.offline && (
-        <button type="button" className="mx-btn" onClick={() => act(() => (data.favorite ? s.client.server.del(`/memories/${m.id}/favorite`) : s.client.server.post(`/memories/${m.id}/favorite`)))}>
-          {data.favorite ? `★ ${t('mem.unfavorite')}` : `☆ ${t('mem.favorite')}`}
-        </button>
+        <FavoriteControl
+          favorite={!!data.favorite}
+          pushUntil={push?.pushUntil}
+          pushing={push?.pushing}
+          onSet={(days) => act(() => s.client.server.post(`/memories/${m.id}/favorite`, { days }))}
+          onRemove={() => act(() => s.client.server.del(`/memories/${m.id}/favorite`))}
+        />
       )}
       <span className="mx-spacer" />
       {typeof m.health === 'number' && (
@@ -99,7 +115,7 @@ export function LocalDetail({ id, onChanged }: { id: string; onChanged?(): void 
   );
 }
 
-export interface ListItem { id: string; title: string; summary: string; typeId: string; status?: Memory['status']; tags?: string[]; updatedAt?: string; likes?: number; avoided?: number; reason?: string; favorite?: boolean }
+export interface ListItem { id: string; title: string; summary: string; typeId: string; status?: Memory['status']; tags?: string[]; updatedAt?: string; likes?: number; avoided?: number; reason?: string; favorite?: boolean; pushUntil?: string | null; pushing?: boolean }
 const asCard = (m: ListItem): MemoryLike => ({ id: m.id, title: m.title, summary: m.summary, status: m.status ?? 'active', tags: m.tags ?? [], updatedAt: m.updatedAt ?? '' });
 
 /** 左列表右详情的通用布局。 */
@@ -110,7 +126,7 @@ export function MemoryBrowser({ items, selected, onSelect, empty, onChanged }: {
     <div className="mx-grid-2">
       <div className="mx-list-col">
         {items === null ? <p className="mx-muted">{t('common.loading')}</p> : items.length === 0 ? <EmptyState title={empty} /> : items.map((m) => (
-          <MemoryCard key={m.id} memory={asCard(m)} typeName={s.types.find((x) => x.id === m.typeId)?.name} likes={m.likes} avoided={m.avoided} favorite={m.favorite} reason={m.reason} selected={m.id === selected} onClick={() => onSelect(m.id)} />
+          <MemoryCard key={m.id} memory={asCard(m)} typeName={s.types.find((x) => x.id === m.typeId)?.name} likes={m.likes} avoided={m.avoided} favorite={m.favorite} push={m.favorite && typeof m.pushing === 'boolean' ? { pushUntil: m.pushUntil, pushing: m.pushing } : undefined} reason={m.reason} selected={m.id === selected} onClick={() => onSelect(m.id)} />
         ))}
       </div>
       <div className="mx-detail-col">

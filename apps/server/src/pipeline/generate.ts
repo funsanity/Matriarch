@@ -158,6 +158,8 @@ export interface StoredDraft {
   input: CaptureInput;
   /** 原始（未截断）diff 的 hunk 指纹，共享通过后写入 hunk_hashes。 */
   hunks: string[];
+  /** 草稿生成时间（由过期时间倒推；不入库）。 */
+  createdAt?: string;
 }
 
 export function deleteDraft(db: Database, id: Id): void {
@@ -168,5 +170,5 @@ export function loadDraft(db: Database, id: Id, now: Date): StoredDraft | null {
   const row = db.query('select payload, expires_at from drafts where id = ?').get(id) as { payload: string; expires_at: string } | null;
   if (!row || row.expires_at < now.toISOString()) return null;
   const stored = JSON.parse(row.payload) as StoredDraft;
-  return { ...stored, hunks: stored.hunks ?? [] };
+  return { ...stored, hunks: stored.hunks ?? [], createdAt: new Date(Date.parse(row.expires_at) - DRAFT_TTL_MS).toISOString() };
 }

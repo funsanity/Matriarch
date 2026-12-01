@@ -1,7 +1,7 @@
 import { createServer } from 'node:net';
 import type { NetworkInterfaceInfo } from 'node:os';
 
-/** 虚拟网卡（容器、VPN、虚拟机）的名字前缀：员工访问地址不该用它们。 */
+/** 虚拟网卡（容器、VPN、虚拟机）的名字前缀：成员访问地址不该用它们。 */
 const VIRTUAL = /^(docker|br-|veth|virbr|vboxnet|vmnet|utun|tun|tap|zt|tailscale|wg|llw|awdl|bridge|cni|flannel|podman|lxc|lxd|ham)/i;
 
 function rank(addr: string): number {
@@ -12,7 +12,7 @@ function rank(addr: string): number {
   return 3;
 }
 
-/** 本机的主要局域网 IPv4（默认的员工访问地址）；找不到时返回 null。 */
+/** 本机的主要局域网 IPv4（默认的成员访问地址）；找不到时返回 null。 */
 export function primaryLanIPv4(ifaces: NodeJS.Dict<Pick<NetworkInterfaceInfo, 'address' | 'family' | 'internal'>[]>): string | null {
   const cands: string[] = [];
   for (const [name, list] of Object.entries(ifaces)) {

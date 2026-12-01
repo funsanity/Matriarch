@@ -17,6 +17,7 @@ import { drainMirror } from './mirror/service';
 import { drainQueue, resumeQueue } from './pipeline/queue';
 import { purgeOldReads } from './reads/retention';
 import { builtinFakeEmbedder, localEmbedder } from './search/embed';
+import { localReranker, RerankerHolder, rerankModelName } from './search/rerank';
 import { backfill } from './search/vectors';
 import { formatChecks, runChecks } from './service/doctor';
 import { getSettings } from './settings/store';
@@ -95,6 +96,13 @@ export async function serve(opts: ServeOptions = {}): Promise<void> {
   recoverRuns(db);
   const models = dbModelRegistry(db, { tmpBase: join(config.dataDir, 'tmp'), fakeDir: process.env.MATRIARCH_FAKE_MODELS });
   const deps: AppDeps = { db, now: () => new Date(), publicUrl: config.publicUrl, models, embedder: null };
+  // 可选重排模型：后台开关 retrieval.rerank 开启后，首次检索时才懒加载（默认不加载、不联网）
+  deps.reranker = new RerankerHolder(
+    () => localReranker({ modelDir: config.embed.modelDir, allowDownload: config.embed.allowDownload }),
+    join(config.embed.modelDir, rerankModelName()),
+  );
+  // 开关已开启（例如重启后）：立即在后台开始加载，状态显示 loading / loaded，而不是等到首次中 / 高档检索
+  if (getSettings(db).retrieval.rerank) deps.reranker.poll(true);
   deps.mirrorDir = join(config.dataDir, 'mirrors');
   deps.mirrorUseHostGit = process.env.MATRIARCH_MIRROR_HOST_GIT === '1';
   const app = createApp(deps);
@@ -174,6 +182,7 @@ export async function serve(opts: ServeOptions = {}): Promise<void> {
       // 先释放 onnxruntime 原生会话，再让事件循环自然结束：Bun 下加载过 onnxruntime-node 后调用 process.exit() 会在析构时崩溃
       await deps.embedder?.dispose?.();
       deps.embedder = null;
+      await deps.reranker?.dispose();
       db.close();
     } catch (err) {
       console.error('[停止] 清理时出错', err);

@@ -1,8 +1,8 @@
 /**
- * 构建两个单文件可执行程序：matriarch-server（内嵌后台网页）与 matriarch（员工端，内嵌本地网页）。
- * - 默认：本机平台，产物在 output/；员工端另复制一份到 output/clients/<clientFileName>，本机运行的服务端即可提供本平台的员工一键安装。
+ * 构建两个单文件可执行程序：matriarch-server（内嵌后台网页）与 matriarch（客户端，内嵌本地网页）。
+ * - 默认：本机平台，产物在 output/；客户端另复制一份到 output/clients/<clientFileName>，本机运行的服务端即可提供本平台的成员一键安装。
  * - `--target windows`：交叉编译 bun-windows-x64，产物在 output/windows/（*.exe 与 onnxruntime 的 win32-x64 动态库）。
- * - `--release [--platforms darwin-arm64,linux-x64,…]`：发布包（默认全部平台）。员工端全部平台各编译一次到 output/release/clients/，
+ * - `--release [--platforms darwin-arm64,linux-x64,…]`：发布包（默认全部平台）。客户端全部平台各编译一次到 output/release/clients/，
  *   每个平台一个服务端安装包目录 output/release/matriarch-server-<平台>/ 并打包（Windows 为 .zip，其余 .tar.gz），附 SHA256SUMS.txt。
  * 交叉编译时 Bun 会下载目标平台运行时（需联网，之后走缓存）；未设置 BUN_INSTALL_CACHE_DIR 时缓存到项目内 temp/bun-cache（不写 ~/.bun）。
  */
@@ -21,7 +21,7 @@ export interface BuildPlan {
   executables: { entry: string; outfile: string; server: boolean }[];
   /** onnxruntime-node 预编译库所在的 bin/napi-v3/<platform>/<arch>。 */
   ort: { platform: string; arch: string };
-  /** 员工端复制到 clients/（相对 outDir），供服务端 /downloads 提供；平台不在发布列表里时没有。 */
+  /** 客户端复制到 clients/（相对 outDir），供服务端 /downloads 提供；平台不在发布列表里时没有。 */
   clientCopy?: { from: string; to: string };
   readme: string;
 }
@@ -40,18 +40,18 @@ ${exe('matriarch-server')}   服务端（API + 后台网页）
     MATRIARCH_MAINTENANCE_INTERVAL_MS 可调（毫秒，最小 1000）。到点时间仍按后台设置（定时复审的小时、简报的星期与小时）。
   Git 镜像（项目设置里开启）：工作区在 <数据目录>/mirrors/，系统需装有 git；镜像只单向推送（服务端 → git）。
     默认不读取本机 git 全局配置；推送远程需要本机凭据（如 SSH 密钥、credential helper）时设 MATRIARCH_MIRROR_HOST_GIT=1。
-  员工一键安装：服务端从 clients/ 目录（或 MATRIARCH_CLIENTS_DIR）提供员工端下载，命令见后台「成员与角色」页的「员工安装」卡片。
-    本机构建只带本平台的员工端；全部平台的安装包用 bun run build --release 生成。
+  成员一键安装：服务端从 clients/ 目录（或 MATRIARCH_CLIENTS_DIR）提供客户端下载，命令见后台「成员与角色」页的「成员安装」卡片。
+    本机构建只带本平台的客户端；全部平台的安装包用 bun run build --release 生成。
   首次启动后用 admin / 7410 登录后台，并立即修改密码。
 
-${exe('matriarch')}          员工端（命令行、MCP、hook、本地网页）
+${exe('matriarch')}          客户端（命令行、MCP、hook、本地网页）
   matriarch login --server <地址> --name <账号>      人类登录
   matriarch install [<工具>] [--as <档案名>] [--project <项目代码>]
                                                      在仓库内接入 Agent 工具（只写项目级配置）；
                                                      工具：claude codex gemini qoder dsh trae workbuddy pi cursor vscode
   matriarch ui                                       打开本地网页（仅 127.0.0.1）
   matriarch help                                     全部命令
-  员工端数据目录：MATRIARCH_HOME（默认 ${homeDefault}）
+  客户端数据目录：MATRIARCH_HOME（默认 ${homeDefault}）
 `;
 
 /** 构建计划（纯函数，便于测试）。 */
@@ -191,7 +191,7 @@ exec ./matriarch-server install "$@"
     };
   }
   return {
-    // cmd.exe 按本地代码页读批处理：只用 ASCII。没有参数（多半是双击运行）时结束前暂停，便于看清后台地址与员工安装命令。
+    // cmd.exe 按本地代码页读批处理：只用 ASCII。没有参数（多半是双击运行）时结束前暂停，便于看清后台地址与成员安装命令。
     'install.cmd': crlf(`@echo off
 rem Matriarch server one-click install. See README.txt for options, e.g. install.cmd --yes
 setlocal
@@ -226,26 +226,26 @@ export function bundleReadme(key: PlatformKey): string {
   const exe = win ? 'matriarch-server.exe' : 'matriarch-server';
   const srv = 'matriarch-server';
   const text = `Matriarch 服务端 ${VERSION}（${key}）
-团队知识库，员工和 Agent 共用：踩过的坑、解决经验自动沉淀，下次遇到时自动出现。
+团队知识库，成员和 Agent 共用：遇到过的问题与解法自动沉淀，下次遇到时自动出现。
 
 本目录内容：
   ${exe}${' '.repeat(Math.max(1, 26 - exe.length))}服务端程序（内含管理后台网页）
   onnxruntime/              向量检索用的运行库
-  clients/                  5 个平台的员工端，员工安装时从服务端下载这里的文件；请勿删除，
-                            否则员工无法一键安装（只用到部分系统时，可删掉用不到的平台）
+  clients/                  5 个平台的客户端，成员安装时从服务端下载这里的文件；请勿删除，
+                            否则成员无法一键安装（只用到部分系统时，可删掉用不到的平台）
   安装程序会把以上内容复制到安装目录，安装完成后本目录可以删除（用 --prefix 把安装目录指定为本目录时除外）。
 
 一、一键安装
   ${win ? '双击 install.cmd；或在 PowerShell 里运行 .\\install.ps1' : '在本目录运行 ./install.sh'}
-  安装程序会问：端口（默认 8741）、员工访问地址（员工电脑能访问到的地址，如 http://192.168.1.10:8741）、是否开机自启。
+  安装程序会问：端口（默认 8741）、成员访问地址（成员电脑能访问到的地址，如 http://192.168.1.10:8741）、是否开机自启。
   都有默认值，直接回车即可；加 --yes 则全部使用默认值、不提问。
-  随后自动：检查环境 → 下载向量模型 → 注册系统服务并启动 → 打印后台地址、初始账号 admin / 7410 与员工安装命令。
+  随后自动：检查环境 → 下载向量模型 → 注册系统服务并启动 → 打印后台地址、初始账号 admin / 7410 与成员安装命令。
   首次登录后台后请立即修改 admin 的密码。
 ${key.startsWith('darwin-') ? MAC_QUARANTINE_NOTE : ''}
   可选参数（${win ? 'install.cmd / .\\install.ps1' : './install.sh'} 后面跟参数，等同于 ${srv} install …）：
     --prefix <目录>            安装目录
     --port <端口>              服务端口（默认 8741）
-    --public-url <地址>        员工访问地址，写进员工安装命令
+    --public-url <地址>        成员访问地址，写进成员安装命令
     --data <目录>              数据目录（默认 <安装目录>/data）
     --autostart / --no-autostart   开机自启（不加时会询问）
     --system                   注册为系统级服务（需要管理员权限；默认只为当前用户注册）
@@ -260,35 +260,35 @@ ${key.startsWith('darwin-') ? MAC_QUARANTINE_NOTE : ''}
   ${srv} start               启动
   ${srv} restart             重启
   ${srv} autostart on|off    打开 / 关闭开机自启
-  ${srv} config get|set      查看 / 修改配置（端口、员工访问地址等），修改后 restart 生效
+  ${srv} config get|set      查看 / 修改配置（端口、成员访问地址等），修改后 restart 生效
   ${srv} doctor [--fix]      环境体检；--fix 自动修复能修的问题
   ${srv} logs                查看服务日志
   ${srv} version             查看版本
   ${srv} uninstall           卸载（停止并删除系统服务与程序，保留数据）
   ${srv} uninstall --purge   卸载并删除全部数据（不可恢复）
 
-三、员工安装
-  管理后台 → 成员与角色 → 「员工安装」卡片，复制命令发给员工（每个成员一行可复制预填账号的命令）：
+三、成员安装
+  管理后台 → 成员与角色 → 「成员安装」卡片，复制命令发给成员（每个成员一行可复制预填账号的命令）：
     macOS / Linux 终端：  curl -fsSL "http://<服务端地址>:8741/install.sh?name=<账号>" | sh
     Windows PowerShell：  irm "http://<服务端地址>:8741/install.ps1?name=<账号>" | iex
-  员工粘贴回车，输入一次密码即可（员工端装到用户目录并加入 PATH，自动登录并保存 Agent 档案）。
-  之后员工在自己的仓库里运行：
+  成员粘贴回车，输入一次密码即可（客户端装到用户目录并加入 PATH，自动登录并保存 Agent 档案）。
+  之后成员在自己的仓库里运行：
     matriarch install            自动接入本机检测到的 Agent 工具，项目自动选择
     matriarch install trae       指定工具接入（matriarch install --list 查看全部：Claude Code、Codex、Gemini CLI、Qoder、
                                  DeepSeek Harness、Trae、WorkBuddy、Pi、Cursor、VS Code Copilot）
-  员工端常用命令：
+  客户端常用命令：
     matriarch doctor             体检
     matriarch setup              重新登录 / 切换服务端
     matriarch pause / resume     停止 / 恢复（暂停期间 Agent 照常工作，只是不读写团队记忆）
-    matriarch self-uninstall     卸载员工端（加 --purge 同时删除本机的员工端数据）
+    matriarch self-uninstall     卸载客户端（加 --purge 同时删除本机的客户端数据）
     matriarch version            查看版本
-  员工端程序在本目录的 clients/ 里（macOS、Linux、Windows 共 5 个），服务端从这里提供下载，请勿删除。
+  客户端程序在本目录的 clients/ 里（macOS、Linux、Windows 共 5 个），服务端从这里提供下载，请勿删除。
 
 四、环境要求
   服务端：64 位 macOS / Linux / Windows。
     git：记忆 Git 镜像需要（不用镜像可不装）。
     claude 或 codex 命令行：模型配置选择"命令行"方式时用于生成与审查记忆（使用 API 方式则不需要）。
-  员工端：git；Agent 工具 claude、codex 等至少一个。
+  客户端：git；Agent 工具 claude、codex 等至少一个。
   安装程序会检查这些环境并给出提示。
 
 五、离线部署向量模型
@@ -300,6 +300,10 @@ ${key.startsWith('darwin-') ? MAC_QUARANTINE_NOTE : ''}
        按原目录结构放到 <目录>/Xenova/bge-small-zh-v1.5/ 下，安装时加 --model-dir <目录>；
        或者装好后放到 <数据目录>/models/Xenova/bge-small-zh-v1.5/ 再 restart。
   没有模型时服务照常运行，检索退回纯关键词。
+  可选重排模型（后台「设置」里的重排开关，默认关闭）：只有管理员开启后才需要 Xenova/bge-reranker-base（q8，约 280 MB），不随安装自动下载。
+    按同样的文件结构（config.json、tokenizer.json、tokenizer_config.json、onnx/model_quantized.onnx）放到
+    <数据目录>/models/Xenova/bge-reranker-base/（或 MATRIARCH_EMBED_MODEL_DIR 指定的目录下）；MATRIARCH_RERANK_MODEL 可换模型名。
+    模型缺失时检索保持原排序，后台设置页会显示状态与应放置的路径。
   onnxruntime/ 目录是向量模型的运行库，必须与 ${exe} 放在一起（安装程序会一并复制）。
 `;
   return win ? `﻿${crlf(text)}` : text;
@@ -463,7 +467,7 @@ export async function build(target: BuildTarget, root = resolve(import.meta.dir,
   mkdirSync(ortOut, { recursive: true });
   for (const f of readdirSync(ortBin)) if (!f.endsWith('.node')) cpSync(join(ortBin, f), join(ortOut, f));
 
-  // 员工一键安装：服务端从可执行文件旁的 clients/ 提供下载
+  // 成员一键安装：服务端从可执行文件旁的 clients/ 提供下载
   if (plan.clientCopy) {
     const dest = join(plan.outDir, plan.clientCopy.to);
     mkdirSync(dirname(dest), { recursive: true });
@@ -509,7 +513,7 @@ export async function release(platforms: readonly PlatformKey[], root = resolve(
   mkdirSync(plan.clientsDir, { recursive: true });
 
   for (const c of plan.clients) {
-    log(`编译员工端 ${c.key}…`);
+    log(`编译客户端 ${c.key}…`);
     await compile(root, CLIENT_ENTRY, c.outfile, false, c.target);
     adhocSign(c.key, c.outfile, log);
   }
@@ -552,7 +556,7 @@ export function bundleDocs(root: string, key: PlatformKey): Record<string, strin
   return { 'README.txt': bundleReadme(key), LICENSE: readFileSync(join(root, 'LICENSE'), 'utf8') };
 }
 
-/** 打包完成后只保留压缩包与 SHA256SUMS.txt：删除各平台的解压目录和员工端暂存目录（内容都已在压缩包里）。 */
+/** 打包完成后只保留压缩包与 SHA256SUMS.txt：删除各平台的解压目录和客户端暂存目录（内容都已在压缩包里）。 */
 export function removeStaging(plan: ReleasePlan): void {
   for (const b of plan.bundles) rmSync(b.dir, { recursive: true, force: true });
   rmSync(plan.clientsDir, { recursive: true, force: true });

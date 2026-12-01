@@ -80,8 +80,10 @@ export function selectScheduled(db: Database, s: Settings, now: Date): Id[] {
   const rows = db.query(
     `select m.id, m.type_id, m.health, m.updated_at, m.reviewed_at, m.check_rule is not null has_rule,
        (select max(f.created_at) from feedback f where f.memory_id = m.id) last_feedback,
-       (select max(r.at) from read_logs r, json_each(r.memory_ids) j where j.value = m.id) last_read
-     from memories m where ${where.join(' and ')}`,
+       lr.last_read
+     from memories m
+     left join (select j.value id, max(r.at) last_read from read_logs r, json_each(r.memory_ids) j group by j.value) lr on lr.id = m.id
+     where ${where.join(' and ')}`,
   ).all(...args) as { id: Id; has_rule: number; type_id: Id; health: number | null; updated_at: string; reviewed_at: string | null; last_feedback: string | null; last_read: string | null }[];
   const std = getTypeByName(db, '团队标准')?.id;
   const nowIso = now.toISOString();

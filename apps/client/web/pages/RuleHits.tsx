@@ -5,7 +5,7 @@ import { useLocal } from '../app';
 
 interface Hit { id: string; memoryId: string; memoryTitle: string; file: string; line: number; excerpt: string; falsePositive: boolean; falsePositiveSuggested?: boolean; createdAt: string }
 
-/** 规则命中（坑复发）列表：人类成员把误报标出来即确认（同一位置之后不再提示、不再上报、CI 跳过）；Agent 的标记显示为待确认。 */
+/** 规则命中（问题复现）列表：人类成员把误报标出来即确认（同一位置之后不再提示、不再上报、CI 跳过）；Agent 的标记显示为待确认。 */
 export function RuleHits() {
   const s = useLocal();
   const t = useT();

@@ -5,7 +5,7 @@ import { hostname } from 'node:os';
 export interface Sys {
   env: Record<string, string | undefined>;
   platform: NodeJS.Platform;
-  /** 正在运行的可执行文件（编译产物 = 员工端本身；bun 跑源码 = bun）。 */
+  /** 正在运行的可执行文件（编译产物 = 客户端本身；bun 跑源码 = bun）。 */
   execPath: string;
   hostname: string;
   /** 在 env.PATH 中查找命令。 */
@@ -44,7 +44,7 @@ export function resolveSys(over: Partial<Sys> = {}): Sys {
   };
 }
 
-/** 编译出的员工端可执行文件（而不是 bun 跑源码）；判定规则与 matriarchCommand 一致。 */
+/** 编译出的客户端可执行文件（而不是 bun 跑源码）；判定规则与 matriarchCommand 一致。 */
 export function isCompiledBinary(execPath: string): boolean {
   return !(execPath.split(/[\\/]/).pop() ?? '').startsWith('bun');
 }

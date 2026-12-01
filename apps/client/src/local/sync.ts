@@ -1,4 +1,4 @@
-import type { Id, Notification, RecallEntry } from '@matriarch/shared/types';
+import type { Id, Notification, RecallEntry, SearchTier } from '@matriarch/shared/types';
 import { Api } from '../api/client';
 import { detectUpgrades } from '../check/deps';
 import type { Binding } from '../config/binding';
@@ -6,7 +6,7 @@ import { homePath } from '../config/home';
 import { dropCached } from './cache';
 import { readJson, writeJson } from './fs';
 import { flushQueue } from './queue';
-import { RecallIndex, type RecallBudget } from './recall-index';
+import { DEFAULT_BUDGET, RecallIndex, type RecallBudget } from './recall-index';
 
 export interface SearchHit {
   entry: RecallEntry;
@@ -24,6 +24,8 @@ interface SyncResponse {
   budget: RecallBudget;
   /** 三期：服务端提示方式（旧服务端没有，视为轮询）。 */
   realtime?: 'poll' | 'websocket';
+  /** 旧服务端没有。 */
+  retrieval?: { promptSemantic?: boolean; tier?: SearchTier };
 }
 
 const STALE_KINDS = new Set(['deleted', 'merged', 'expired', 'updated']);
@@ -89,13 +91,19 @@ export async function syncOnce(binding: Binding, opts: { timeoutMs?: number } = 
     if (n.kind !== 'updated' && !live.has(stale) && index.remove(stale)) changed++;
   }
   index.cursor = res.cursor;
-  index.budget = res.budget ?? index.budget;
+  // 旧服务端的 budget 没有新字段（如 maybeMax）：与默认值合并，内存里也不留 undefined
+  index.budget = res.budget ? { ...DEFAULT_BUDGET, ...res.budget } : index.budget;
   index.pollSeconds = res.pollSeconds;
   index.aiPaused = res.aiPaused;
+  index.promptSemantic = res.retrieval?.promptSemantic === true;
+  index.tier = res.retrieval?.tier === 'split' || res.retrieval?.tier === 'agent' ? res.retrieval.tier : 'off';
   index.syncedAt = new Date().toISOString();
   try {
-    const favs = await api.get<{ entries: RecallEntry[] }>('/favorites', { project: projectId, limit: 20 });
-    index.favoriteIds = favs.entries.map((e) => e.id);
+    const favs = await api.get<{ entries: (RecallEntry & { pushUntil?: string | null; pushing?: boolean })[] }>('/favorites', { project: projectId, pushing: 1, limit: 20 });
+    // 旧服务端忽略 pushing 且不返回 pushing / pushUntil：按推送中、长期处理
+    const pushing = favs.entries.filter((e) => e.pushing !== false);
+    index.favoriteIds = pushing.map((e) => e.id);
+    index.favoritePushUntil = Object.fromEntries(pushing.map((e) => [e.id, e.pushUntil ?? null]));
     index.apply({ upserts: favs.entries.filter((e) => !index.get(e.id)), removed: [] });
   } catch {
     // 收藏列表拉取失败不影响同步
@@ -134,6 +142,11 @@ export function strictTerm(t: string): ((hay: string) => boolean) | null {
 
 /** 离线检索：在本地索引上做子串匹配（中文 1–2 字也可），标题命中权重更高。strict 用于自动召回，避免常用词误命中。 */
 export function searchOffline(project: string, text: string, limit = 10, opts: { strict?: boolean } = {}): SearchHit[] {
+  return searchEntries(RecallIndex.load(project).entries(), text, limit, opts);
+}
+
+/** 同 searchOffline，但在给定条目上检索（Hook 已加载索引时用，免得再读一次磁盘）。 */
+export function searchEntries(entries: RecallEntry[], text: string, limit = 10, opts: { strict?: boolean } = {}): SearchHit[] {
   const ts: { t: string; m: (hay: string) => boolean }[] = [];
   for (const t of terms(text)) {
     const m = opts.strict ? strictTerm(t) : (hay: string) => hay.includes(t);
@@ -141,7 +154,7 @@ export function searchOffline(project: string, text: string, limit = 10, opts: {
   }
   if (ts.length === 0) return [];
   const hits: SearchHit[] = [];
-  for (const e of RecallIndex.load(project).entries()) {
+  for (const e of entries) {
     const title = e.title.toLowerCase();
     const rest = [e.summary, ...e.triggers.keywords, ...e.triggers.errorSignatures, ...e.triggers.files].join('\n').toLowerCase();
     let score = 0;

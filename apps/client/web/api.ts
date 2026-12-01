@@ -1,4 +1,4 @@
-/** 员工端网页的 API：/local/*（本机能力）与 /local/api/*（代理到服务端）。每个请求带启动令牌。 */
+/** 客户端网页的 API：/local/*（本机能力）与 /local/api/*（代理到服务端）。每个请求带启动令牌。 */
 export class HttpError extends Error {
   constructor(public status: number, public code: string, message: string) {
     super(message);

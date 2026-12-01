@@ -114,23 +114,23 @@ const md = (iso: string) => {
 /** 整理 AI 不可用时的模板正文。 */
 export function templateText(st: BriefStats): string {
   const net = st.netReduction >= 0 ? `净减少 ${st.netReduction} 条` : `净增加 ${-st.netReduction} 条`;
-  const top = st.topUseful.length ? st.topUseful.map((t) => `《${t.title}》（避坑 ${t.avoided} 次）`).join('、') : '暂无';
+  const top = st.topUseful.length ? st.topUseful.map((t) => `《${t.title}》（复用 ${t.avoided} 次）`).join('、') : '暂无';
   const paused = [
     st.aiPaused ? 'AI 自动操作已全部暂停' : '',
     st.pausedRoles.length ? `被暂停的 AI：${st.pausedRoles.map((r) => ROLE_NAMES[r]).join('、')}` : '',
   ].filter(Boolean);
   return [
     `${st.week}（${md(st.since)}–${md(new Date(Date.parse(st.until) - 1).toISOString())}）团队记忆周报`,
-    `· 避坑 ${st.avoided} 次，漏召回 ${st.missed} 次，情境提醒 ${st.reminded} 次。`,
+    `· 复用 ${st.avoided} 次，漏召回 ${st.missed} 次，情境提醒 ${st.reminded} 次。`,
     `· 新增 ${st.created} 条，删除 / 合并 / 过期 ${st.removed} 条，${net}（其中整理建议执行减少 ${st.curatorReduction} 条）；整理 AI 复审 ${st.reviewed} 条。`,
     `· 最有用：${top}。`,
     `· 需要关注：待处理事件 ${st.pendingEvents} 个，待确认整理建议 ${st.pendingProposals} 条，待处理抽查 ${st.pendingSpotChecks} 张。${paused.length ? `${paused.join('；')}。` : ''}`,
   ].join('\n');
 }
 
-export const BRIEF_SYSTEM = `你是团队记忆系统的整理员，负责给管理员和项目维护者写每周简报。团队的 AI 编程助手会读取这些记忆来避开踩过的坑。
-你会收到上周的统计（JSON）。字段含义：avoided 避坑次数，missed 漏召回次数，reminded 情境提醒次数，created 新增条数，removed 删除 / 合并 / 过期条数，netReduction 净减少条数（负数为净增加），curatorReduction 整理建议执行带来的减少，reviewed 整理 AI 复审条数，topUseful 最有用的记忆，pendingEvents 待处理事件，pendingProposals 待确认整理建议，pendingSpotChecks 待处理抽查，aiPaused 是否全部暂停，pausedRoles 被抽查护栏暂停的 AI 角色。
-用中文写一段不超过 ${BRIEF_MAX_CHARS} 字的简报：先说价值（避坑、漏召回），再说记忆库变化（新增、净减少），列出最有用的几条记忆，最后写需要人类关注的事项（待处理事件、抽查、被暂停的 AI）。数字必须与统计一致，不要编造。
+export const BRIEF_SYSTEM = `你是团队记忆系统的整理员，负责给管理员和项目维护者写每周简报。团队的 AI 编程助手会读取这些记忆来避免重复遇到已经解决过的问题。
+你会收到上周的统计（JSON）。字段含义：avoided 复用次数，missed 漏召回次数，reminded 情境提醒次数，created 新增条数，removed 删除 / 合并 / 过期条数，netReduction 净减少条数（负数为净增加），curatorReduction 整理建议执行带来的减少，reviewed 整理 AI 复审条数，topUseful 最有用的记忆，pendingEvents 待处理事件，pendingProposals 待确认整理建议，pendingSpotChecks 待处理抽查，aiPaused 是否全部暂停，pausedRoles 被抽查护栏暂停的 AI 角色。
+用中文写一段不超过 ${BRIEF_MAX_CHARS} 字的简报：先说价值（复用、漏召回），再说记忆库变化（新增、净减少），列出最有用的几条记忆，最后写需要人类关注的事项（待处理事件、抽查、被暂停的 AI）。数字必须与统计一致，不要编造。
 输出 JSON：{"text": "<简报正文>"}。只输出 JSON。
 ${DATA_NOT_INSTRUCTIONS}`;
 
@@ -181,7 +181,7 @@ function allMaintainers(db: Database): Id[] {
 /** 通知里的摘要：只有统计数字，不带记忆标题（收件的维护者未必能读所有项目）。 */
 export function statsSummary(st: BriefStats): string {
   const net = st.netReduction >= 0 ? `净减少 ${st.netReduction} 条` : `净增加 ${-st.netReduction} 条`;
-  return `${st.week}：避坑 ${st.avoided} 次，漏召回 ${st.missed} 次，${net}；待确认整理建议 ${st.pendingProposals} 条，待处理抽查 ${st.pendingSpotChecks} 张。`;
+  return `${st.week}：复用 ${st.avoided} 次，漏召回 ${st.missed} 次，${net}；待确认整理建议 ${st.pendingProposals} 条，待处理抽查 ${st.pendingSpotChecks} 张。`;
 }
 
 /**

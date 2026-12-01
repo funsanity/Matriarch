@@ -17,7 +17,48 @@ export function onMemoryChanged(db: Database, fn: Listener): void {
   listeners.set(db, [...(listeners.get(db) ?? []), fn]);
 }
 
+type Pending = { m: Memory; change: MemoryChange; actor: Actor };
+/** deferEmits 期间的事件缓冲（每个 db 一份；存在即处于延迟模式，嵌套时只有最外层负责触发 / 丢弃）。 */
+const deferred = new WeakMap<Database, Pending[]>();
+
+/**
+ * 在 fn 执行期间缓存变更事件；fn 正常返回后按顺序触发，抛错则丢弃。可嵌套。
+ * fn 必须是同步的（不能 await）：缓冲按 db 而不是按调用栈，await 期间同一 db 上别处发出的事件也会被缓存。
+ * 嵌套的内层 fn 抛错时，只丢弃内层已缓存的事件（即使外层 fn 捕获了这个错误继续运行），不影响外层已缓存的事件。
+ * 调用方负责在 fn 里开事务：`deferEmits(db, () => db.transaction(...)())`。
+ */
+export function deferEmits<T>(db: Database, fn: () => T): T {
+  const outer = deferred.get(db);
+  if (outer) {
+    const len = outer.length;
+    try {
+      return fn();
+    } catch (err) {
+      outer.splice(len);
+      throw err;
+    }
+  }
+  const buf: Pending[] = [];
+  deferred.set(db, buf);
+  let result: T;
+  try {
+    result = fn();
+  } catch (err) {
+    deferred.delete(db);
+    throw err;
+  }
+  deferred.delete(db);
+  for (const e of buf) dispatch(db, e.m, e.change, e.actor);
+  return result;
+}
+
 function emit(db: Database, m: Memory, change: MemoryChange, actor: Actor): void {
+  const buf = deferred.get(db);
+  if (buf) buf.push({ m, change, actor });
+  else dispatch(db, m, change, actor);
+}
+
+function dispatch(db: Database, m: Memory, change: MemoryChange, actor: Actor): void {
   for (const fn of listeners.get(db) ?? []) {
     try {
       fn(m, change, actor);
@@ -64,8 +105,12 @@ export function getMemory(db: Database, id: Id): Memory | null {
   return r ? memoryFromRow(r) : null;
 }
 
-function syncFts(db: Database, m: Memory): void {
-  db.run('delete from memory_fts where memory_id = ?', [m.id]);
+/**
+ * fresh：新插入的记忆（id 刚生成或已校验不存在）没有旧的全文索引行，跳过删除。
+ * memory_id 是 FTS 的 unindexed 列，按它删除要扫描整张索引表，记忆多时每次写入都是 O(N)。
+ */
+function syncFts(db: Database, m: Memory, fresh = false): void {
+  if (!fresh) db.run('delete from memory_fts where memory_id = ?', [m.id]);
   const b = m.body;
   db.run('insert into memory_fts(memory_id, title, summary, body_text, keywords) values (?, ?, ?, ?, ?)', [
     m.id,
@@ -96,8 +141,15 @@ function writeRow(db: Database, m: Memory): void {
   );
 }
 
-export function insertMemory(db: Database, input: NewMemory, actor: Actor, now: Date = new Date()): Memory {
-  const id = newId();
+export const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+
+/** opts.id：保留指定 id（迁移导入用）；不合法 422 BAD_ID，已存在 409 ID_EXISTS。 */
+export function insertMemory(db: Database, input: NewMemory, actor: Actor, now: Date = new Date(), opts: { id?: Id } = {}): Memory {
+  if (opts.id !== undefined) {
+    if (!ULID_RE.test(opts.id)) httpError(422, 'BAD_ID', '编号格式不正确');
+    if (db.query('select 1 from memories where id = ?').get(opts.id)) httpError(409, 'ID_EXISTS', '编号已存在');
+  }
+  const id = opts.id ?? newId();
   const at = now.toISOString();
   return db.transaction(() => {
     db.run(
@@ -107,7 +159,7 @@ export function insertMemory(db: Database, input: NewMemory, actor: Actor, now: 
     );
     const m: Memory = { ...input, evidence: normalizeEvidence(input.evidence), checkRule: input.checkRule ?? null, id, version: 1, createdAt: at, updatedAt: at };
     writeRow(db, m);
-    syncFts(db, m);
+    syncFts(db, m, true);
     snapshot(db, m, actor, now);
     audit(db, { actor, action: 'create', target: id, before: null, after: { status: m.status } }, now);
     if (m.status === 'active') emit(db, m, 'activated', actor);
@@ -118,7 +170,10 @@ export function insertMemory(db: Database, input: NewMemory, actor: Actor, now: 
 export type MemoryPatch = Partial<Pick<Memory,
   'typeId' | 'languageIds' | 'tags' | 'title' | 'summary' | 'body' | 'triggers' | 'appliesTo' | 'evidence' | 'expiresAt' | 'threadId' | 'checkRule'>>;
 
-/** 修改记忆内容；baseVersion 与当前版本不一致时 409。 */
+/**
+ * 修改记忆内容；baseVersion 与当前版本不一致时 409。
+ * opts.ftsFresh：调用方已在同一事务里删掉了这条的全文索引行（批量导入一次性删除），这里不再逐条删除。
+ */
 export function updateMemory(
   db: Database,
   id: Id,
@@ -126,7 +181,7 @@ export function updateMemory(
   baseVersion: number,
   actor: Actor,
   now: Date = new Date(),
-  opts: { action?: string; onAudit?: (auditId: Id) => void } = {},
+  opts: { action?: string; onAudit?: (auditId: Id) => void; ftsFresh?: boolean } = {},
 ): Memory {
   return db.transaction(() => {
     const cur = getMemory(db, id);
@@ -134,7 +189,7 @@ export function updateMemory(
     if (cur.version !== baseVersion) httpError(409, 'VERSION_CONFLICT', `当前版本为 ${cur.version}`);
     const next: Memory = { ...cur, ...patch, ...(patch.evidence ? { evidence: normalizeEvidence(patch.evidence) } : {}), version: cur.version + 1, updatedAt: now.toISOString() };
     writeRow(db, next);
-    syncFts(db, next);
+    syncFts(db, next, !!opts.ftsFresh);
     snapshot(db, next, actor, now);
     const auditId = audit(db, { actor, action: opts.action ?? 'update', target: id, before: { version: cur.version }, after: { version: next.version, fields: Object.keys(patch) } }, now);
     opts.onAudit?.(auditId);

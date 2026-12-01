@@ -12,6 +12,8 @@ export interface Member {
   gitEmails: string[];
   isDefaultAgent: boolean;
   usingDefaultPassword: boolean;
+  searchTierCap: SearchTier | null; // 管理员设的检索档位上限；null = 默认（Agent：跟随负责人）
+  searchTier: SearchTier | null; // 成员自选档位；Agent 为 null = 跟随负责人
 }
 
 export type Permission =
@@ -32,7 +34,7 @@ export interface MemoryBody {
 }
 
 export interface Evidence { path: string; lines?: string; commit?: string; blobSha?: string }
-/** 三期：检查规则——描述"踩坑的写法"的代码模式。 */
+/** 三期：检查规则——描述"导致问题的写法"的代码模式。 */
 export interface CheckRule { kind: 'regex'; pattern: string; flags?: 'i' | 'm' | 'im'; files: string[]; message: string }
 export type MirrorMode = 'off' | 'local' | 'remote';
 export interface MirrorConfig { mode: MirrorMode; url: string | null; branch: string }
@@ -85,11 +87,15 @@ export interface RecallEntry {
   appliesTo: AppliesTo[];
   likes: number;
   quality: number; // ∈ [0, 0.5]
-  /** 三期：检查规则（员工端 hook / matriarch check 用） */
+  /** 三期：检查规则（客户端 hook / matriarch check 用） */
   checkRule?: CheckRule | null;
 }
 
-export type RecallKind = 'session-start' | 'prompt' | 'pre-edit' | 'on-error' | 'search' | 'favorites';
+/** 检索档位：低（off）/ 中（split）/ 高（agent） */
+export type SearchTier = 'off' | 'split' | 'agent';
+export const TIER_ORDER: Record<SearchTier, number> = { off: 0, split: 1, agent: 2 };
+export const minTier = (a: SearchTier, b: SearchTier): SearchTier => (TIER_ORDER[a] <= TIER_ORDER[b] ? a : b);
+export type RecallKind = 'session-start' | 'prompt' | 'pre-edit' | 'on-error' | 'search' | 'favorites' | 'maybe';
 export interface RecallRecord { memoryId: Id; kind: RecallKind; reason: string; at: string }
 export type FeedbackValue = 'useful' | 'useless' | 'wrong';
 

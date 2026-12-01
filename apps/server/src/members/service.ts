@@ -1,8 +1,9 @@
 import type { Database } from 'bun:sqlite';
-import type { Id, Member, MemberKind, RoleName } from '@matriarch/shared/types';
+import type { Id, Member, MemberKind, RoleName, SearchTier } from '@matriarch/shared/types';
 import { issueToken, revokeMemberTokens } from '../auth/tokens';
 import { newId } from '../db/index';
 import { httpError } from '../http/errors';
+import { setTierCap } from '../search/tiers';
 import { getMember, getMemberByName, memberFromRow, projectRoleOf } from './repo';
 
 export { getMember, getMemberByName, memberFromRow, projectRoleOf };
@@ -16,7 +17,7 @@ export interface CreateMemberInput {
   gitEmails?: string[];
 }
 
-function insert(db: Database, m: Omit<Member, 'id' | 'disabled' | 'usingDefaultPassword'>, now: Date): Member {
+function insert(db: Database, m: Omit<Member, 'id' | 'disabled' | 'usingDefaultPassword' | 'searchTierCap' | 'searchTier'>, now: Date): Member {
   if (getMemberByName(db, m.name)) httpError(409, 'CONFLICT', `成员名已存在：${m.name}`);
   const id = newId();
   db.run(
@@ -67,6 +68,7 @@ export interface UpdateMemberInput {
   isAdmin?: boolean;
   gitEmails?: string[];
   password?: string;
+  searchTierCap?: SearchTier | null;
 }
 
 export function updateMember(db: Database, id: Id, patch: UpdateMemberInput): Member {
@@ -84,6 +86,7 @@ export function updateMember(db: Database, id: Id, patch: UpdateMemberInput): Me
   }
   if (patch.isAdmin !== undefined) db.run('update members set is_admin = ? where id = ?', [patch.isAdmin ? 1 : 0, id]);
   if (patch.gitEmails !== undefined) db.run('update members set git_emails = ? where id = ?', [JSON.stringify(patch.gitEmails), id]);
+  if (patch.searchTierCap !== undefined) setTierCap(db, id, patch.searchTierCap);
   if (patch.password !== undefined) {
     if (m.kind !== 'human') httpError(422, 'VALIDATION', 'Agent 成员不能设置密码');
     db.run('update credentials set password_hash = ? where member_id = ?', [Bun.password.hashSync(patch.password), id]);

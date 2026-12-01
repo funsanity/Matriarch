@@ -1,5 +1,7 @@
 import type { Context, Hono } from 'hono';
-import type { Member } from '@matriarch/shared/types';
+import { TIER_ORDER, type Member } from '@matriarch/shared/types';
+import { setTier, tierInfo } from '../search/tiers';
+import { getSettings } from '../settings/store';
 import { z } from 'zod';
 import type { AppEnv } from '../app';
 import { requireAuth, requirePerm } from '../auth/middleware';
@@ -8,6 +10,7 @@ import { httpError } from '../http/errors';
 import { guardAgentWrite } from '../settings/ai-guard';
 import { createMember, getMember, issueAgentToken, listMembers, ownedAgents, rolesOf, updateMember } from './service';
 
+const TierEnum = z.enum(['off', 'split', 'agent']);
 const CreateBody = z.object({
   name: z.string().trim().min(1).max(64),
   kind: z.enum(['human', 'agent']),
@@ -22,7 +25,9 @@ const PatchBody = z.object({
   isAdmin: z.boolean().optional(),
   gitEmails: z.array(z.string().email()).optional(),
   password: z.string().min(4).optional(),
+  searchTierCap: TierEnum.nullable().optional(),
 });
+const Tier = z.object({ tier: TierEnum.nullable(), agentId: z.string().optional() });
 const TokenBody = z.object({ label: z.string().max(64).optional() });
 
 /** 本人、该 Agent 的人类负责人或（未停用的）管理员可管理令牌；Agent 管理员不能管理人类成员的令牌。 */
@@ -42,7 +47,34 @@ export function registerMemberRoutes(app: Hono<AppEnv>): void {
   app.get('/api/v1/me', requireAuth, (c) => {
     const { db } = c.get('deps');
     const member = c.get('member');
-    return c.json({ member, roles: rolesOf(db, member), ownedAgents: ownedAgents(db, member.id) });
+    const settings = getSettings(db);
+    return c.json({
+      member,
+      roles: rolesOf(db, member),
+      ownedAgents: ownedAgents(db, member.id).map((a) => ({ ...a, searchTier: tierInfo(db, a, settings) })),
+      searchTier: tierInfo(db, member, settings),
+    });
+  });
+
+  // 设置自己的档位；带 agentId 时由其人类负责人设置该 Agent 的档位（null = 跟随负责人）
+  app.put('/api/v1/me/search-tier', requireAuth, guardAgentWrite, async (c) => {
+    const { db } = c.get('deps');
+    const me = c.get('member');
+    const body = Tier.parse(await c.req.json());
+    let target = me;
+    if (body.agentId !== undefined && body.agentId !== me.id) {
+      const a = getMember(db, body.agentId);
+      if (!a) httpError(404, 'NOT_FOUND');
+      if (a.kind !== 'agent' || me.kind !== 'human' || a.ownerId !== me.id) httpError(403, 'FORBIDDEN');
+      target = a;
+    } else if (me.kind === 'agent') {
+      httpError(403, 'FORBIDDEN', 'Agent 的档位由其负责人设置');
+    } else if (body.tier === null) {
+      httpError(422, 'VALIDATION', '人类成员的档位不能为空');
+    }
+    if (body.tier !== null && TIER_ORDER[body.tier] > TIER_ORDER[tierInfo(db, target, getSettings(db)).cap]) httpError(422, 'TIER_ABOVE_CAP', '所选档位超过上限');
+    setTier(db, target.id, body.tier);
+    return c.json({ searchTier: tierInfo(db, getMember(db, target.id)!, getSettings(db)) });
   });
 
   app.get('/api/v1/members', requireAuth, requirePerm('admin.members'), (c) => c.json({ members: listMembers(c.get('deps').db) }));
@@ -60,7 +92,7 @@ export function registerMemberRoutes(app: Hono<AppEnv>): void {
     const patch = PatchBody.parse(await c.req.json());
     if (c.get('member').kind === 'agent') {
       const target = getMember(db, c.req.param('id'));
-      if (patch.password !== undefined || patch.isAdmin !== undefined || target?.kind === 'human') httpError(403, 'FORBIDDEN', '只有人类管理员可以修改人类成员、密码或管理员权限');
+      if (patch.password !== undefined || patch.isAdmin !== undefined || patch.searchTierCap !== undefined || target?.kind === 'human') httpError(403, 'FORBIDDEN', '只有人类管理员可以修改人类成员、密码或管理员权限');
     }
     return c.json({ member: updateMember(db, c.req.param('id'), patch) });
   });

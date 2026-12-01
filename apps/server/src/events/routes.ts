@@ -33,16 +33,16 @@ export function registerEventRoutes(app: Hono<AppEnv>): void {
     });
   });
 
-  // 员工端上报（证据失效 / 版本不适用 / 漏召回）
+  // 客户端上报（证据失效 / 版本不适用 / 漏召回）
   app.post('/api/v1/events', requireAuth, async (c) => {
     const { db, now } = c.get('deps');
     const body = ReportBody.parse(await c.req.json());
     const m = getMemory(db, body.memoryId);
     if (!m) httpError(404, 'NOT_FOUND');
     assertCan(c, c.get('member'), 'memory.read', m.projectId);
-    // 漏召回会把上报的任务描述与报错交给整理 AI 改写记忆；坑复发会通知作者与维护者并排 AI 复审：都需要能写记忆的角色
+    // 漏召回会把上报的任务描述与报错交给整理 AI 改写记忆；问题复现会通知作者与维护者并排 AI 复审：都需要能写记忆的角色
     if (body.type === 'missed-recall' || body.type === 'pit-recurred') assertCan(c, c.get('member'), 'memory.create', m.projectId);
-    // 坑复发（检查规则命中）：记录命中，每条记忆同时只有一个打开的事件，见 rules/hits
+    // 问题复现（检查规则命中）：记录命中，每条记忆同时只有一个打开的事件，见 rules/hits
     if (body.type === 'pit-recurred') {
       const hit = PitPayload.parse(body.payload);
       const file = hit.file.replace(/\\/g, '/').replace(/^\.\//, '');

@@ -14,7 +14,7 @@ export interface Stats {
   reminded: number;
 }
 
-/** 价值统计：避坑、漏召回、新增与净变化、最有用记忆、待处理事件。 */
+/** 价值统计：复用、漏召回、新增与净变化、最有用记忆、待处理事件。 */
 export function stats(db: Database, q: { projectId?: Id; since: string; until?: string; memberIds?: Id[] }): Stats {
   const p = q.projectId;
   const who = q.memberIds?.length ? q.memberIds : null;

@@ -1,6 +1,6 @@
 /**
- * 发布平台：服务端安装包与员工端可执行文件按 `<os>-<arch>` 命名。
- * 员工端文件名：matriarch-<key>（Windows 加 .exe），服务端从安装目录的 clients/ 提供下载。
+ * 发布平台：服务端安装包与客户端可执行文件按 `<os>-<arch>` 命名。
+ * 客户端文件名：matriarch-<key>（Windows 加 .exe），服务端从安装目录的 clients/ 提供下载。
  */
 export const PLATFORM_KEYS = ['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64', 'windows-x64'] as const;
 export type PlatformKey = (typeof PLATFORM_KEYS)[number];

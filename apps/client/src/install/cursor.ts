@@ -15,7 +15,7 @@ import { hookCommand, installFrontmatterRule, matriarchCommand, restoreManaged, 
 const MCP = '.cursor/mcp.json';
 const HOOKS = '.cursor/hooks.json';
 const RULES = '.cursor/rules/matriarch.mdc';
-const FRONTMATTER = '---\ndescription: Matriarch 团队记忆：开始任务前检索、用后反馈、踩坑后记录\nalwaysApply: true\n---\n\n';
+const FRONTMATTER = '---\ndescription: Matriarch 团队记忆：开始任务前检索、用后反馈、解决问题后记录\nalwaysApply: true\n---\n\n';
 
 const isOurs = (entry: any) => ourHookCommand('cursor')(entry?.command);
 

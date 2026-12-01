@@ -36,7 +36,7 @@ export interface RuleSource {
   falsePositives?: Spot[];
 }
 export interface ScanHit extends RuleHit { title: string; message: string }
-/** complete=false：没扫完（超出预算、列文件被截断等），没命中也不能说明没有坑。batches：交给 Worker 的批数。 */
+/** complete=false：没扫完（超出预算、列文件被截断等），没命中也不能说明没有已知问题。batches：交给 Worker 的批数。 */
 export interface ScanResult { hits: ScanHit[]; complete: boolean; batches: number }
 
 /** 规则文件：version 2 起每条规则可带 falsePositives（version 1 的文件照常可读）。 */
@@ -246,7 +246,7 @@ export function withoutFalsePositives<T extends RuleHit>(project: string, hits: 
   return hits.filter((h) => !marks.some((m) => m.memoryId === h.memoryId && sameSpot(m, h)));
 }
 
-/** 上报坑复发（入离线队列）：同一记忆 + 同一处（文件 + 摘录）24 小时内只报一次。返回入队条数。 */
+/** 上报问题复现（入离线队列）：同一记忆 + 同一处（文件 + 摘录）24 小时内只报一次。返回入队条数。 */
 export function reportHits(binding: Binding, hits: RuleHit[], now: Date = new Date()): number {
   const file = reportsFile(binding.project);
   const raw = readJson<Record<string, string>>(file, {});
@@ -302,7 +302,7 @@ export async function reportFalsePositive(api: Api, binding: Binding, x: { memor
 export function formatGuard(hits: ScanHit[]): string {
   return hits
     .slice(0, GUARD_MAX)
-    .map((h) => `[Matriarch] ⚠ ${h.file}:${h.line} 这段写法正是《${h.title}》里的坑：${h.message}（用 get_memory ${h.memoryId} 查看全文；若确认是误报可调用 report_rule_false_positive 标记，人类复核后生效）`)
+    .map((h) => `[Matriarch] ⚠ ${h.file}:${h.line} 这段写法正是《${h.title}》里记录的问题：${h.message}（用 get_memory ${h.memoryId} 查看全文；若确认是误报可调用 report_rule_false_positive 标记，人类复核后生效）`)
     .join('\n');
 }
 

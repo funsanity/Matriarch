@@ -248,8 +248,8 @@ export async function runDoctor(io: CliIo, o: { server?: string } = {}): Promise
       add({ level: 'ok', title: '服务端', detail: `${server} 可连接` });
       const v = typeof infoRes?.version === 'string' ? infoRes.version : null;
       if (!v) add({ level: 'warn', title: '服务端版本', detail: '未知（服务端未返回版本）', fix: '请管理员升级服务端' });
-      else if (v === VERSION) add({ level: 'ok', title: '服务端版本', detail: `${v}（与员工端一致）` });
-      else add({ level: 'warn', title: '服务端版本', detail: `服务端 ${v}，员工端 ${VERSION}，版本不一致`, fix: `重新运行一键安装：${reinstallCommand(server, sys.platform)}` });
+      else if (v === VERSION) add({ level: 'ok', title: '服务端版本', detail: `${v}（与客户端一致）` });
+      else add({ level: 'warn', title: '服务端版本', detail: `服务端 ${v}，客户端 ${VERSION}，版本不一致`, fix: `重新运行一键安装：${reinstallCommand(server, sys.platform)}` });
     } catch (err) {
       if (err instanceof ApiUnavailable) add({ level: 'fail', title: '服务端', detail: `${server} 不可达`, fix: '确认地址正确、服务端已启动、网络可达（如需公司 VPN 请先连接）' });
       else {

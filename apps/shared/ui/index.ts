@@ -7,6 +7,7 @@ export * from './components/Chips';
 export * from './components/ConfirmButton';
 export * from './components/DataTable';
 export * from './components/EmptyState';
+export * from './components/FavoriteControl';
 export * from './components/MemoryCard';
 export * from './components/MemoryDetail';
 export * from './components/StatTiles';

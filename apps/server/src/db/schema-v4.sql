@@ -27,7 +27,7 @@ create table if not exists mirror_state (
   last_error text
 );
 
--- 员工端上报的规则命中（坑复发）；同一成员同一位置（行 + 摘录）只记一次
+-- 客户端上报的规则命中（问题复现）；同一成员同一位置（行 + 摘录）只记一次
 -- false_positive = 1：人类确认的误报（计入统计、抑制上报、导出给 CI）；
 -- fp_suggested = 1：Agent 认为是误报，待人确认（不计入任何统计）；fp_marked_by：最后标记者
 create table if not exists rule_hits (

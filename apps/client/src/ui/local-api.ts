@@ -44,7 +44,7 @@ function diffSummary(diff: string) {
 }
 
 /**
- * 员工端本地 API（/local/*）：只处理本机页面发来的请求——Host 必须是 127.0.0.1:<端口>，并带启动时生成的令牌头。
+ * 客户端本地 API（/local/*）：只处理本机页面发来的请求——Host 必须是 127.0.0.1:<端口>，并带启动时生成的令牌头。
  * /local/api/* 原样代理到服务端 /api/v1/*，附当前档案令牌；令牌不回给页面。
  */
 export function createLocalApi(ctx: LocalApiContext) {

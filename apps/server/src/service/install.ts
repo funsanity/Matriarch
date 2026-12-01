@@ -38,13 +38,13 @@ export function normalizeUrl(raw: string): string | null {
   }
 }
 
-export function employeeCommands(publicUrl: string): { unix: string; windows: string } {
+export function memberCommands(publicUrl: string): { unix: string; windows: string } {
   return { unix: `curl -fsSL "${publicUrl}/install.sh" | sh`, windows: `irm "${publicUrl}/install.ps1" | iex` };
 }
 
 /**
  * 端口问答。端口"可用"= 空闲，或正被本安装自己的旧服务占用（重新安装时稍后会停止它）。
- * 新安装：默认值被占用时建议下一个空闲端口。已有安装：默认值始终是原端口——员工档案都指向原访问地址，
+ * 新安装：默认值被占用时建议下一个空闲端口。已有安装：默认值始终是原端口——成员档案都指向原访问地址，
  * 不会自动换端口；原端口被其他程序占用时 --yes 直接失败，问答时提示后重问。
  */
 async function choosePort(
@@ -73,7 +73,7 @@ async function choosePort(
   if (!(await usable(def))) {
     if (existing) {
       const msg =
-        `端口 ${def}（现有安装使用的端口）被其他程序占用。员工的档案都指向 ${existing.publicUrl ?? `端口 ${def}`}，` +
+        `端口 ${def}（现有安装使用的端口）被其他程序占用。成员的档案都指向 ${existing.publicUrl ?? `端口 ${def}`}，` +
         '换端口后他们需要重新运行 matriarch setup --server <新地址>';
       if (!interactive) {
         deps.err(`${msg}。请先释放该端口后重新安装；确实要换端口请用 --port <端口> 明确指定`);
@@ -111,13 +111,13 @@ async function choosePort(
 async function choosePublicUrl(deps: CliDeps, flags: InstallFlags, existing: ServerJson | null, port: number, interactive: boolean): Promise<string | null> {
   if (flags['public-url'] !== undefined) {
     const u = normalizeUrl(flags['public-url']);
-    if (!u) deps.err(`员工访问地址无效：${flags['public-url']}（应以 http:// 或 https:// 开头）`);
+    if (!u) deps.err(`成员访问地址无效：${flags['public-url']}（应以 http:// 或 https:// 开头）`);
     return u;
   }
   const def = existing?.publicUrl && existing.port === port ? existing.publicUrl : `http://${deps.lanIp() ?? 'localhost'}:${port}`;
   if (!interactive) return def;
   for (let i = 0; i < MAX_TRIES; i++) {
-    const a = (await deps.prompt(`员工访问地址（同事的电脑用它连接服务端）[${def}]：`)).trim();
+    const a = (await deps.prompt(`成员访问地址（同事的电脑用它连接服务端）[${def}]：`)).trim();
     if (!a) return def;
     const u = normalizeUrl(a);
     if (u) return u;
@@ -167,7 +167,7 @@ function copyPayload(deps: CliDeps, prefix: string): void {
     if (!existsSync(from)) {
       deps.out(
         name === 'clients'
-          ? '⚠ 安装包里没有 clients/ 目录：员工安装命令暂不可用（下载员工端会返回 CLIENT_NOT_BUILT）'
+          ? '⚠ 安装包里没有 clients/ 目录：成员安装命令暂不可用（下载客户端会返回 CLIENT_NOT_BUILT）'
           : '⚠ 安装包里没有 onnxruntime/ 目录：语义检索不可用，检索退回纯关键词',
       );
       continue;
@@ -360,12 +360,12 @@ export async function cmdInstall(flags: InstallFlags, deps: CliDeps): Promise<nu
     restore();
     return code;
   }
-  const cmds = employeeCommands(publicUrl);
+  const cmds = memberCommands(publicUrl);
   deps.out('');
   deps.out('✓ 安装完成，服务已启动');
   deps.out(`  后台地址：${publicUrl}`);
   deps.out('  初始账号：admin / 7410（首次登录后修改密码）');
-  deps.out('  员工安装命令（发给同事，在终端粘贴回车；后台「成员」页有带账号的命令）：');
+  deps.out('  成员安装命令（发给同事，在终端粘贴回车；后台「成员」页有带账号的命令）：');
   deps.out(`    macOS / Linux：${cmds.unix}`);
   deps.out(`    Windows（PowerShell）：${cmds.windows}`);
   deps.out(`  开机自启：${autostart ? `已开启（关闭：${command} autostart off）` : `未开启（开启：${command} autostart on）`}`);

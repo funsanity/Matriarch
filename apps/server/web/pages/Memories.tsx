@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Memory, MemoryBody, MemoryStatus, SourceKind } from '@matriarch/shared/types';
-import { Badge, Chips, ConfirmButton, EmptyState, healthTone, MemoryCard, MemoryDetail, useT, type DetailTab, type MemoryExtras } from '@matriarch/shared/ui';
+import { Badge, Chips, ConfirmButton, EmptyState, FavoriteControl, healthTone, MemoryCard, MemoryDetail, useT, type DetailTab, type MemoryExtras } from '@matriarch/shared/ui';
 import { HttpError, qs } from '../api';
 import { errorText, useSession } from '../app';
 import { useRoute } from '../router';
@@ -92,6 +92,7 @@ function Detail({ id, onChanged }: { id: string; onChanged(): void }) {
   const [undoEntry, setUndoEntry] = useState<{ id: string; action: string } | null>(null);
   const [editing, setEditing] = useState(false);
   const [history, setHistory] = useState<ProposalView[] | null>(null);
+  const [push, setPush] = useState<{ pushUntil: string | null; pushing: boolean } | null>(null);
   const { navigate } = useRoute();
 
   const load = useCallback(async () => {
@@ -100,6 +101,16 @@ function Detail({ id, onChanged }: { id: string; onChanged(): void }) {
       setData(d);
       setExtras({});
       setHistory(null);
+      setPush(null);
+      if (d.favorite) {
+        // 详情不带推送状态：从收藏列表取（旧服务端没有这两个字段则不显示状态）
+        s.api.get<{ entries: { id: string; pushUntil?: string | null; pushing?: boolean }[] }>(`/favorites${qs({ project: d.memory.projectId, limit: 100 })}`)
+          .then((r) => {
+            const e = r.entries.find((x) => x.id === id);
+            if (e && e.pushing !== undefined) setPush({ pushUntil: e.pushUntil ?? null, pushing: e.pushing });
+          })
+          .catch(() => {});
+      }
       if (s.can('admin.settings')) {
         const a = await s.api.get<{ entries: { id: string; action: string; undoneAt: string | null }[] }>(`/audit${qs({ target: id, limit: 10 })}`).catch(() => ({ entries: [] }));
         const e = a.entries.find((x) => UNDOABLE.has(x.action) && !x.undoneAt);
@@ -161,9 +172,13 @@ function Detail({ id, onChanged }: { id: string; onChanged(): void }) {
         </button>
       )}
       {s.can('memory.favorite', m.projectId) && (
-        <button type="button" className="mx-btn" onClick={() => act(() => (data.favorite ? s.api.del(`/memories/${m.id}/favorite`) : s.api.post(`/memories/${m.id}/favorite`)))}>
-          {data.favorite ? `★ ${t('mem.unfavorite')}` : `☆ ${t('mem.favorite')}`}
-        </button>
+        <FavoriteControl
+          favorite={!!data.favorite}
+          pushUntil={push?.pushUntil}
+          pushing={push?.pushing}
+          onSet={(days) => act(() => s.api.post(`/memories/${m.id}/favorite`, { days }))}
+          onRemove={() => act(() => s.api.del(`/memories/${m.id}/favorite`))}
+        />
       )}
       {m.status === 'active' && s.can('event.resolve', m.projectId) && <button type="button" className="mx-btn" onClick={() => navigate(`/reviews${qs({ ids: m.id })}`)}>{t('mem.reviewNow')}</button>}
       {undoEntry && <button type="button" className="mx-btn" onClick={() => act(() => s.api.post(`/memories/${m.id}/undo/${undoEntry.id}`))}>{t('mem.undo')}（{undoEntry.action}）</button>}

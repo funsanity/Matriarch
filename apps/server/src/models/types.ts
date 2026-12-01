@@ -61,6 +61,10 @@ export interface RunOptions {
 export type Runner = (cmd: string[], opts: RunOptions) => Promise<RunResult>;
 
 export const DEFAULT_TIMEOUT_MS = 180_000;
+/** 单次模型调用的默认硬时限（API 与命令行都适用）；调用方可用 ModelRequest.timeoutMs 覆盖。 */
+export const MODEL_CALL_TIMEOUT_MS = 300_000;
+/** 命令行进程被杀后，最多再等多久收集输出（孙进程可能一直占着管道）。 */
+const KILL_GRACE_MS = 3_000;
 
 /** 默认执行器：Bun.spawn，超时即杀进程。 */
 export const spawnRunner: Runner = async (cmd, opts) => {
@@ -71,12 +75,19 @@ export const spawnRunner: Runner = async (cmd, opts) => {
     stdout: 'pipe',
     stderr: 'pipe',
   });
-  const timer = setTimeout(() => proc.kill(), opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  const abandoned = new Promise<never>((_, reject) => {
+    grace = setTimeout(() => {
+      proc.kill();
+      grace = setTimeout(() => reject(new Error('命令行模型超时，已终止')), KILL_GRACE_MS);
+    }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  });
   try {
-    const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    const done = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    const [stdout, stderr, code] = await Promise.race([done, abandoned]);
     return { code, stdout, stderr };
   } finally {
-    clearTimeout(timer);
+    clearTimeout(grace);
   }
 };
 

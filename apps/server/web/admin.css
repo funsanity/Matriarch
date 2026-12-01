@@ -161,7 +161,7 @@ button.mx-account:hover, button.mx-account[aria-expanded='true'] { background: v
 .mx-cmd-reply p { margin: 4px 0 0; }
 .mx-cmd-input { position: sticky; bottom: 0; display: flex; flex-direction: column; gap: 8px; }
 .mx-brief { display: flex; flex-direction: column; gap: 12px; }
-/* 成员页：员工安装 */
+/* 成员页：成员安装 */
 .mx-install-card { margin-bottom: 16px; display: flex; flex-direction: column; gap: 10px; }
 .mx-install-card > p { margin: 0; }
 .mx-install-row { display: flex; flex-direction: column; gap: 4px; }
@@ -180,3 +180,11 @@ button.mx-account:hover, button.mx-account[aria-expanded='true'] { background: v
 @media (max-width: 900px) {
   .mx-sticky-bar { margin: -16px -16px 0; padding: 12px 16px; }
 }
+
+/* 导入导出页 */
+.mx-transfer-projects, .mx-transfer-options, .mx-transfer-counts { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 8px 0; }
+.mx-transfer-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.mx-transfer-row { padding: 6px 8px; border: 1px solid var(--mx-border); border-radius: 6px; }
+.mx-transfer-row-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.mx-transfer-cell { margin: 0; white-space: pre-wrap; word-break: break-word; font: inherit; max-width: 420px; }
+.mx-transfer-sheet, .mx-transfer-result, .mx-transfer-failure { margin-top: 12px; }

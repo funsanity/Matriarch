@@ -1,9 +1,9 @@
 /**
- * 员工一键安装的分发端点（无需登录：脚本与员工端程序都不是机密，且安装前员工还没有令牌）。
+ * 成员一键安装的分发端点（无需登录：脚本与客户端程序都不是机密，且安装前成员还没有令牌）。
  * - GET /install.sh?name=、/install.ps1?name=、/uninstall.sh、/uninstall.ps1：按请求生成的脚本
- * - GET /downloads/<文件>：只允许 clientFileName(PLATFORM_KEYS) 白名单里的员工端程序
- * - GET /api/v1/install-info：版本、服务端地址、各平台员工端是否可用、两条安装命令
- * 只读取员工端目录里白名单内的文件，不返回任何目录路径或其他信息。
+ * - GET /downloads/<文件>：只允许 clientFileName(PLATFORM_KEYS) 白名单里的客户端程序
+ * - GET /api/v1/install-info：版本、服务端地址、各平台客户端是否可用、两条安装命令
+ * 只读取客户端目录里白名单内的文件，不返回任何目录路径或其他信息。
  */
 import { statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -15,8 +15,8 @@ import type { AppEnv } from '../app';
 import { errorPs1, errorSh, installPs1, installSh, uninstallPs1, uninstallSh } from './scripts';
 
 /**
- * 员工端程序目录：MATRIARCH_CLIENTS_DIR；否则可执行文件旁的 clients/。
- * 从源码运行（execPath 是 bun 本身）且未设置环境变量时返回 null（视为没有员工端）。
+ * 客户端程序目录：MATRIARCH_CLIENTS_DIR；否则可执行文件旁的 clients/。
+ * 从源码运行（execPath 是 bun 本身）且未设置环境变量时返回 null（视为没有客户端）。
  */
 export function resolveClientsDir(env: Record<string, string | undefined>, execPath: string): string | null {
   if (env.MATRIARCH_CLIENTS_DIR) return env.MATRIARCH_CLIENTS_DIR;
@@ -50,7 +50,7 @@ function requestOrigin(req: Request): string | null {
 
 /**
  * 写进安装脚本与命令里的服务端地址：配置的 publicUrl；但若它是默认的本机地址（localhost / 127.x）
- * 而请求来自别的主机名，说明管理员没配员工访问地址，改用请求的 origin（员工正是用这个地址访问到的）。
+ * 而请求来自别的主机名，说明管理员没配成员访问地址，改用请求的 origin（成员正是用这个地址访问到的）。
  */
 export function scriptServerUrl(publicUrl: string, req: Request): string {
   const configured = publicUrl.trim().replace(/\/+$/, '');
@@ -104,7 +104,7 @@ export function registerInstallRoutes(app: Hono<AppEnv>): void {
     if (size === null || !dir) {
       const known = FILES.has(file);
       return c.json(
-        { error: { code: known ? 'CLIENT_NOT_BUILT' : 'NOT_FOUND', message: known ? `服务端安装包里没有员工端程序 ${file}` : '没有这个文件' } },
+        { error: { code: known ? 'CLIENT_NOT_BUILT' : 'NOT_FOUND', message: known ? `服务端安装包里没有客户端程序 ${file}` : '没有这个文件' } },
         404,
       );
     }

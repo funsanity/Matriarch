@@ -5,7 +5,7 @@ import { createLocalApi } from './local-api';
 import index from '../../web/index.html';
 
 export const DEFAULT_UI_PORT = 47821;
-const WEB_PATHS = ['/', '/capture', '/project', '/mine', '/favorites', '/personal', '/search', '/reads', '/inbox'];
+const WEB_PATHS = ['/', '/capture', '/project', '/mine', '/favorites', '/personal', '/search', '/reads', '/inbox', '/settings'];
 
 export interface UiServer {
   hostname: string;

@@ -22,7 +22,7 @@ export const QODER_HOOKS: [event: string, matcher?: string][] = [
 
 const SETTINGS = '.qoder/settings.json';
 const RULES = '.qoder/rules/matriarch.md';
-const FRONTMATTER = '---\ntrigger: always_on\nalwaysApply: true\ndescription: Matriarch 团队记忆：开始任务前检索、用后反馈、踩坑后记录\n---\n\n';
+const FRONTMATTER = '---\ntrigger: always_on\nalwaysApply: true\ndescription: Matriarch 团队记忆：开始任务前检索、用后反馈、解决问题后记录\n---\n\n';
 const isOurs = ourHookEntry('qoder');
 
 export function installQoder(repoRoot: string): string[] {

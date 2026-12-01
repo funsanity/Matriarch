@@ -7,7 +7,7 @@ export const SELFTEST_BUDGET_MS = 1000;
 
 const strip = (p: string) => p.trim().replace(/^[ab]\//, '');
 
-/** 从 unified diff 中取出规则文件范围内被删除（踩坑写法）、新增（修复后）与未改动的上下文行（已知正常的代码）。 */
+/** 从 unified diff 中取出规则文件范围内被删除（出错写法）、新增（修复后）与未改动的上下文行（已知正常的代码）。 */
 export function diffLines(rule: Pick<CheckRule, 'files'>, diff: string): { removed: string[]; added: string[]; context: string[] } {
   const removed: string[] = [];
   const added: string[] = [];
@@ -41,14 +41,14 @@ export function diffLines(rule: Pick<CheckRule, 'files'>, diff: string): { remov
 }
 
 /**
- * 规则自检：对采集时的 diff，规则必须命中被删除的行（踩坑写法），且不命中修复后新增的行、
+ * 规则自检：对采集时的 diff，规则必须命中被删除的行（出错写法），且不命中修复后新增的行、
  * 也不命中 diff 里未改动的上下文行（已知正常的代码；修复只删行时没有新增行，靠它挡住 `;`、`\w` 这类过宽规则）。
  * 新增行与上下文行都没有时无法检验是否过宽，不通过。
  * 正则在隔离的 Worker 里执行，超过预算视为不通过（可能是灾难性回溯写法）。
  */
 export async function selfTestRule(rule: CheckRule, diff: string, opts: { budgetMs?: number } = {}): Promise<{ ok: boolean; reason: string }> {
   const { removed, added, context } = diffLines(rule, diff);
-  if (removed.length === 0) return { ok: false, reason: '规则的文件范围内，diff 没有被删除的行（踩坑写法），无法自检' };
+  if (removed.length === 0) return { ok: false, reason: '规则的文件范围内，diff 没有被删除的行（出错写法），无法自检' };
   if (added.length === 0 && context.filter((l) => l.trim()).length === 0) return { ok: false, reason: '规则的文件范围内，diff 没有新增或未改动的正常代码行，无法检验规则是否过宽' };
   const { hits, complete } = await runRegexIsolated({
     rules: [{ id: 'rule', pattern: rule.pattern, flags: rule.flags }],
@@ -59,7 +59,7 @@ export async function selfTestRule(rule: CheckRule, diff: string, opts: { budget
     ],
   }, opts.budgetMs ?? SELFTEST_BUDGET_MS);
   if (!complete) return { ok: false, reason: '规则执行超时（可能存在灾难性回溯）' };
-  if (!hits.some((h) => h.file === '-')) return { ok: false, reason: '规则没有命中 diff 中被删除的行（踩坑写法）' };
+  if (!hits.some((h) => h.file === '-')) return { ok: false, reason: '规则没有命中 diff 中被删除的行（出错写法）' };
   if (hits.some((h) => h.file === '+')) return { ok: false, reason: '规则也命中了修复后新增的行，会误报' };
   const ctx = hits.find((h) => h.file === ' ');
   if (ctx) return { ok: false, reason: `规则命中了 diff 中未改动的上下文行（正常代码），过宽会误报：${ctx.excerpt}` };

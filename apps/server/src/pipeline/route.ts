@@ -3,7 +3,7 @@ import { hunkHashes } from '@matriarch/shared/fingerprint';
 import { isVerificationMissing } from '@matriarch/shared/verification';
 import type { AppDeps } from '../app';
 import { actorOf, audit } from '../audit/log';
-import { getType } from '../catalog/types';
+import { expiresAtFor, getType } from '../catalog/types';
 import { raiseEvent } from '../events/service';
 import { httpError, HttpError } from '../http/errors';
 import { appendToThread, getMemory, insertMemory, setStatus } from '../memories/store';
@@ -12,7 +12,9 @@ import { notify } from '../notify/deliver';
 import { assertAiAllowed } from '../settings/ai-guard';
 import { getSettings } from '../settings/store';
 import { gateRule } from '../rules/selftest';
-import { deleteDraft, loadDraft, type Candidate } from './generate';
+import { normalizeError } from '@matriarch/shared/triggers';
+import { deleteDraft, loadDraft, normalizePath, type Candidate } from './generate';
+import { KeyedLocks } from './locks';
 import { reviewCandidate, type ReviewResult } from './review';
 
 export type ShareOutcome =
@@ -35,12 +37,50 @@ export function strictestType(types: MemoryType[]): MemoryType {
   return { ...strictest, threshold: Math.max(...types.map((t) => t.threshold)) };
 }
 
-function expiresAtFor(type: MemoryType, now: Date): string | null {
-  return type.expireDays ? new Date(now.getTime() + type.expireDays * 86400_000).toISOString() : null;
+/** 正在共享的草稿：同一份草稿重复提交（双击、客户端重试）时直接 409，不会入库两条。 */
+const sharing = new Set<Id>();
+/**
+ * "同一个问题"锁：键为 项目 + 涉及文件 / 报错特征。同一问题的提交排队，后一个审查时能看到前一个的结果；
+ * 不同问题互不等待。等待最多 5 分钟、持有最多 20 分钟（单次模型调用有 5 分钟硬时限），超时放行，防止锁死。
+ */
+const problemLocks = new KeyedLocks({ waitMs: 5 * 60_000, leaseMs: 20 * 60_000 });
+
+/** 候选记忆对应的"同一个问题"键。 */
+export function problemKeys(projectId: Id, c: Pick<Candidate, 'title' | 'triggers' | 'evidence'>): string[] {
+  const files = [...c.triggers.files, ...c.evidence.map((e) => e.path)].map(normalizePath).filter(Boolean);
+  const errors = c.triggers.errorSignatures.map(normalizeError).filter(Boolean);
+  const keys = [...files.map((f) => `${projectId}:file:${f}`), ...errors.map((e) => `${projectId}:err:${e}`)];
+  return keys.length ? keys : [`${projectId}:title:${c.title.trim().toLowerCase()}`];
 }
 
-/** 共享草稿：校验验证结果 → 干净上下文审查 → 按最严格类型分流。 */
+/** 草稿生成之后才出现的同一问题记忆（待批准的、或刚生效的）：生成时的相似检索看不到它们。 */
+function freshOverlaps(deps: AppDeps, projectId: Id, c: Candidate, since: string, known: Set<Id>): Memory[] {
+  const keys = new Set(problemKeys(projectId, c));
+  const rows = deps.db.query(
+    "select id from memories where project_id = ? and (status = 'pending' or (status = 'active' and created_at >= ?)) order by created_at desc limit 50",
+  ).all(projectId, since) as { id: Id }[];
+  return rows
+    .filter((r) => !known.has(r.id))
+    .map((r) => getMemory(deps.db, r.id))
+    .filter((m): m is Memory => !!m && problemKeys(projectId, m).some((k) => keys.has(k)))
+    .slice(0, 3);
+}
+
+/** 共享草稿：同一草稿不重复处理；同一问题排队；然后校验 → 干净上下文审查 → 按最严格类型分流。 */
 export async function shareDraft(deps: AppDeps, actor: Member, draftId: Id, edits: CandidateEdits, opts: { appendTo?: Id } = {}): Promise<ShareOutcome> {
+  if (sharing.has(draftId)) httpError(409, 'DRAFT_BUSY', '该草稿正在共享处理中，请稍后查看结果');
+  sharing.add(draftId);
+  try {
+    const stored = loadDraft(deps.db, draftId, deps.now());
+    const c = stored?.draft.candidate;
+    if (!stored || !c) return await shareDraftNow(deps, actor, draftId, edits, opts);
+    return await problemLocks.run(problemKeys(stored.draft.projectId, { ...c, ...edits }), () => shareDraftNow(deps, actor, draftId, edits, opts));
+  } finally {
+    sharing.delete(draftId);
+  }
+}
+
+async function shareDraftNow(deps: AppDeps, actor: Member, draftId: Id, edits: CandidateEdits, opts: { appendTo?: Id }): Promise<ShareOutcome> {
   const { db } = deps;
   const now = deps.now();
   const stored = loadDraft(db, draftId, now);
@@ -57,6 +97,7 @@ export async function shareDraft(deps: AppDeps, actor: Member, draftId: Id, edit
   const gated = await gateRule(candidate.checkRule, input.diff);
   candidate.checkRule = gated.rule;
   const similar = draft.similar.map((s) => getMemory(db, s.id)).filter((m): m is Memory => !!m);
+  similar.push(...freshOverlaps(deps, draft.projectId, candidate, stored.createdAt ?? now.toISOString(), new Set(similar.map((m) => m.id))));
   let review: ReviewResult;
   try {
     review = await reviewCandidate(deps, candidate, { diff: input.diff, similar });

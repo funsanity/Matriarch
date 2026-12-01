@@ -21,7 +21,7 @@ const inside = (child: string, parent: string) => {
 // ---- 卸载只删除我们自己写的东西：MATRIARCH_HOME 可能被设成 ~/.local、$HOME 甚至某个仓库 ----
 
 /**
- * 员工端在数据目录里写的全部条目：config.json（config/profiles）、paused / installs.json / path.json（onboard/state）、
+ * 客户端在数据目录里写的全部条目：config.json（config/profiles）、paused / installs.json / path.json（onboard/state）、
  * inbox.json（local/sync）、personal/（personal/store）、cache/（local/cache、local/recall-index、check/*）、
  * queue/（local/queue）、sessions/（hooks/state）、logs/（check/rules）、bin/（本文件，单独按文件处理）。
  */
@@ -78,7 +78,7 @@ function removeOwnEntries(dir: string, match: (name: string) => boolean, skip?: 
   }
 }
 
-/** 把正在运行的员工端复制到 <home>/bin；已存在 = 升级。返回给用户看的说明。 */
+/** 把正在运行的客户端复制到 <home>/bin；已存在 = 升级。返回给用户看的说明。 */
 export function installBinary(sys: Sys): string {
   const target = installedBinaryPath(sys);
   if (!isCompiledBinary(sys.execPath)) return `当前从源码运行（${sys.execPath}），跳过复制可执行文件`;
@@ -105,7 +105,7 @@ export function installBinary(sys: Sys): string {
     chmodSync(tmp, 0o755);
     renameSync(tmp, target);
   }
-  return `${upgrade ? '已升级' : '已安装'}员工端 ${VERSION}：${target}`;
+  return `${upgrade ? '已升级' : '已安装'}客户端 ${VERSION}：${target}`;
 }
 
 /** 写 PATH（POSIX：rc 标记块；Windows：用户 PATH）。返回说明行。 */
@@ -136,7 +136,7 @@ export async function selfInstallCommand(args: string[], io: CliIo): Promise<num
   }
   const sys = resolveSys(io.sys);
   const target = installedBinaryPath(sys);
-  io.out(`安装 Matriarch 员工端 ${VERSION}`);
+  io.out(`安装 Matriarch 客户端 ${VERSION}`);
   try {
     io.out(installBinary(sys));
   } catch (err) {
@@ -206,7 +206,7 @@ export async function selfUninstallCommand(args: string[], io: CliIo): Promise<n
     `  - 程序 ${exe}（${bin} 中的其他文件不受影响）`,
     o.purge ? `  - 数据目录 ${home} 中 Matriarch 的数据（档案、令牌、个人记忆、本地索引；其他文件不受影响）` : `保留：档案与个人记忆（${home}；加 --purge 一并删除）`,
   ].join('\n'));
-  if (!o.yes && !(await confirm(io, '确认卸载 Matriarch 员工端？[y/N] '))) {
+  if (!o.yes && !(await confirm(io, '确认卸载 Matriarch 客户端？[y/N] '))) {
     io.out('已取消。');
     return 0;
   }

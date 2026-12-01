@@ -4,27 +4,29 @@
 
 <p align="center"><code>Agent = Loop(Model, Harness, Context)</code></p>
 
-<p align="center"><b>A team knowledge base shared by people and AI agents: pitfalls and proven fixes are captured automatically and surface right when they're needed.</b></p>
+<p align="center"><b>A shared team knowledge base for people and AI agents: problems and proven fixes are captured automatically, shared across the team, and delivered whenever the same problem comes up again.</b></p>
 
 <p align="center"><a href="README.md">简体中文</a> · English</p>
 
 ---
 
-Every agent is such a loop, and a team runs many of them at once: one per person, one per session. Everyone uses much the same models and harnesses; what differs is the context, and each loop's context is isolated. The pitfall your teammate's agent hit and solved last week is unknown to yours, so the same pitfall gets hit again and again.
+Every agent is such a loop, and a team runs many of them at once: one per person, one per session. Everyone uses much the same models and harnesses; what differs is the context, and each loop's context is isolated. A problem your teammate's agent solved last week is unknown to yours, so the team investigates and solves the same problem again and again.
 
-Matriarch supplies the shared team context. An elephant herd is led by its matriarch, who remembers where the water is and where the danger lies. Matriarch does the same for small teams that code with AI tools (Claude Code, Codex, Gemini CLI, Qoder, Trae, WorkBuddy, Cursor and others):
+Matriarch supplies the shared team context. An elephant herd is led by its matriarch, who remembers where the water is and where the danger lies. Matriarch does the same for teams that code with AI tools (Claude Code, Codex, Gemini CLI, Qoder, Trae, WorkBuddy, Cursor and others):
 
-- When a teammate's agent hits a problem and solves it, the system distills a memory from the **code change and the agent session**.
+- When a teammate's agent solves a problem, the system distills a memory from the **code change and the agent session**, recording the problem, cause, fix and how it was verified.
 - The memory goes through an **independent AI review with a clean context**. Only memories that score at least 85 (configurable) are shared.
 - The next day, **the moment your agent is about to edit that file, or hits the same error**, the memory appears in front of it.
-- The system counts this as "1 pitfall avoided" and keeps curating the memory store so it **gets smaller, not bigger**.
+- This reuse is counted on the value dashboard under "Times reused", and the system keeps curating the memory store so it **gets smaller, not bigger**.
 
-Everything runs on your own network: one server with an admin console, and one client per team member. All data lives in a single SQLite file, so a backup is a copy. Matriarch is designed for teams of 2–30 people.
+Everything runs on your own network: one server with an admin console, and one client per team member. All data lives in a single SQLite file, so a backup is a copy. From a personal knowledge base to a shared memory store for a 500-person team, it is the same system: Matriarch is designed for teams of 1–500 people, and works for a single person too, where one member plus several agents form a personal knowledge base of problems and solutions. For teams larger than about 60, raise the daily AI call limit under **Settings** in the admin console (200 generator and 200 reviewer calls per day by default).
 
 The admin console and client UI are bilingual (Chinese by default, English available). Command-line messages are in Chinese.
 
 <p align="center"><a href="assets/demo/matriarch-demo.mp4"><img src="assets/demo/matriarch-demo-preview.webp" width="860" alt="Matriarch demo animation"></a></p>
 <p align="center"><sub>Highlights only. <a href="assets/demo/matriarch-demo.mp4">Watch the full 62-second demo video</a></sub></p>
+
+<p align="center">If Matriarch helps you or your team, please consider giving it a ⭐ Star — it keeps us going.</p>
 
 ## Contents
 
@@ -37,6 +39,7 @@ The admin console and client UI are bilingual (Chinese by default, English avail
 - [The client](#the-client)
 - [Agent tool integration](#agent-tool-integration)
 - [How memories are recalled](#how-memories-are-recalled)
+- [Retrieval techniques compared](#retrieval-techniques-compared)
 - [CI integration](#ci-integration)
 - [Model configuration](#model-configuration)
 - [Configuration reference](#configuration-reference)
@@ -53,7 +56,7 @@ The admin console and client UI are bilingual (Chinese by default, English avail
 | The store fills up with junk | Append-only, or time-based expiry | Only **solved and verified** experience is accepted; 85-point bar; curation aims for a **net reduction** |
 | Stale memories nobody notices | Fixed expiry | Evidence-invalidation checks; mismatched dependency versions trigger a review |
 | Only the conclusion, not the journey | Store the final answer | Distills the **trial-and-error path**: what didn't work and why |
-| No idea whether it helps | No metrics | **Pitfalls avoided**, **missed-recall** detection, value dashboard |
+| No idea whether it helps | No metrics | **Times reused**, **missed-recall** detection, value dashboard |
 | Recall stays inaccurate | Manual tuning | **Missed-recall learning**: the curator AI rewrites summary, keywords and error signatures |
 | AI management can't be trusted | No governance, or humans review everything | Clean-context review, human spot checks, overturn = undo, automatic pause when the overturn rate is too high |
 | "Why am I seeing this?" | Results only | Every recall comes with a **reason**: "you are editing TopBar.ts", "the error matches this memory" |
@@ -65,7 +68,7 @@ In `Loop(Model, Harness, Context)`, the model is the LLM, the harness is what dr
 Matriarch handles only the Context part, specifically the part that spans sessions and teammates:
 
 - **Keeps your model and harness**: it plugs in through each tool's own hooks and MCP, so Claude Code, Codex and the rest work as usual;
-- **Injects on demand instead of all at once**: only when the agent is about to edit a file or hits an error, and only summaries, by default at most 3 per injection and 12 per session; the agent fetches the full text when it needs it;
+- **Injects on demand instead of all at once**: only when the agent is about to edit a file or hits an error, and only summaries, by default at most 3 per injection and 12 per session; the agent fetches the full text when it needs it (see [Token cost](#token-cost));
 - **Context gets sharper over time**: AI review gates what gets in, curation aims for a net reduction, and missed recalls improve the recall conditions. As the team and the number of agents grow, each agent still gets a small, precise context.
 
 ## How it works
@@ -76,7 +79,7 @@ flowchart BT
     AGENT["<b>Agent tools</b><br/>Claude Code · Codex · Gemini CLI · Qoder · DeepSeek Harness<br/>Trae · WorkBuddy · Pi · Cursor · VS Code Copilot"]
     CLIENT["<b>Client (each team member's machine)</b><br/>matriarch: command line<br/>matriarch mcp: MCP server for agents<br/>matriarch hook: contextual recall, end-of-session reminder<br/>matriarch ui: local web UI (127.0.0.1 only)<br/>local recall index · personal memories · evidence checks"]
     CI["<b>CI</b><br/>uploads diffs only"]
-    SERVER["<b>Server (one machine on your LAN)</b><br/>HTTP API + admin console (Chinese / English)<br/>Pipeline: generator AI → clean-context reviewer AI → approve or return by type policy<br/>Curation: health score → merge / delete / update / promote → human spot checks<br/>Hybrid search: keywords (SQLite FTS5) + local embedding model (data stays on your network)<br/>SQLite (single source of truth) —one-way push→ Git mirror of memories (optional)"]
+    SERVER["<b>Server (one machine on your LAN)</b><br/>HTTP API + admin console (Chinese / English)<br/>Pipeline: generator AI → clean-context reviewer AI → approve or return by type policy<br/>Curation: health score → merge / delete / update / promote → human spot checks<br/>Hybrid search: keywords (SQLite FTS5) + local embedding model, optional local reranker (data stays on your network)<br/>SQLite (single source of truth) —one-way push→ Git mirror of memories (optional)"]
     AGENT -- "MCP / hooks<br/>project-level config only" --> CLIENT
     CLIENT -- "HTTP<br/>recall index sync, notification polling" --> SERVER
     CI -- "submit-diff<br/>CI fallback" --> SERVER
@@ -88,7 +91,7 @@ The life of a memory:
 2. **Generate**: the generator AI only produces candidates for **solved** problems. It also extracts triggers (related files, error signatures, keywords) and applicable versions. A memory with an empty "verification" field cannot be shared.
 3. **Review**: the reviewer AI runs as a separate call that cannot see the generation process, and scores 0–100. A problem that is not solved, or has no verifiable evidence, fails outright, and no human approval can override that.
 4. **Route**: below the bar, the candidate returns to its author, who can keep it as a local-only personal memory. Above it, the memory goes to pending review or straight to active, depending on the type's policy. Authors can never approve their own memories.
-5. **Recall**: clients sync a recall index that has no bodies. At session start, before a file edit and on a command failure, hooks match locally and inject summaries. Agents fetch the full text only when they need it.
+5. **Recall**: clients sync a recall index that has no bodies. At session start, before a file edit and on a command failure, hooks match locally and inject summaries; when a prompt is sent, server-side semantic search adds results (this can be turned off). Agents fetch the full text only when they need it.
 6. **Feedback and curation**: agents report "useful / not useful / wrong". Low-health memories enter review, the curator AI proposes merges, deletions, updates and promotions to team standards, and humans spot-check.
 
 ## Features
@@ -99,15 +102,19 @@ The life of a memory:
 - Per type, you can set the review threshold, the approval mode (human / any member with approval rights / auto-activate when the bar is met) and expiry.
 - Body sections: problem, cause, **trial-and-error path**, solution, **verification (required)** and limitations.
 - Every edit creates a version you can roll back to. Repeated experiences of the same problem are linked into an "issue thread".
-- Likes (humans only), favorites (a human's favorites also apply to the agents they own) and rankings.
+- Likes (humans only), favorites (a human's favorites also apply to the agents they own; each favorite has a push period of 1 / 3 / 7 days or long-term, 7 days by default, and stays in the favorites list after it expires) and rankings.
 - Recycle bin: deletions can be restored. Items are purged automatically after a retention period (15 days by default, configurable).
 
 **Recall**
 - Contextual recall:
-  - At session start, inject summaries of favorites and related memories.
+  - At session start, inject favorites that are being pushed.
+  - On a prompt, match by keywords and by server-side semantic search.
   - Before an edit, match by file path.
   - On an error, match by error signature.
+- Two-tier injection: "confirmed" matches come with title and summary; "possibly related" ones are listed by title only, and the agent decides whether to open them.
 - Active search: `search_memory` returns only summaries and reasons; `get_memory` returns the full text.
+- Search tiers: low / medium / high. Admins set a cap per member; members choose within it. Optional local reranker.
+- Source labels: entries from the current project rank first; entries from the public knowledge base are labeled `（公共）` (public).
 - Budgets:
   - A memory is injected at most once per session.
   - Each injection and each session have item caps.
@@ -115,7 +122,7 @@ The life of a memory:
 - On full-text reads the client checks that evidence files still exist and that dependency versions match. It flags "evidence invalid" or "version may not apply" when they don't.
 
 **Self-curation and AI governance**
-- Health score (0–100), built from review assessment, usage and feedback, pitfalls avoided, evidence status and freshness, with adjustable weights.
+- Health score (0–100), built from review assessment, usage and feedback, times reused, evidence status and freshness, with adjustable weights.
 - Review loop:
   - Runs on a schedule or on demand.
   - Only looks at memories that changed, went unused for a long time, or received feedback.
@@ -140,7 +147,7 @@ The life of a memory:
   - Agent reads, projects, members & roles
   - Memory types, languages, models, notifications, settings
   - Audit log, recycle bin
-- Notifications: clients poll every 30 seconds by default, or use WebSocket. A weekly brief goes to admins and maintainers.
+- Notifications: clients poll every 30 seconds by default (adjustable from 5 to 3600 seconds under **Settings** in the admin console), or use WebSocket. A weekly brief goes to admins and maintainers.
 - Optional one-way Git mirror per project, to a local or remote repository. It pushes only and never reads back.
 
 ## Platform support
@@ -179,7 +186,7 @@ The life of a memory:
 | `clients/` | ~500 MB | **Clients for 5 platforms** (macOS arm64 / x64, Linux x64 / arm64, Windows x64); team members download these from your server when they install |
 | `install.sh` (`install.cmd` / `install.ps1` on Windows), `README.txt`, `LICENSE` | — | Installer, notes, license |
 
-Most of the size is `clients/`: each client is a single self-contained executable, so team members' computers need no extra dependencies. Do not delete `clients/`, or team members cannot use the one-line install (the **Employee install** card in the console shows those platforms as "missing"). If your team only uses some operating systems, you can delete the files for the platforms you don't need. The installer copies the server, `onnxruntime/` and `clients/` into the install directory, so you can delete the unpacked folder once installation finishes (unless you used `--prefix` to install into that folder itself).
+Most of the size is `clients/`: each client is a single self-contained executable, so team members' computers need no extra dependencies. Do not delete `clients/`, or team members cannot use the one-line install (the **Member install** card in the console shows those platforms as "missing"). If your team only uses some operating systems, you can delete the files for the platforms you don't need. The installer copies the server, `onnxruntime/` and `clients/` into the install directory, so you can delete the unpacked folder once installation finishes (unless you used `--prefix` to install into that folder itself).
 
 Not sure which Mac you have? Open  → **About This Mac**. If **Chip** says Apple M…, use arm64; if it says Intel, use x64. You can also run `uname -m`, which prints `arm64` or `x86_64`.
 
@@ -229,7 +236,7 @@ It then:
 The admin sends each team member an install command. The team member pastes it into a terminal (PowerShell on Windows) and enters their password once. The commands are on the **Members & roles** page of the console:
 
 - **Copy install command** on each row of the member list: the member's account is already filled in, so you can send it straight to that person.
-- The generic commands at the top of the **Employee install** card: no account included; the installer asks for it. Handy for posting in a team channel.
+- The generic commands at the top of the **Member install** card: no account included; the installer asks for it. Handy for posting in a team channel.
 
 The server and your team members' computers do not need to run the same operating system. Every server package bundles the client for all platforms, and the install command detects each computer's system and downloads the matching client. For example, with the server on a Mac, colleagues on Windows can install just the same, and vice versa.
 
@@ -283,6 +290,30 @@ The server binary lives in the install directory; the installer prints its full 
 
 To upgrade, run `./install.sh` again from the new package. It keeps your configuration and data, and rolls back automatically if anything fails.
 
+### Import / export
+
+The admin console can export the knowledge base to an Excel file for bulk editing in a spreadsheet, and the same file can be used to move the knowledge base from one server to another.
+
+**What is exported**
+
+- Choose the projects to export; each project gets its own sheet. The public library is optional.
+- Memories with the status Active, Pending or Expired are included, with their current content only. History, favorites, likes, feedback and similar records are not part of the file.
+
+**Import rules**
+
+- Every import is previewed first and runs only after confirmation. The preview lists rows to add, change, skip, or fix, and any conflicts.
+- Import only adds and changes; it never deletes. Rows removed from the sheet leave the corresponding memories untouched.
+- A conflict means the memory was changed in the system after the export. Conflicting rows are skipped by default, with an option to overwrite them with the sheet. Rows that changed after the preview was made are always skipped.
+- Migration: a row with an ID that does not exist on the target server is added as a new memory that keeps its original ID and the status in the sheet; its version starts at 1.
+- Projects, memory types and languages named in the sheet but missing on the target server can be created automatically.
+- The whole import runs in a single transaction; if any row fails, everything is rolled back.
+- Once committed, the changes behave like a manual edit and reach clients, search and the Git mirror.
+
+**Permissions and limits**
+
+- Only human admins can export and import.
+- A file may be up to 20 MB and 10,000 rows. For reference, 10,000 new memories take about 0.5 s to preview and about 1 s to apply in tests.
+
 ## The client
 
 ### Common commands
@@ -314,10 +345,11 @@ matriarch ui            # http://127.0.0.1:47821 by default; opens your browser
 
 - It listens on `127.0.0.1` only and signs in as you (a human). The link carries a one-time token.
 - Pages:
-  - Home: how often your agent was reminded and avoided a pitfall this week
+  - Home: how often your agent was reminded and reused a memory this week
   - Capture, project memories, my memories, favorites, personal memories, search
   - Agent reads: a per-session timeline with recall reasons
   - Rule hits, inbox
+  - Settings: search tier for yourself and the agents you own
 - Options: `--port <port>`, `--no-open`, `--profile <human profile>`.
 
 ## Agent tool integration
@@ -380,38 +412,168 @@ At key moments the agent tool calls the client's `matriarch hook`. The client ma
 
 | When | Matched on | Reason shown |
 |---|---|---|
-| Session start | Your favorites, plus a note that the project uses team memory | Favorite |
-| You send a prompt | Keywords and file names in the prompt, plus local full-text search | Prompt mentions "…" |
+| Session start | Favorites that are being pushed (see [Favorites and push period](#favorites-and-push-period)), plus a note that the project uses team memory | Favorite (pushed until 12-07) / Favorite (long-term) |
+| You send a prompt | Locally: keywords and file names in the prompt, plus local full-text search. On the server: prompt semantic search (on by default, see [Prompt semantic search](#prompt-semantic-search)) | Prompt mentions "…" / Semantic: similarity 0.72 |
 | Before a file edit | Files a memory is linked to (globs supported) | You are editing `src/…` |
 | A command fails | The error output against known error signatures | The team has seen this error: … |
-| After a file edit | Check rules attached to memories: if the edited file reintroduces a known pitfall, the guardrail goes first | — |
+| After a file edit | Check rules attached to memories: if the edited file reintroduces a known problem, the guardrail goes first | — |
 | Session end | The session failed first and was fixed later | Reminds the agent to record it with `capture_memory`, once verified |
 
 An injection looks like this:
 
 ```text
 [Matriarch] "TopBar flickers on refresh" — summary… (recalled because: you are editing src/TopBar.tsx) Use get_memory M123 for the full text
+[Matriarch] Possibly related: "Top bar hidden by the notch" (M087) / "Rounding error in amounts" (public) (M015) — use get_memory when needed
 ```
 
+Injected text is in Chinese, like other command-line messages; the lines above are translated for illustration.
+
 - **Summaries only**: when the agent decides a memory is relevant, it reads the full text with `get_memory`. On a full-text read the client checks that evidence files still exist and dependency versions match, and flags "evidence invalid" or "version may not apply" when they don't.
-- **Local matching, no slowdown**: the client periodically syncs the recall index (without memory bodies) from the server, and all matching happens on the local machine. Each hook has a 1.2-second budget; if it runs out, the hook is skipped and the agent carries on.
-- **Bounded volume**: by default at most 3 memories per injection and 12 per session, and each memory is injected at most once per session. Admins can change this under **Settings → Recall budget**.
+- **Two-tier injection**: each injection has two parts.
+  - **Confirmed matches**: title and summary, at most 3 per injection, counted toward the per-session cap. These are favorites being pushed, file-path matches before an edit, error-signature matches, prompt matches on a title or keyword, and server-side results with semantic similarity ≥ 0.6.
+  - **Possibly related**: one line listing titles and ids only, at most 3 entries by default (0–5 under **Settings → Recall budget → Maybe-related entries**; 0 turns it off). These are prompt matches on the summary only, results with similarity between 0.5 and 0.6, server-side results with keyword scores only, and confirmed matches beyond the per-injection cap. This line does not count toward the per-session cap and is not logged as a read; the agent opens an entry with `get_memory` when it needs to.
+  - A memory appears in the "possibly related" line at most once per session; if it later qualifies as a confirmed match, it is still injected in full.
+- **Order**: favorites being pushed > confirmed matches > possibly related. Within a tier, entries from the current project come first; entries from the public knowledge base are labeled `（公共）` (public).
+- **Local matching, no slowdown**: the client incrementally syncs the recall index from the server and keeps it in the member's local data directory (`~/.matriarch/cache/<project>/recall.json`). The index holds titles, summaries and triggers only: no memory bodies, and nothing is written into the project repository. Local matching is rule-based (file paths, error signatures, keywords) and calls no model; prompts are additionally matched by server-side semantic search (can be turned off), which runs in parallel with local matching. Each hook has a 1.2-second budget; if it runs out, the hook is skipped and the agent carries on.
+- **Bounded volume**: by default at most 3 confirmed matches per injection and 12 per session, and each memory is injected at most once per session. Admins can change this under **Settings → Recall budget**.
 - **Easy to switch off**: `matriarch pause` stops injection and logging on this machine; `matriarch resume` turns it back on.
 
 Which moments a tool supports is listed in the table under [Agent tool integration](#agent-tool-integration): Gemini CLI, DeepSeek Harness, WorkBuddy and Pi recall **after** a file edit; the hooks of Cursor and VS Code Copilot cannot inject context, so they rely on the two channels below.
 
 ### 2. Agent-initiated search (MCP)
 
-The entry rule tells the agent to check favorites with `list_favorites` before a task, search with `search_memory`, and call `get_memory` only for relevant entries. Server-side search is hybrid (keywords plus vectors), so it finds memories that contextual recall did not match.
+The entry rule tells the agent to check favorites with `list_favorites` before a task, search with `search_memory`, and call `get_memory` only for relevant entries. Server-side search is hybrid (keywords plus vectors), so it finds memories that contextual recall did not match; results from the public knowledge base are labeled `（公共）` (public). At the medium and high tiers, queries are first split into sub-queries; at the high tier, `search_memory` also accepts several queries at once. See [Search tiers](#search-tiers).
 
 ### 3. Feedback and capture
 
 After using a memory, the agent reports "useful / not useful / wrong" with `feedback_memory`, which feeds the health score. Once a problem is solved and verified, it submits the new experience with `capture_memory`, which then goes through generation and review.
 
+### Favorites and push period
+
+On top of automatic matching, members can favorite knowledge they have confirmed as relevant (usually something they found by searching) to make sure the agent sees it. When favoriting, choose how long it is actively pushed: **1 day / 3 days / 7 days / long-term**, 7 days by default.
+
+- **While pushing**: injected at session start (at most 3 in full, the rest listed in the "possibly related" line); prompt matching uses looser rules than for other entries, so a favorite matches when any of its keywords, file names, error signatures or title fragments appears in the prompt, and a server-side semantic similarity of ≥ 0.5 counts as a confirmed match; at every moment it ranks ahead of other entries.
+- **After it expires**: it stays in the favorites list, marked "Expired", is no longer pushed, and is matched like any other entry. You can set a new push period at any time to resume pushing, or remove the favorite.
+- **Where to set it**: the favorite button in the client's local web UI and in the admin console, and the **Favorites** page (which shows "Pushing · N days left", "Long-term" or "Expired" and lets you change it). Agents use the `days` parameter of `favorite_memory` (7 by default, `0` for long-term); `list_favorites` shows each entry's push period.
+- A human's favorites also apply to the agents they own. Favorites created before the upgrade are treated as long-term, so their behavior does not change.
+
+### Prompt semantic search
+
+The same problem is often described in different words. So when a prompt is sent, the client runs its local rule matching and, at the same time, sends the prompt to **your team's own server** for semantic search: a hybrid of keyword search and the local embedding model over active memories in the current project and the public knowledge base. The results are merged with the local matches and de-duplicated.
+
+- **On by default**: admins can turn it off under **Settings → Retrieval → Prompt semantic search** in the console (human admins only). When it is off, prompts are not uploaded and only local matching is used.
+- **Not stored**: the prompt is sent in the request body and truncated to 2,000 characters; the server discards it after searching and does not write it to logs, the database or the audit log. The search uses the server's local embedding model, calls no LLM, and the data stays on your network.
+- **No slowdown**: the client waits at most 600 ms (and never past the hook's remaining budget). On timeout, when offline or on any error, it uses local results only and reports nothing.
+- **Prompts only**: matching before a file edit and on a command failure stays local.
+- If the server has no embedding model installed, only keyword search is available, and server-side results are then always treated as "possibly related".
+- One more point: when a session ends and the client concludes that a relevant memory was not recalled (a missed recall), the report includes the session's first 3 prompts and is stored on the server, so the curator AI can rewrite that memory's triggers. This is an existing mechanism, separate from prompt semantic search.
+
+### Search tiers
+
+The search tier decides how much work server-side search does and how much the agent takes part. Every member (agents included) has a tier:
+
+| Tier | What it does | What it costs |
+|---|---|---|
+| Low (default) | Local rule matching plus prompt semantic search (single query), as described above | No extra tokens; one hybrid search on the server per prompt |
+| Medium | The server splits the prompt and `search_memory` queries by deterministic rules into up to 5 sub-queries (the full text, longer sentences, error-like lines, file names and code identifiers), searches each, and fuses the results; candidates grow from 10 to 20 | Server CPU only, no tokens; the agent's tool descriptions are identical to the low tier |
+| High | Everything in medium, plus `search_memory` accepts several queries at once (`queries`, up to 4: the original wording, the raw error, module or file names), and the tool description tells the agent to rephrase and search once more when results are not relevant | About 150 more characters of tool description per agent session, plus the agent's extra search calls |
+
+- **Who sets it**: admins set a **Search tier cap** for each member under **Members & roles**. New members get the cap from **Settings → Retrieval → Default tier cap for new members** (low by default). Members choose their own tier within the cap on the **Settings** page of the client's local web UI. When an admin lowers a cap, a tier above it drops to the cap automatically.
+- **Agents**: both cap and tier default to **Follow owner**. Admins can give an agent its own cap (for example, the high tier for an agent used in CI); the owner can pick a tier for it within that cap on the **Settings** page of the local web UI.
+- **When it takes effect**: in the next new session; the tier stays fixed within a session. The server applies the requester's effective tier and caps anything above the limit.
+- **Rerank (separate switch)**: **Settings → Retrieval → Rerank**, off by default, human admins only. When on, it applies to medium- and high-tier searches (never to the low tier): the local cross-encoder `Xenova/bge-reranker-base` (q8) rescores the top 20 fused results. The deadline is 1.5 s for `search_memory` and 250 ms for prompt search; past it, reranking is skipped for that request. The reranker is not downloaded at install time: place the model files in `<data dir>/models/Xenova/bge-reranker-base/`, or set `MATRIARCH_EMBED_DOWNLOAD=1` to let the server download it. The settings page shows the model status and where to put it; without the model, the existing ranking is used.
+
+### Token cost
+
+Matriarch adds only a small amount of text to a member's agent context. Matching, distillation and review consume none of the member's agent tokens. The table below is an estimate with default settings; exact token counts vary slightly with each model's tokenizer.
+
+| Item | When | Size (defaults) |
+|---|---|---|
+| MCP tool descriptions | Loaded by the agent tool at the start of each session | Members' 9 tools: about 3,600 characters, roughly 1,000–1,500 tokens; maintainers and admins also load management tools, about 7,000 characters in total |
+| Entry rule | A short block in `AGENTS.md`, `CLAUDE.md` and similar files | About 160 characters |
+| Contextual recall | A one-line summary per matched memory | About 150–250 characters each; at most 3 per injection and 12 per session |
+| Possibly related | One extra line when there are possibly related entries | About 150 characters per injection, titles only; at most 3 entries by default, not counted toward the per-session cap |
+| High search tier | Loaded with the tool descriptions at session start when the tier is high | About 150 more characters of tool description per agent session; none at the low and medium tiers |
+| Full text | When the agent calls `get_memory` for a relevant memory | Up to 4,000 characters per body, at most 8 reads per session; nothing if the agent does not read |
+| Capture | `capture_memory` after a problem is solved and verified | The agent writes a summary (up to 8,000 characters); the code change is read from Git by the client, not passed through the agent |
+
+What does not consume the member's agent tokens:
+
+- **Recall matching**: hooks run rule-based matching on the local index and call no model; prompt semantic search, medium-tier splitting and reranking run on the server with local models and call no LLM.
+- **Generation, review and curation**: done on the server with the models the admin sets in [Model configuration](#model-configuration). The cost goes to the team's model quota and is capped by the daily call limits.
+
+To cut usage further, lower the per-injection count, per-session count, possibly related count, full-text reads and full-text length under **Settings → Recall budget** in the console, or pause injection on a machine with `matriarch pause`.
+
 ### Checking recall
 
 - **Agent reads** in the console: which memories were injected, when, and why.
 - **`matriarch doctor`** on a team member's computer: checks sign-in, the agent identity, and each tool's integration.
+
+## Retrieval techniques compared
+
+### The recall pipeline
+
+1. **Local rules** (client hook): match file paths (before an edit), error signatures (on a command failure), and keywords and file names (on a prompt) against the local recall index. Favorites being pushed come first and use looser prompt matching. No network, no model calls.
+2. **Server-side hybrid search** (prompts only, on by default): SQLite FTS5 keyword search plus semantic search with the local embedding model `bge-small-zh-v1.5`, merged with RRF (reciprocal rank fusion), then ranked by quality, pushed favorites, current-project preference (× 1.1) and other factors. Runs in parallel with step 1; the client waits at most 600 ms.
+3. **Medium tier: sub-query splitting**: the prompt is split by deterministic rules into up to 5 sub-queries, each searched and then fused with RRF, giving 20 candidates. No model calls.
+4. **Optional: reranking**: when the admin turns it on and the model is in place, the local cross-encoder `bge-reranker-base` rescores the top 20 fused results; the prompt path has a 250 ms deadline and skips reranking past it.
+5. **Two-tier injection**: by match type and similarity, results become "confirmed matches" (title and summary) or "possibly related" (titles and ids only) and are injected into the agent's context.
+6. **The agent reads on demand**: once the agent judges an entry relevant, it reads the full text with `get_memory`; at the high tier it can also call `search_memory` with several queries and search again with different wording when results are not relevant.
+
+### Compared with classic RAG and agentic RAG
+
+| Aspect | Classic RAG | Agentic RAG | Matriarch |
+|---|---|---|---|
+| Who decides when to retrieve | The system, before every request | The agent decides when and how often | All tiers: hooks recall automatically at session start, on prompts, before edits and on errors, and the agent can call `search_memory` at any time; the high tier also prompts the agent to search further |
+| Where queries come from | The user's original wording | Queries rewritten by the model, often several | Low: the prompt as written, file paths, error output; medium: plus rule-based sub-queries (up to 5); high: plus several queries from the agent (up to 4) |
+| Who judges relevance | Retrieval similarity; the generating model reads every retrieved chunk | The agent (an LLM) evaluates the results | All tiers: local rules and similarity thresholds separate "confirmed" from "possibly related"; the agent sees titles and summaries and decides whether to read the full text |
+| Iterative retrieval | No | Yes, several rounds until satisfied | Low and medium: a single search; high: one more round with rephrased queries when results are not relevant |
+| Reranking | Depends on the implementation | Depends on the implementation | Optional local cross-encoder, applied to medium and high tiers once the admin turns it on |
+| Context added at write time | Usually raw text split into chunks | Usually raw text split into chunks | All tiers: the generator AI distills problem, cause, fix and verification, and produces triggers (related files, error signatures, 5–12 keywords in Chinese, English and everyday phrasing) |
+| Feedback loop | Usually none | Usually none | All tiers: agents report useful / not useful / wrong, which feeds the health score; missed recalls drive the curator AI to rewrite triggers |
+| Token cost per retrieval | All retrieved chunks enter the context | Every rewrite, judgment and retrieval round consumes model tokens | Retrieval itself costs no tokens; injections carry only summaries (about 150–250 characters each) and the possibly-related title line (about 150 characters); the high tier adds about 150 characters of tool description per session, plus the agent's extra searches |
+| Latency | One retrieval | Grows with the number of rounds and model calls | Local rules take milliseconds; server-side search in the evaluation below takes about 3 ms at low and medium tiers and about 57 ms with reranking; the hook's remote call is capped at 600 ms and falls back to local matching |
+
+### Design trade-offs
+
+- **Clear signals go to local rules**: file paths, error signatures and keywords are explicit signals, matched locally with no tokens and no network.
+- **Fuzzy meaning goes to server-side search and the agent's judgment**: when the same problem is described in different words, the server's local embedding model finds it; uncertain results appear only as "possibly related" titles, and the agent decides whether to read them.
+- **No LLM calls on the hook path**: hooks have a 1.2-second budget, and any failure produces no output and never blocks the agent; server-side search uses small local models, and data stays on your network.
+- **Cost grows only when chosen**: the medium tier adds server CPU only; only the high tier adds about 150 characters to the agent's context. Splitting and reranking target larger memory stores and long prompts that cover several topics, and admins can enable them per member.
+
+### Hit rate by tier
+
+Evaluation method:
+
+- **Evaluation set**: 20 memories and 33 queries. 31 have an expected answer (20 paraphrases, 3 exact terms, 8 long prompts); 2 are unrelated to every memory.
+- **Models**: embedding model `bge-small-zh-v1.5` (q8), reranker `bge-reranker-base` (q8).
+- **Criterion**: a Top-K hit means the expected memory appears in the first K merged results. Merged results list local hits first, then server results (de-duplicated, with server results below 0.5 similarity dropped as the client does).
+- **Measurement**: in-process, with no network. "Before" is the client's behavior before this change, using local rules only.
+
+| Configuration | Top-1 | Top-3 | Top-5 | Results for unrelated queries (2 queries) | Average search time |
+|---|---|---|---|---|---|
+| Before (local rules only) | 7/31 (23%) | 7/31 (23%) | 7/31 (23%) | 0 | — |
+| Low tier | 23/31 (74%) | 29/31 (94%) | 29/31 (94%) | 0 | 3 ms |
+| Medium tier (splitting) | 22/31 (71%) | 29/31 (94%) | 29/31 (94%) | 0 | 3 ms |
+| Medium tier + rerank | 21/31 (68%) | 29/31 (94%) | 29/31 (94%) | 0 | 57 ms |
+
+By query category:
+
+| Configuration | Paraphrase Top-1 | Paraphrase Top-3 | Exact term Top-1 | Exact term Top-3 | Long prompt Top-1 | Long prompt Top-3 |
+|---|---|---|---|---|---|---|
+| Before (local rules only) | 2/20 | 2/20 | 3/3 | 3/3 | 2/8 | 2/8 |
+| Low tier | 15/20 | 18/20 | 3/3 | 3/3 | 5/8 | 8/8 |
+| Medium tier (splitting) | 15/20 | 18/20 | 3/3 | 3/3 | 4/8 | 8/8 |
+| Medium tier + rerank | 13/20 | 18/20 | 3/3 | 3/3 | 5/8 | 8/8 |
+
+Under the hook's default injection budget (at most 3 confirmed matches and 3 possibly related entries), the share of queries whose expected memory appears in the injected text is 7/31 (23%) before the change and 29/31 (94%) at the low tier, the medium tier, and the medium tier with reranking; neither unrelated query injected anything in any configuration.
+
+Notes on the results:
+
+- The low tier alone raises Top-3 from 23% to 94%; the gain comes from server-side semantic search covering paraphrases and long prompts.
+- On this 20-memory set, the medium tier and medium tier + rerank have the same Top-3 as the low tier (94%) and a slightly lower Top-1 (71% and 68%). Splitting and reranking are designed for larger memory stores and long prompts covering several topics, so the default tier is low, and admins can enable the others per member.
+- Times are in-process server search times and exclude the HTTP round trip and hook process startup. The hook's remote call is capped at 600 ms and falls back to local matching.
+- The high tier is agent-driven (multiple queries and rephrased re-searches), and its effect depends on how a live agent behaves in a session, so it is not in the tables above. It lets the agent search again with different wording on top of the medium tier, which suits teams that want agents to search more actively and tools whose hooks cannot inject context and rely on `search_memory` (Cursor, VS Code Copilot).
 
 ## CI integration
 
@@ -425,7 +587,7 @@ MATRIARCH_SERVER=http://<server>:8741 MATRIARCH_TOKEN=<agent token> MATRIARCH_PR
 - CI fallback can be turned on or off per project in Settings, with a daily limit.
 - Changes already captured by team members are de-duplicated.
 
-**Check rules**: turn past pitfalls into CI guardrails.
+**Check rules**: turn solved problems into CI guardrails.
 
 ```sh
 matriarch rules export                                          # writes .matriarch/rules.json (incl. human-confirmed false positives)
@@ -437,7 +599,7 @@ matriarch check --ci --rules .matriarch/rules.json [--budget ms]  # no login nee
 | `0` | Scan finished, no hits |
 | `1` | Hits found |
 | `2` | Usage or rules-file error |
-| `3` | Scan did not finish (budget exceeded). It never reports "no known pitfalls" in this case; raise `--budget` |
+| `3` | Scan did not finish (budget exceeded). It never reports "no known issues" in this case; raise `--budget` |
 
 ## Model configuration
 
@@ -467,7 +629,8 @@ It lives in the install directory. Edit it with `matriarch-server config set`. S
 Business settings live in the console under **Settings** and take effect immediately:
 
 - execution mode;
-- recall budgets;
+- recall budgets (including the possibly related count);
+- retrieval (prompt semantic search, default tier cap for new members, rerank);
 - CI fallback;
 - retention (read logs and recycle bin);
 - polling;
@@ -484,7 +647,8 @@ Business settings live in the console under **Settings** and take effect immedia
 | `MATRIARCH_PORT` / `MATRIARCH_PUBLIC_URL` / `MATRIARCH_DATA` | Port, URL used by team members, data directory |
 | `MATRIARCH_EMBED=off` | Disable vector search (keyword only) |
 | `MATRIARCH_EMBED_MODEL_DIR` | Embedding model directory (default `<data>/models`) |
-| `MATRIARCH_EMBED_DOWNLOAD=1` | Allow downloading the embedding model at startup |
+| `MATRIARCH_EMBED_DOWNLOAD=1` | Allow downloading the embedding model at startup; with rerank on, also allows downloading the reranker |
+| `MATRIARCH_RERANK_MODEL` | Reranker model name (default `Xenova/bge-reranker-base`), placed in the embedding model directory |
 | `MATRIARCH_CLIENTS_DIR` | Directory of client downloads (default `clients/` next to the binary) |
 | `MATRIARCH_MAINTENANCE_INTERVAL_MS` | Maintenance check interval (default 1 hour, minimum 1000) |
 | `MATRIARCH_MIRROR_HOST_GIT=1` | Let the Git mirror use host git credentials (SSH keys, credential helpers) |
@@ -502,6 +666,7 @@ Business settings live in the console under **Settings** and take effect immedia
 
 - **Data**: everything the server stores is in its data directory: one SQLite file, the embedding model and the mirror working trees. To back up, stop the service and copy the directory.
 - **Personal memories** stay on the team member's machine and are never uploaded. Session transcripts are only passed to the generator AI for distillation and are not stored.
+- **Prompts**: with prompt semantic search on (the default), prompts are sent to your team's own server, discarded after the search, and never written to logs, the database or the audit log; admins can turn it off. The exception is the first 3 prompts attached to a missed-recall report; see [Prompt semantic search](#prompt-semantic-search).
 - **Network**: the server speaks plain HTTP and is meant for internal networks. For HTTPS, put a reverse proxy such as Nginx or Caddy in front of it. The client's local web UI listens on `127.0.0.1` only.
 - **Permissions**:
   - There is no self-registration.
@@ -565,9 +730,11 @@ Tech stack:
 - TypeScript and React
 - Bun, compiled to single-file executables with built-in SQLite
 - SQLite FTS5 for keyword search
-- onnxruntime with the local `Xenova/bge-small-zh-v1.5` embedding model
+- onnxruntime with the local `Xenova/bge-small-zh-v1.5` embedding model and the optional `Xenova/bge-reranker-base` reranker
 - the MCP TypeScript SDK
 
 ## License
 
 Matriarch is licensed under the [Apache License 2.0](LICENSE).
+
+If Matriarch helps you or your team, please consider giving it a ⭐ Star — it keeps us going.

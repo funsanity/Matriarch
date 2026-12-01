@@ -61,8 +61,8 @@ export function judgeSession(trace: SessionTrace, entries: RecallEntry[]): Sessi
     if (prev === undefined || at < prev) firstRecall.set(rec.memoryId, at);
   }
 
-  // 会话开始注入的收藏不针对本次操作，不计入避坑（仍用于判断是否漏召回）
-  const targeted = new Set(trace.recalls.filter((r) => r.kind !== 'session-start').map((r) => r.memoryId));
+  // 会话开始注入的收藏不针对本次操作、「可能相关」只列了标题：都不计入复用（仍用于判断是否漏召回）
+  const targeted = new Set(trace.recalls.filter((r) => r.kind !== 'session-start' && r.kind !== 'maybe').map((r) => r.memoryId));
   const avoided: Id[] = [];
   for (const id of firstRecall.keys()) {
     if (firstHit.has(id) || !targeted.has(id)) continue;

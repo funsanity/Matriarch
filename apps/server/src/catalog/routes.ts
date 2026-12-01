@@ -11,16 +11,17 @@ import { createLanguage, deleteLanguage, listLanguages, renameLanguage } from '.
 import {
   createProject, deleteProject, getProject, getProjectRoles, listProjects, restoreProject, setProjectRoles, updateProject,
 } from './projects';
+import { CATALOG_NAME_MAX, PROJECT_CODE_RE, PROJECT_NAME_MAX } from './validate';
 import { createType, deleteType, getType, listTypes, updateType } from './types';
 
 const ProjectBody = z.object({
-  code: z.string().trim().regex(/^[a-zA-Z0-9_-]{1,40}$/),
-  name: z.string().trim().min(1).max(80),
+  code: z.string().trim().regex(PROJECT_CODE_RE),
+  name: z.string().trim().min(1).max(PROJECT_NAME_MAX),
   repoUrl: z.string().max(500).optional(),
   mainBranch: z.string().max(100).optional(),
 });
 const ProjectPatch = z.object({
-  name: z.string().trim().min(1).max(80).optional(),
+  name: z.string().trim().min(1).max(PROJECT_NAME_MAX).optional(),
   repoUrl: z.string().max(500).nullable().optional(),
   mainBranch: z.string().max(100).optional(),
 });
@@ -33,12 +34,12 @@ const RolesBody = z.object({
   roles: z.array(z.object({ memberId: z.string(), role: z.enum(['maintainer', 'member', 'visitor']) })),
 });
 const TypeBody = z.object({
-  name: z.string().trim().min(1).max(40),
+  name: z.string().trim().min(1).max(CATALOG_NAME_MAX),
   threshold: z.number().int().min(0).max(100).optional(),
   approval: z.enum(['human', 'approver', 'auto']),
   expireDays: z.number().int().positive().nullable().optional(),
 });
-const LangBody = z.object({ name: z.string().trim().min(1).max(40) });
+const LangBody = z.object({ name: z.string().trim().min(1).max(CATALOG_NAME_MAX) });
 
 export function registerCatalogRoutes(app: Hono<AppEnv>): void {
   const adminProjects = [requireAuth, requirePerm('admin.projects'), guardAgentWrite] as const;

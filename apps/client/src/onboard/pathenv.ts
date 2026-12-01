@@ -48,7 +48,7 @@ export function addPosixPath(bin: string, env: Env, platform: NodeJS.Platform): 
   return posixRcFiles(env, platform).map((file) => {
     const created = !existsSync(file);
     const cur = created ? null : readFileSync(file, 'utf8');
-    const next = upsertBlock(cur, `# 由 Matriarch 员工端添加（matriarch self-uninstall 会移除）\n${blockFor(file, bin)}`, TOML_BEGIN, TOML_END);
+    const next = upsertBlock(cur, `# 由 Matriarch 客户端添加（matriarch self-uninstall 会移除）\n${blockFor(file, bin)}`, TOML_BEGIN, TOML_END);
     if (next !== cur) {
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, next);

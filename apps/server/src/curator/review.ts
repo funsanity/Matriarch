@@ -29,7 +29,7 @@ export const modelCallsFor = (count: number): number => Math.ceil(count / BATCH)
 
 /** 只用于检索相似记忆的系统身份（不读收藏、不记读取）。 */
 export const SYSTEM_READER: Member = {
-  id: 'system:curator', name: 'curator', kind: 'human', ownerId: null, isAdmin: true, disabled: false, gitEmails: [], isDefaultAgent: false, usingDefaultPassword: false,
+  id: 'system:curator', name: 'curator', kind: 'human', ownerId: null, isAdmin: true, disabled: false, gitEmails: [], isDefaultAgent: false, usingDefaultPassword: false, searchTierCap: null, searchTier: null,
 };
 
 function favoritesCount(db: Database, id: Id): number {

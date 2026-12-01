@@ -8,6 +8,7 @@ import { Favorites } from './pages/Favorites';
 import { Home } from './pages/Home';
 import { Inbox } from './pages/Inbox';
 import { MyMemories } from './pages/MyMemories';
+import { MySettings } from './pages/MySettings';
 import { Personal } from './pages/Personal';
 import { ProjectMemories } from './pages/ProjectMemories';
 import { Reads } from './pages/Reads';
@@ -56,6 +57,7 @@ function pages(t: (k: string) => string, s: LocalSession): { key: string; path: 
     { key: 'favorites', path: '/favorites', label: t('nav.favorites'), group: mine, render: () => <Favorites /> },
     { key: 'personal', path: '/personal', label: t('nav.personal'), group: mine, render: () => <Personal /> },
     { key: 'inbox', path: '/inbox', label: t('nav.inbox'), group: mine, render: () => <Inbox />, badge: s.inboxCount },
+    { key: 'settings', path: '/settings', label: t('nav.mySettings'), group: mine, render: () => <MySettings /> },
     { key: 'project', path: '/project', label: t('nav.projectMemories'), group: team, render: () => <ProjectMemories /> },
     { key: 'search', path: '/search', label: t('nav.search'), group: team, render: () => <Search /> },
     { key: 'reads', path: '/reads', label: t('nav.reads'), group: team, render: () => <Reads /> },
@@ -171,7 +173,7 @@ function Loader({ client }: { client: LocalClient }) {
   );
 }
 
-/** 员工端本地网页根组件。 */
+/** 客户端本地网页根组件。 */
 export function App({ client, lang }: { client: LocalClient; lang?: Lang }) {
   return (
     <I18nProvider lang={lang}>

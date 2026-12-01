@@ -20,6 +20,7 @@ import { registerApproveRoutes } from './pipeline/approve-routes';
 import { registerCaptureRoutes } from './pipeline/capture-routes';
 import { registerCiRoutes } from './pipeline/ci-routes';
 import { registerDraftRoutes } from './pipeline/drafts-routes';
+import { registerTransferRoutes } from './transfer/routes';
 import { registerSyncRoutes, wireMemoryNotifications } from './notify/sync-routes';
 import { drainQueue } from './pipeline/queue';
 import { registerShareRoutes } from './pipeline/share-routes';
@@ -27,6 +28,8 @@ import { onAiResumed } from './settings/ai-guard';
 import { registerModelRoutes } from './models/routes';
 import { registerReadRoutes } from './reads/routes';
 import type { Embedder } from './search/embed';
+import type { RerankerHolder } from './search/rerank';
+import { registerPromptRecallRoutes } from './search/prompt-route';
 import { registerSearchRoutes } from './search/routes';
 import { wireVectorIndex } from './search/vectors';
 import { registerSettingsRoutes } from './settings/routes';
@@ -43,11 +46,13 @@ export interface AppDeps {
   random?: () => number;
   /** 本地向量模型（混合检索）；未提供或加载失败时检索为纯关键词。可在启动后异步赋值。 */
   embedder?: Embedder | null;
+  /** 可选重排模型（后台开关 retrieval.rerank 开启时才懒加载）。 */
+  reranker?: RerankerHolder;
   /** 三期：记忆 Git 镜像根目录（`<数据目录>/mirrors`）；未提供时只入队不执行。 */
   mirrorDir?: string;
   /** 镜像推送使用主机 HOME 与全局 git 配置（凭据助手）；默认隔离。 */
   mirrorUseHostGit?: boolean;
-  /** 员工端程序目录（/downloads 与 /api/v1/install-info）；未提供时按 MATRIARCH_CLIENTS_DIR 或可执行文件旁的 clients/ 解析，null 表示没有。 */
+  /** 客户端程序目录（/downloads 与 /api/v1/install-info）；未提供时按 MATRIARCH_CLIENTS_DIR 或可执行文件旁的 clients/ 解析，null 表示没有。 */
   clientsDir?: string | null;
 }
 
@@ -94,6 +99,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   registerMemoryRoutes(app);
   registerAuditRoutes(app);
   registerSearchRoutes(app);
+  registerPromptRecallRoutes(app);
   registerSettingsRoutes(app);
   registerModelRoutes(app);
   registerDraftRoutes(app);
@@ -108,6 +114,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   registerReadRoutes(app);
   registerStatsRoutes(app);
   registerSyncRoutes(app);
+  registerTransferRoutes(app);
   wireMemoryNotifications(deps.db, deps.now);
   wireSpotChecks(deps.db, () => (deps.random ?? Math.random)());
   wireVectorIndex(deps.db, () => deps.embedder);

@@ -120,6 +120,12 @@ export function Members() {
               <span className="mx-inline-form"><input className="mx-input" value={editing.emails} onChange={(e) => setEditing({ id: m.id, emails: e.target.value })} aria-label={t('mb.gitEmails')} />
                 <button type="button" className="mx-btn mx-btn-sm mx-btn-primary" onClick={() => { patch(m.id, { gitEmails: editing.emails.split(/[,\s]+/).filter(Boolean) }); setEditing(null); }}>{t('common.save')}</button></span>
             ) : <span className="mx-emails">{m.gitEmails.map((e) => <code key={e}>{e}</code>)}<button type="button" className="mx-btn mx-btn-ghost mx-btn-sm" onClick={() => setEditing({ id: m.id, emails: m.gitEmails.join(', ') })}>{t('common.edit')}</button></span> },
+            { key: 'tierCap', header: t('tier.capLabel'), render: (m) => m.disabled ? <span className="mx-muted">—</span> : (
+              <select className="mx-select mx-select-sm" aria-label={`${m.name} ${t('tier.capLabel')}`} value={m.searchTierCap ?? ''} onChange={(e) => patch(m.id, { searchTierCap: e.target.value === '' ? null : e.target.value })}>
+                <option value="">{m.kind === 'agent' && m.ownerId ? t('tier.follow') : t('tier.default')}</option>
+                {(['off', 'split', 'agent'] as const).map((x) => <option key={x} value={x}>{t(`tier.${x}`)}</option>)}
+              </select>
+            ) },
             { key: 'status', header: t('mb.status'), render: (m) => <Badge tone={m.disabled ? 'danger' : 'success'}>{m.disabled ? t('mb.disabled') : t('mb.enabled')}</Badge> },
             { key: 'actions', header: '', align: 'right', render: (m) => (
               <div className="mx-row-actions">

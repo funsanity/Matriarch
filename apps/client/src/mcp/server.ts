@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import type { SearchTier } from '@matriarch/shared/types';
 import { resolveBinding, type Binding } from '../config/binding';
 import { startBackgroundSync } from '../local/realtime';
 import { syncOnce } from '../local/sync';
@@ -26,7 +27,15 @@ export async function createMcpServer(binding: Binding, opts: SessionOptions = {
   }
   const session = new McpSession(binding, opts);
   const server = new McpServer({ name: 'matriarch', version: MCP_VERSION });
-  registerMemberTools(server, session);
+  let tier: SearchTier = opts.tier ?? 'off';
+  if (!opts.tier) {
+    try {
+      tier = session.index().tier;
+    } catch {
+      // 没有索引：低档
+    }
+  }
+  registerMemberTools(server, session, { tier });
   try {
     const me = await session.api.get<MeResponse>('/me');
     const role = me.roles.find((r) => r.code === binding.project)?.role ?? null;

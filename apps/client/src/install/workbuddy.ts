@@ -21,7 +21,7 @@ export const WORKBUDDY_HOOKS: [event: string, matcher?: string][] = [
 const MCP = '.workbuddy/mcp.json';
 const SETTINGS = '.codebuddy/settings.json';
 const RULES = '.codebuddy/rules/matriarch.md';
-const FRONTMATTER = '---\nalwaysApply: true\ndescription: Matriarch 团队记忆：开始任务前检索、用后反馈、踩坑后记录\n---\n\n';
+const FRONTMATTER = '---\nalwaysApply: true\ndescription: Matriarch 团队记忆：开始任务前检索、用后反馈、解决问题后记录\n---\n\n';
 const isOurs = ourHookEntry('workbuddy');
 
 export function installWorkbuddy(repoRoot: string): string[] {

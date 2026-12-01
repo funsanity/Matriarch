@@ -8,6 +8,7 @@ import { assertCan, requireAuth, requirePerm } from '../auth/middleware';
 import { getProject, publicProjectId } from '../catalog/projects';
 import { httpError } from '../http/errors';
 import { onMemoryChanged, type MemoryChange } from '../memories/store';
+import { tierInfo } from '../search/tiers';
 import { exportRecallIndex } from '../search/recall-index';
 import { getSettings } from '../settings/store';
 import { ConfigPatch, getNotificationConfig, patchNotificationConfig } from './config';
@@ -67,6 +68,7 @@ export function registerSyncRoutes(app: Hono<AppEnv>): void {
       aiPaused: settings.aiPaused,
       budget: settings.recall,
       realtime: settings.realtime,
+      retrieval: { promptSemantic: settings.retrieval.promptSemantic, tier: tierInfo(db, me, settings).effective },
     });
   });
 

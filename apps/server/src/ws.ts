@@ -11,7 +11,7 @@ import { getSettings } from './settings/store';
 
 /**
  * 可选的 WebSocket 实时提示（三期，设置 realtime = 'websocket' 时开放）。
- * 只推"有新通知 / 有新同步"两种提示 `{ type }`，从不推内容；员工端收到后照常走 HTTP /sync 拉取。
+ * 只推"有新通知 / 有新同步"两种提示 `{ type }`，从不推内容；客户端收到后照常走 HTTP /sync 拉取。
  * 认证：`Sec-WebSocket-Protocol: matriarch, matriarch.<令牌>`（服务端选定 `matriarch`，不回显令牌），
  * 或无子协议连接后首条消息 `{ type: 'auth', token, project? }`（5 秒内未认证即关闭）。无效 → 拒绝升级 / 关闭 4401。
  */
@@ -44,7 +44,7 @@ export const projectTopic = (id: Id) => `project:${id}`;
 
 /**
  * 发提示：没有订阅者时什么也不做；同一轮事件循环里的重复提示合并为一次，并推迟到当前同步代码（含事务）结束后发出，
- * 保证员工端随后拉取时数据已提交。发出前重新校验每个连接的令牌，失效的关闭（4401）。
+ * 保证客户端随后拉取时数据已提交。发出前重新校验每个连接的令牌，失效的关闭（4401）。
  */
 export function publishHint(db: Database, topic: string, type: HintType): void {
   const hub = hubs.get(db);

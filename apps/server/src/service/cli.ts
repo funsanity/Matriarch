@@ -20,7 +20,7 @@ export const USAGE = `用法：matriarch-server [命令] [选项]
                                    Linux ~/.local/share/matriarch，Windows %LOCALAPPDATA%\\Matriarch\\server，
                                    --system 时 /opt/matriarch 或 %ProgramData%\\Matriarch）
       --port <端口>                服务端口（默认 8741，被占用时建议下一个空闲端口）
-      --public-url <地址>          员工访问地址（默认 http://<本机局域网 IP>:<端口>）
+      --public-url <地址>          成员访问地址（默认 http://<本机局域网 IP>:<端口>）
       --data <目录>                数据目录（默认 <安装目录>/data）
       --autostart | --no-autostart 开机自动启动（默认开启；之后可用 autostart on|off 修改）
       --system                     安装为系统级服务（需 sudo / 管理员；开机即启动，不必登录）

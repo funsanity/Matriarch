@@ -1,5 +1,5 @@
 import { monotonicFactory } from 'ulid';
-import type { Id, RecallKind } from '@matriarch/shared/types';
+import type { Id, RecallKind, SearchTier } from '@matriarch/shared/types';
 import { Api, ApiError, ApiUnavailable } from '../api/client';
 import type { Binding } from '../config/binding';
 import { enqueue } from '../local/queue';
@@ -11,6 +11,8 @@ export interface SessionOptions {
   sessionKey?: string;
   tool?: string;
   timeoutMs?: number;
+  /** 测试用：覆盖会话开始时的检索档位 */
+  tier?: SearchTier;
 }
 
 /** 一个 MCP 进程 = 一个会话：会话标识、全文读取额度、读取记录。 */

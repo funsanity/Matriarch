@@ -2,11 +2,11 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { resolve } from 'node:path';
 import { homePath } from '../config/home';
 
-// 员工端本机状态（都在 matriarchHome() 下）：暂停标记、已接入仓库登记、PATH 改动记录。
+// 客户端本机状态（都在 matriarchHome() 下）：暂停标记、已接入仓库登记、PATH 改动记录。
 // 本文件只依赖 fs，hook 进程可以低成本引用。
 
 /**
- * matriarch pause 的范围（员工端的"停止"）：自动与 Agent 发起的路径全部停下——
+ * matriarch pause 的范围（客户端的"停止"）：自动与 Agent 发起的路径全部停下——
  * hook 立即退出 0（不注入、不记录会话、不上报），MCP 的 search_memory / list_favorites / get_memory / capture_memory 返回本说明。
  * 人类在终端显式运行的命令（capture、import、sync…）照常工作；仓库配置与档案不变。
  */

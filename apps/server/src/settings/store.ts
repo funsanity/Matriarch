@@ -1,11 +1,12 @@
 import type { Database } from 'bun:sqlite';
 import { z } from 'zod';
-import type { AiRole, Id } from '@matriarch/shared/types';
+import type { AiRole, Id, SearchTier } from '@matriarch/shared/types';
 import { audit, type Actor } from '../audit/log';
 
 export interface Settings {
   executionMode: 'confirm' | 'direct';
-  recall: { perInjectMax: number; perSessionMax: number; getMemoryPerSession: number; bodyMaxChars: number };
+  recall: { perInjectMax: number; perSessionMax: number; getMemoryPerSession: number; bodyMaxChars: number; maybeMax: number };
+  retrieval: { promptSemantic: boolean; rerank: boolean; defaultTierCap: SearchTier };
   ciFallback: Record<Id, { enabled: boolean; dailyLimit: number }>;
   captureDailyLimit: number;
   readLogRetentionDays: number;
@@ -34,7 +35,7 @@ export interface Settings {
   /** 抽查护栏自动暂停的 AI 角色；只能经 /ai/roles/:role/unpause 由人类恢复 */
   aiRolePaused: Record<AiRole, boolean>;
   brief: { enabled: boolean; weekday: number; hour: number };
-  /** 三期：通知提示方式（WebSocket 断开时员工端自动回到轮询） */
+  /** 三期：通知提示方式（WebSocket 断开时客户端自动回到轮询） */
   realtime: 'poll' | 'websocket';
   /** 三期：检查规则误报 ≥ fpMin 且误报率 > fpRate 时健康分证据项扣分 */
   rules: { fpMin: number; fpRate: number };
@@ -44,7 +45,8 @@ export type SpotAction = 'review-pass' | 'auto-activate' | 'update' | 'expire' |
 
 export const DEFAULT_SETTINGS: Settings = {
   executionMode: 'confirm',
-  recall: { perInjectMax: 3, perSessionMax: 12, getMemoryPerSession: 8, bodyMaxChars: 4000 },
+  recall: { perInjectMax: 3, perSessionMax: 12, getMemoryPerSession: 8, bodyMaxChars: 4000, maybeMax: 3 },
+  retrieval: { promptSemantic: true, rerank: false, defaultTierCap: 'off' },
   ciFallback: {},
   captureDailyLimit: 20,
   readLogRetentionDays: 90,
@@ -84,12 +86,13 @@ const score = z.number().int().min(0).max(100);
 export const SettingsPatch = z
   .object({
     executionMode: z.enum(['confirm', 'direct']),
-    recall: z.object({ perInjectMax: pos.max(20), perSessionMax: pos.max(100), getMemoryPerSession: pos.max(100), bodyMaxChars: pos.max(50000) }).partial().strict(),
+    recall: z.object({ perInjectMax: pos.max(20), perSessionMax: pos.max(100), getMemoryPerSession: pos.max(100), bodyMaxChars: pos.max(50000), maybeMax: z.number().int().min(0).max(5) }).partial().strict(),
+    retrieval: z.object({ promptSemantic: z.boolean(), rerank: z.boolean(), defaultTierCap: z.enum(['off', 'split', 'agent']) }).partial().strict(),
     ciFallback: z.record(z.object({ enabled: z.boolean(), dailyLimit: z.number().int().min(0) })),
     captureDailyLimit: z.number().int().min(0),
     readLogRetentionDays: pos,
     recycleRetentionDays: z.number().int().min(0).max(3650),
-    pollSeconds: pos.max(3600),
+    pollSeconds: pos.min(5).max(3600),
     aiLimits: z.object({ perRun: pos, perDay: pos }).partial().strict(),
     health: z
       .object({

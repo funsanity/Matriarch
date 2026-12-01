@@ -3,7 +3,7 @@ import { basename, dirname, join } from 'node:path';
 import { repoRelative } from './portable';
 import type { RecallEntry } from './types';
 
-const KEY_LINE = /error|exception|failed|cannot|undefined|not found|错误|失败|异常/i;
+export const KEY_LINE = /error|exception|failed|cannot|undefined|not found|错误|失败|异常/i;
 
 /** 规范化报错文本，使不同机器、路径、行号下的同一错误可比较。 */
 export function normalizeError(text: string): string {

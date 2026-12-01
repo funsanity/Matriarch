@@ -39,8 +39,8 @@ export function isMarkedFalsePositive(db: Database, memoryId: Id, file: string, 
 export interface RecurLocation { file: string; line: number; excerpt: string; hitId: Id; reportedBy: Id; at: string }
 
 /**
- * 员工端上报的坑复发（规则命中）：
- * - 记忆没有规则（员工端索引过时）→ no-rule，不记录；
+ * 客户端上报的问题复现（规则命中）：
+ * - 记忆没有规则（客户端索引过时）→ no-rule，不记录；
  * - 同一处已被人类确认为误报 → false-positive，不再记录（Agent 的误报建议不抑制）；
  * - 否则记录命中。每条记忆同时只有一个打开的 pit-recurred 事件（dedupeKey `pit-recurred:<记忆 id>`）：
  *   没有 → 新建事件（触发复审、通知作者与维护者）；已有且这处已在事件里 → duplicate；

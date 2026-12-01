@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import type { Id, Member } from '@matriarch/shared/types';
+import { favoriteOwners, isPushing } from './favorites';
 
 /** 记忆及其合并来源（递归）的 ID 集合。 */
 export function lineageIds(db: Database, memoryId: Id): Id[] {
@@ -25,9 +26,15 @@ export function feedbackCounts(db: Database, memoryId: Id): { useful: number; wr
   return { useful: get('useful'), wrong: get('wrong'), useless: get('useless') };
 }
 
-/** 成员的有效收藏：自己的收藏；Agent 还包括负责人的收藏。 */
-export function favoriteIdsFor(db: Database, member: Member): Set<Id> {
-  const owners = member.kind === 'agent' && member.ownerId ? [member.id, member.ownerId] : [member.id];
-  const rows = db.query(`select memory_id from favorites where member_id in (${owners.map(() => '?').join(',')})`).all(...owners) as any[];
-  return new Set(rows.map((r) => r.memory_id));
+/** 成员的有效收藏（自己 + 关联方的行）：all = 全部收藏；pushing = 其中推送中的（任一行长期或未过期）。 */
+export function favoriteIdsFor(db: Database, member: Member, now: Date = new Date()): { all: Set<Id>; pushing: Set<Id> } {
+  const owners = favoriteOwners(db, member);
+  const rows = db.query(`select memory_id, push_until from favorites where member_id in (${owners.map(() => '?').join(',')})`).all(...owners) as any[];
+  const all = new Set<Id>();
+  const pushing = new Set<Id>();
+  for (const r of rows) {
+    all.add(r.memory_id);
+    if (isPushing(r.push_until ?? null, now)) pushing.add(r.memory_id);
+  }
+  return { all, pushing };
 }

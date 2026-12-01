@@ -18,6 +18,7 @@ import { getSettings } from '../settings/store';
 import { favoriteIdsFor, feedbackCounts } from '../social/counts';
 import { likeStats } from '../social/likes';
 import { validateRule } from '../rules/validate';
+import { EvidenceSchema, SUMMARY_MAX, TITLE_MAX } from './validate';
 import { getMemory, getSnapshot, listMemories, purgeRecycled, setStatus, threadMembers, updateMemory } from './store';
 
 const Body = z.object({
@@ -29,12 +30,12 @@ const PatchBody = z.object({
     typeId: z.string().optional(),
     languageIds: z.array(z.string()).optional(),
     tags: z.array(z.string()).optional(),
-    title: z.string().trim().min(1).max(200).optional(),
-    summary: z.string().trim().min(1).max(500).optional(),
+    title: z.string().trim().min(1).max(TITLE_MAX).optional(),
+    summary: z.string().trim().min(1).max(SUMMARY_MAX).optional(),
     body: Body.optional(),
     triggers: z.object({ files: z.array(z.string()), errorSignatures: z.array(z.string()), keywords: z.array(z.string()) }).optional(),
     appliesTo: z.array(z.object({ pkg: z.string(), range: z.string() })).optional(),
-    evidence: z.array(z.object({ path: z.string(), lines: z.string().optional(), commit: z.string().optional(), blobSha: z.string().optional() })).optional(),
+    evidence: EvidenceSchema.optional(),
     expiresAt: z.string().nullable().optional(),
     // 三期：检查规则（null 去掉；改写须通过 validateRule）
     checkRule: z.unknown().optional(),
@@ -119,7 +120,7 @@ export function registerMemoryRoutes(app: Hono<AppEnv>): void {
       threadLikes: threadLikers.size,
       likes: likeStats(db, m.id),
       feedback: feedbackCounts(db, m.id),
-      favorite: favoriteIdsFor(db, c.get('member')).has(m.id),
+      favorite: favoriteIdsFor(db, c.get('member')).all.has(m.id),
       curatorVerdict: curatorVerdictOf(db, m.id),
     });
   });

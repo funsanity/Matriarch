@@ -16,6 +16,7 @@ import { recordFeedback } from './feedback';
 import { like, likeStats, unlike } from './likes';
 import { ranking } from './ranking';
 
+const FavoriteBody = z.object({ days: z.number().int().min(1).max(365).nullable().optional() });
 const FeedbackBody = z.object({ value: z.enum(['useful', 'useless', 'wrong']), reason: z.string().max(2000).optional() });
 const RankingQuery = z.object({
   scope: z.enum(['project', 'public', 'all']).default('project'),
@@ -45,9 +46,11 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
     return c.json({ likes: likeStats(db, m.id) });
   });
 
-  app.post('/api/v1/memories/:id/favorite', requireAuth, guardAgentWrite, (c) => {
+  app.post('/api/v1/memories/:id/favorite', requireAuth, guardAgentWrite, async (c) => {
     const { db, now } = c.get('deps');
-    favorite(db, c.get('member'), memoryFor(c, 'memory.favorite').id, now());
+    const raw = await c.req.json().catch(() => ({})); // 旧客户端：无 body 或 {} → 默认 7 天
+    const { days } = FavoriteBody.parse(raw ?? {});
+    favorite(db, c.get('member'), memoryFor(c, 'memory.favorite').id, now(), days);
     return c.json({ favorite: true });
   });
   app.delete('/api/v1/memories/:id/favorite', requireAuth, guardAgentWrite, (c) => {
@@ -56,12 +59,12 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
   });
 
   app.get('/api/v1/favorites', requireAuth, (c) => {
-    const { db } = c.get('deps');
+    const { db, now } = c.get('deps');
     const project = c.req.query('project');
     if (!project || !getProject(db, project)) httpError(422, 'VALIDATION', 'project 无效');
     assertCan(c, c.get('member'), 'memory.read', project);
     const limit = Math.min(Math.max(Number(c.req.query('limit') ?? 10) || 10, 1), 100);
-    return c.json({ entries: favoritesFor(db, c.get('member'), project, limit) });
+    return c.json({ entries: favoritesFor(db, c.get('member'), project, limit, { pushingOnly: c.req.query('pushing') === '1', now: now() }) });
   });
 
   app.post('/api/v1/memories/:id/feedback', requireAuth, guardAgentWrite, async (c) => {
@@ -74,7 +77,7 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
     return c.json({ recorded });
   });
 
-  // 三期：检查规则命中（坑复发）与误报
+  // 三期：检查规则命中（问题复现）与误报
   app.get('/api/v1/memories/:id/rule-hits', requireAuth, (c) => {
     const { db } = c.get('deps');
     const m = getMemory(db, c.req.param('id'));

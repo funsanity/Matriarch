@@ -4,7 +4,7 @@ import { RecallIndex } from './recall-index';
 import { syncOnce } from './sync';
 
 /**
- * 可选的 WebSocket 实时提示（三期）。服务端设置 realtime = 'websocket' 时，员工端在后台保持一条连接，
+ * 可选的 WebSocket 实时提示（三期）。服务端设置 realtime = 'websocket' 时，客户端在后台保持一条连接，
  * 收到 `{ type: 'notification' | 'sync' }` 提示立即走 HTTP 同步；连接断开（令牌失效、服务端重启、网络中断）时
  * 回到 pollSeconds（默认 30 秒）轮询，并按 1s…60s 指数退避重连。提示不带内容，通知不会因此丢失：
  * 每次连上先补拉一次，连着时也有低频兜底轮询；同步按游标增量拉取，通知按 id 去重。
@@ -243,7 +243,7 @@ export interface BackgroundSyncOptions extends Partial<Pick<SyncControllerOption
   maxBackoffMs?: number;
 }
 
-/** 员工端后台同步（MCP 进程）：按服务端设置在轮询与 WebSocket 提示之间切换。 */
+/** 客户端后台同步（MCP 进程）：按服务端设置在轮询与 WebSocket 提示之间切换。 */
 export function startBackgroundSync(binding: Binding, opts: BackgroundSyncOptions = {}): SyncController {
   const index = () => {
     try {

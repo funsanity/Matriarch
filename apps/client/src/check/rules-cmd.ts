@@ -43,7 +43,7 @@ async function fetchConfirmed(b: Binding, timeoutMs: number): Promise<(Spot & { 
  * 在仓库里跑检查规则（交互默认预算 2 秒，--ci 默认 120 秒，--budget 指定）。--rules 读取导出的规则文件，不需要登录（CI 离线可用），
  * 规则文件里带的人类确认误报位置会被跳过；否则用本地召回索引里的规则与服务端已确认的误报，命中上报 pit-recurred。
  * --ci 退出码：0 扫完且没有命中；1 有命中；2 用法 / 规则文件错误；3 没扫完（超出预算）且没有命中。
- * 没扫完时绝不说"未发现已知的坑"。输出每行 `文件:行 规则信息（记忆 id）`。
+ * 没扫完时绝不说"未发现已知问题"。输出每行 `文件:行 规则信息（记忆 id）`。
  */
 export async function checkCommand(args: string[], io: CliIo): Promise<number> {
   const { o, pos } = parse(args, { ci: { type: 'boolean' }, rules: { type: 'string' }, budget: { type: 'string' } });
@@ -97,11 +97,11 @@ export async function checkCommand(args: string[], io: CliIo): Promise<number> {
     io.out(`${h.file}:${h.line} ${h.message}（记忆 ${h.memoryId}）${suggested ? '（Agent 认为误报，待人确认）' : ''}`);
   }
   if (!r.complete) {
-    io.err(`检查未完成：超出时间预算（${budgetMs} ms），部分文件未检查，结果不能说明没有已知的坑。可用 --budget <毫秒> 加大预算。`);
+    io.err(`检查未完成：超出时间预算（${budgetMs} ms），部分文件未检查，结果不能说明没有已知问题。可用 --budget <毫秒> 加大预算。`);
     logRule(`matriarch check 未完成（预算 ${budgetMs} ms），结果不完整`);
   }
   if (hits.length === 0) {
-    if (r.complete) io.out('未发现已知的坑。');
+    if (r.complete) io.out('未发现已知问题。');
   } else if (!o.ci) io.out(`共 ${hits.length} 处命中。确属误报可在本地网页（matriarch ui）的"规则命中"里标记（人类标记即确认）。`);
   if (binding && !fromFile && hits.length) {
     reportHits(binding, hits);

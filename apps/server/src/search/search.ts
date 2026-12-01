@@ -15,21 +15,27 @@ export interface SearchQuery {
   languageIds?: Id[];
   limit?: number;
 }
-export interface SearchHit { entry: RecallEntry; score: number; reason: string; favorite: boolean }
+export interface SearchHit { entry: RecallEntry; score: number; reason: string; favorite: boolean; pushing: boolean; similarity?: number }
 
-const FAVORITE_FACTOR = 1.3;
+export const FAVORITE_FACTOR = 1.3;
+/** 本项目条目相对公共库的小幅加权。 */
+export const PROJECT_FACTOR = 1.1;
 
 function terms(text: string): string[] {
   return text.split(/\s+/).map((t) => t.replace(/["*()^:]/g, '').trim()).filter((t) => t.length > 0);
 }
 
-/** 返回 memoryId → 相关度（0–1]。≥3 字符的词走 FTS5 trigram，较短的词走 LIKE。 */
+/** 每次查询参与匹配的词数上限（去重后取前 N 个）：长提示词里的大量短词每个都是一次全表 LIKE 扫描。 */
+export const MAX_LONG_TERMS = 32;
+export const MAX_SHORT_TERMS = 16;
+
+/** 返回 memoryId → 相关度（0–1]。≥3 字符的词走 FTS5 trigram（前 MAX_LONG_TERMS 个），较短的词走 LIKE（前 MAX_SHORT_TERMS 个）。 */
 function relevance(db: Database, projectIds: Id[], text: string): Map<Id, number> {
   const rel = new Map<Id, number>();
-  const ts = terms(text);
+  const ts = [...new Set(terms(text))];
   const inProjects = `m.project_id in (${projectIds.map(() => '?').join(',')}) and m.status = 'active'`;
-  const longTerms = ts.filter((t) => [...t].length >= 3);
-  const shortTerms = ts.filter((t) => [...t].length < 3);
+  const longTerms = ts.filter((t) => [...t].length >= 3).slice(0, MAX_LONG_TERMS);
+  const shortTerms = ts.filter((t) => [...t].length < 3).slice(0, MAX_SHORT_TERMS);
 
   if (longTerms.length > 0) {
     const q = longTerms.map((t) => `"${t}"`).join(' OR ');
@@ -64,7 +70,7 @@ function scopeOf(db: Database, q: SearchQuery): Id[] {
 }
 
 /** 对候选打分（相关度 × 质量 × 收藏 × 层次），应用类型 / 语言过滤，排序截断。 */
-function rank(db: Database, q: SearchQuery, scored: Map<Id, { rel: number; reason: (m: Memory) => string }>): SearchHit[] {
+export function rank(db: Database, q: SearchQuery, scored: Map<Id, { rel: number; reason: (m: Memory) => string; similarity?: number }>): SearchHit[] {
   if (scored.size === 0) return [];
   const favs = favoriteIdsFor(db, q.member);
   const ids = [...scored.keys()];
@@ -75,10 +81,11 @@ function rank(db: Database, q: SearchQuery, scored: Map<Id, { rel: number; reaso
     if (q.typeIds?.length && !q.typeIds.includes(m.typeId)) continue;
     if (q.languageIds?.length && !m.languageIds.some((l) => q.languageIds!.includes(l))) continue;
     const entry = toRecallEntry(db, m, row.avoided_total ?? 0);
-    const favorite = favs.has(m.id);
+    const favorite = favs.all.has(m.id);
+    const pushing = favs.pushing.has(m.id);
     const s = scored.get(m.id)!;
-    const score = s.rel * (1 + entry.quality) * (favorite ? FAVORITE_FACTOR : 1) * layerFactor(db, m);
-    hits.push({ entry, score, favorite, reason: s.reason(m) });
+    const score = s.rel * (1 + entry.quality) * (pushing ? FAVORITE_FACTOR : 1) * (m.projectId === q.projectId ? PROJECT_FACTOR : 1) * layerFactor(db, m);
+    hits.push({ entry, score, favorite, pushing, reason: s.reason(m), ...(s.similarity !== undefined ? { similarity: s.similarity } : {}) });
   }
   hits.sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id));
   return hits.slice(0, q.limit ?? 10);
@@ -109,14 +116,26 @@ export interface HybridResult { hits: SearchHit[]; mode: SearchMode }
  * 没有 embedder、查询向量失败或维度不符、可见范围内没有当前模型的向量时，退回纯关键词（mode = keyword），永不报错。
  */
 export async function hybridSearch(db: Database, q: SearchQuery, embedder: Embedder | null | undefined): Promise<HybridResult> {
+  if (!embedder || terms(q.text).length === 0) return { hits: search(db, q), mode: 'keyword' };
+  let qv: Float32Array;
+  try {
+    [qv] = (await embedder.embed([q.text], 'query')) as [Float32Array];
+    if (!qv || qv.length !== embedder.dim) throw new Error(`查询向量维度 ${qv?.length} 与模型声明 ${embedder.dim} 不符`);
+  } catch (err) {
+    console.warn(`[embed] 向量检索失败，退回关键词：${(err as Error)?.message ?? err}`);
+    return { hits: search(db, q), mode: 'keyword' };
+  }
+  return hybridWithVector(db, q, qv, embedder);
+}
+
+/** 单查询混合检索，查询向量由调用方预先（批量）算好；qv 为 null 时退回纯关键词。 */
+export function hybridWithVector(db: Database, q: SearchQuery, qv: ArrayLike<number> | null, embedder: Embedder | null | undefined): HybridResult {
   const keyword = (): HybridResult => ({ hits: search(db, q), mode: 'keyword' });
-  if (!embedder || terms(q.text).length === 0) return keyword();
+  if (!embedder || !qv || terms(q.text).length === 0) return keyword();
   const projectIds = scopeOf(db, q);
   let vec: { ranked: { id: Id; similarity: number }[]; count: number };
   try {
-    const [qv] = await embedder.embed([q.text], 'query');
-    if (!qv || qv.length !== embedder.dim) throw new Error(`查询向量维度 ${qv?.length} 与模型声明 ${embedder.dim} 不符`);
-    vec = vectorSearch(db, embedder, projectIds, qv, SIDE_LIMIT);
+    vec = vectorSearch(db, embedder, projectIds, qv as Float32Array, SIDE_LIMIT);
   } catch (err) {
     console.warn(`[embed] 向量检索失败，退回关键词：${(err as Error)?.message ?? err}`);
     return keyword();
@@ -128,10 +147,11 @@ export async function hybridSearch(db: Database, q: SearchQuery, embedder: Embed
   const similarity = new Map(vec.ranked.map((r) => [r.id, r.similarity]));
   const kwSet = new Set(kwList);
   const maxFused = 2 / (RRF_K + 1); // 两路都排第一时的融合分，用于归一到 (0, 1]
-  const scored = new Map<Id, { rel: number; reason: (m: Memory) => string }>();
+  const scored = new Map<Id, { rel: number; reason: (m: Memory) => string; similarity?: number }>();
   for (const [id, f] of rrfFuse([kwList, vec.ranked.map((r) => r.id)])) {
     scored.set(id, {
       rel: f / maxFused,
+      similarity: similarity.get(id),
       reason: (m) => {
         const parts: string[] = [];
         if (kwSet.has(id)) parts.push(reasonFor(q.text, m.title, m.summary, m.triggers.keywords));

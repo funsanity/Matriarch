@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 
 /** 设计 §14.6 入口规则原文。 */
 export const RULE_TEXT =
-  '开始任务前，先用 `list_favorites` 看收藏，再用 `search_memory` 查相关记忆；只对相关条目调用 `get_memory`；用过的记忆用 `feedback_memory` 反馈；踩坑并解决、且已验证后，用 `capture_memory` 记录（附试错过程、报错原文与验证结果）。';
+  '开始任务前，先用 `list_favorites` 看收藏，再用 `search_memory` 查相关记忆；只对相关条目调用 `get_memory`；用过的记忆用 `feedback_memory` 反馈；遇到问题并解决、且已验证后，用 `capture_memory` 记录（附试错过程、报错原文与验证结果）。';
 
 export const BLOCK_BEGIN = '<!-- matriarch:begin -->';
 export const BLOCK_END = '<!-- matriarch:end -->';

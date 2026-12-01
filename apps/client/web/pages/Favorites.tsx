@@ -10,11 +10,12 @@ export function Favorites() {
   const s = useLocal();
   const t = useT();
   const { query, navigate } = useRoute();
-  const [list, setList] = useState<RecallEntry[] | null>(null);
+  /** 新服务端带 pushUntil / pushing（列表显示推送状态徽标）；旧服务端没有，只显示收藏星标。 */
+  const [list, setList] = useState<(RecallEntry & { pushUntil?: string | null; pushing?: boolean })[] | null>(null);
   const [reload, setReload] = useState(0);
   useEffect(() => {
     if (!s.projectId) { setList([]); return; }
-    s.client.server.get<{ entries: RecallEntry[] }>(`/favorites${qs({ project: s.projectId, limit: 100 })}`).then((r) => setList(r.entries)).catch((e) => { s.notify(errorText(e), 'danger'); setList([]); });
+    s.client.server.get<{ entries: (RecallEntry & { pushUntil?: string | null; pushing?: boolean })[] }>(`/favorites${qs({ project: s.projectId, limit: 100 })}`).then((r) => setList(r.entries)).catch((e) => { s.notify(errorText(e), 'danger'); setList([]); });
   }, [reload]);
   return (
     <>

@@ -29,6 +29,11 @@ export function getTypeByName(db: Database, name: string): MemoryType | null {
   return r ? typeFromRow(r) : null;
 }
 
+/** 按类型的到期天数算新条目的到期时间（无到期天数 → null）。流水线入库与 xlsx 导入共用。 */
+export function expiresAtFor(type: MemoryType | null, now: Date): string | null {
+  return type?.expireDays ? new Date(now.getTime() + type.expireDays * 86400_000).toISOString() : null;
+}
+
 export interface TypeInput { name: string; threshold?: number; approval: ApprovalMode; expireDays?: number | null }
 
 export function createType(db: Database, input: TypeInput): MemoryType {

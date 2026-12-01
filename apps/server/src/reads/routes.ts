@@ -65,7 +65,7 @@ export function registerReadRoutes(app: Hono<AppEnv>): void {
     return c.json({ reads, titles: titlesFor(db, reads.flatMap((r) => r.memoryIds)) });
   });
 
-  /** 某条记忆被谁读过（含召回理由）与避坑次数；无项目读取记录权限时只含本人与本人 Agent 的。 */
+  /** 某条记忆被谁读过（含召回理由）与复用次数；无项目读取记录权限时只含本人与本人 Agent 的。 */
   app.get('/api/v1/memories/:id/reads', requireAuth, (c) => {
     const { db } = c.get('deps');
     const me = c.get('member');

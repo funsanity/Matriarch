@@ -76,7 +76,7 @@ export function triggerReason(type: string, payload: any): string | null {
     const what = p.reason === 'upgrade' ? '依赖升级后版本不符' : '依赖版本不符';
     return p.pkg ? `${what}：${p.pkg} ${p.from ?? '?'} → ${p.to ?? p.installed ?? '?'}（记忆适用 ${p.range ?? '?'}）` : what;
   }
-  if (type === 'pit-recurred') return `坑复发：${payload?.file ?? '?'}:${payload?.line ?? '?'}`;
+  if (type === 'pit-recurred') return `问题复现：${payload?.file ?? '?'}:${payload?.line ?? '?'}`;
   return null;
 }
 
