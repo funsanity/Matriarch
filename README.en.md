@@ -19,7 +19,7 @@ Matriarch supplies the shared team context. An elephant herd is led by its matri
 - The next day, **the moment your agent is about to edit that file, or hits the same error**, the memory appears in front of it.
 - This reuse is counted on the value dashboard under "Times reused", and the system keeps curating the memory store so it **gets smaller, not bigger**.
 
-Everything runs on your own network: one server with an admin console, and one client per team member. All data lives in a single SQLite file, so a backup is a copy. From a personal knowledge base to a shared memory store for a 500-person team, it is the same system: Matriarch is designed for teams of 1–500 people, and works for a single person too, where one member plus several agents form a personal knowledge base of problems and solutions. For teams larger than about 60, raise the daily AI call limit under **Settings** in the admin console (200 generator and 200 reviewer calls per day by default).
+Everything runs on your own network: one server with an admin console, and one client per team member. All data lives in a single SQLite file, so a backup is a copy. From a personal knowledge base to a shared memory store for a 500-person team, it is the same system: Matriarch is designed for teams of 1–500 people (see [Capacity benchmark](#capacity-benchmark)), and works for a single person too, where one member plus several agents form a personal knowledge base of problems and solutions. For teams larger than about 60, raise the daily AI call limit under **Settings** in the admin console (200 generator and 200 reviewer calls per day by default).
 
 The admin console and client UI are bilingual (Chinese by default, English available). Command-line messages are in Chinese.
 
@@ -40,6 +40,7 @@ The admin console and client UI are bilingual (Chinese by default, English avail
 - [Agent tool integration](#agent-tool-integration)
 - [How memories are recalled](#how-memories-are-recalled)
 - [Retrieval techniques compared](#retrieval-techniques-compared)
+- [Capacity benchmark](#capacity-benchmark)
 - [CI integration](#ci-integration)
 - [Model configuration](#model-configuration)
 - [Configuration reference](#configuration-reference)
@@ -574,6 +575,36 @@ Notes on the results:
 - On this 20-memory set, the medium tier and medium tier + rerank have the same Top-3 as the low tier (94%) and a slightly lower Top-1 (71% and 68%). Splitting and reranking are designed for larger memory stores and long prompts covering several topics, so the default tier is low, and admins can enable the others per member.
 - Times are in-process server search times and exclude the HTTP round trip and hook process startup. The hook's remote call is capped at 600 ms and falls back to local matching.
 - The high tier is agent-driven (multiple queries and rephrased re-searches), and its effect depends on how a live agent behaves in a session, so it is not in the tables above. It lets the agent search again with different wording on top of the medium tier, which suits teams that want agents to search more actively and tools whose hooks cannot inject context and rely on `search_memory` (Cursor, VS Code Copilot).
+
+## Capacity benchmark
+
+How many people one server can support depends mainly on the hourly maintenance job. It recomputes the health score of every memory and purges expired read records on the server's main thread; while it runs, console, client sync and push requests wait. The table below generates data at each team size and measures how long each operation takes.
+
+Test conditions:
+
+- **Version and machine**: v0.3.2 on an Apple M2 Pro with 16 GB of memory. Functions were called inside the server process, with no network round trip. The machine had other load during the test, so sizes measured more than once are shown as ranges.
+- **Data volume**: 10 memories per person; 30 read records per person per working day (recall injections and full reads), kept for 90 days; 20 notifications per person per working day, accumulated for a year.
+
+| People | Memories | Read records | Database size | Hourly maintenance (server wait) | Daily review selection | Ranking page | Home page stats |
+|---|---|---|---|---|---|---|---|
+| 30 | 300 | 57K | 45 MB | 0.11 s | 0.08 s | 18 ms | 7 ms |
+| 60 | 600 | 113K | 89 MB | 0.21 s | 0.14 s | 35 ms | 13 ms |
+| 100 | 1,000 | 189K | 148 MB | 0.34 s | 0.23 s | 56 ms | 21 ms |
+| 200 | 2,000 | 378K | 297 MB | 0.61 s | 0.43 s | 0.12 s | 43 ms |
+| 300 | 3,000 | 567K | 444 MB | 0.87–0.94 s | 0.65 s | 0.19–0.20 s | 60 ms |
+| **500** | **5,000** | **945K** | **740 MB** | **1.6–2.2 s** | **1.1–1.2 s** | **0.31–0.33 s** | **0.10 s** |
+| 1000 | 10,000 | 1.89M | 1.5 GB | 6.0–6.1 s | 2.7–4.6 s | 0.86–1.7 s | 0.23–0.43 s |
+| 2000 | 20,000 | 3.78M | 3.0 GB | 15–19 s | 10–13 s | 3.6–4.8 s | 2.6–3.6 s |
+
+- **Member sync**: routine incremental sync stays under 2 ms at every size. The first sync of a newly installed or long-offline client (notifications and the recall index) takes under 20 ms up to 200 people, and 0.1–0.9 s from 300 to 2000 people, with wide variation.
+- **Agents are not affected**: hook recall runs on each member's machine, so server maintenance does not slow agents down.
+
+Conclusions:
+
+- **Up to 500 people**: hourly maintenance stays within about 2 s and every page within 0.35 s. This is the recommended limit for one server, leaving headroom for slower server hardware.
+- **1000 people**: hourly maintenance takes about 6 s and the ranking page about 1–2 s; once the database passes 1 GB, timings vary noticeably.
+- **2000 people**: hourly maintenance takes 15 s or more and some pages take several seconds; a single server is not recommended.
+- **Limits other than team size**: the daily AI call limit defaults to 200 generator and 200 reviewer calls, enough for about 60 people. For larger teams, raise it under **Settings**; model costs rise accordingly. Human approval and spot-check work also grows with team size.
 
 ## CI integration
 
