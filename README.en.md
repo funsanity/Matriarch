@@ -726,6 +726,29 @@ systemd older than 240 (e.g. RHEL 8, Ubuntu 18.04) cannot write log files. Use `
 **I don't want the embedding model.**
 Install with `--no-model`, or set `MATRIARCH_EMBED=off`. Without the model, search falls back to keywords only.
 
+**On a private network, which parts need internet access?**
+
+| Part | Internet access | Model access |
+|---|---|---|
+| Member client | Not needed; it only needs to reach your server (port 8741 by default). The client is installed from your server; sync, search and MCP only talk to the server, and hook recall runs on the member's machine | Not needed |
+| Server: generator, reviewer and curator AI | Depends on the provider: Anthropic API and the Claude Code / Codex command lines need access to that service; the OpenAI-compatible API accepts an internal base URL, so you can use a model your team hosts | Needed; set it up under **Models** in the admin console |
+| Server: embedding model (about 23 MB) | Downloaded once at install time. Without internet access, place the model files in `<data dir>/models/Xenova/bge-small-zh-v1.5/` on the server, or install with `--no-model` for keyword search only | Runs locally; no LLM calls |
+
+Without a configured model, automatic distillation and review do not run; admins can still bring in memories with **Import / export**, and members' recall and search keep working.
+
+**Do members need internet access to code with their agents?**
+Agent tools (Claude Code, Codex and others) need access to the model they use. That is a requirement of the agent tool, not of Matriarch. With a cloud model, members' computers need access to the model provider or your company's outbound proxy; with a model hosted on your network, they only need to reach that address (for example, Claude Code can point `ANTHROPIC_BASE_URL` at an internal gateway, and Codex can add a custom model provider in its config; Cursor and Gemini CLI generally depend on their vendors' cloud services). Matriarch does not change an agent's model settings or make it connect anywhere else; it only injects a few memory summaries into the agent's context. A deployment that never leaves your network needs all three: members' agents use an internal model, the server uses an internal model through the OpenAI-compatible API, and the embedding model is placed by hand.
+
+**When a member works on several projects, does recall mix them up?**
+No. The client keeps a separate recall index per project, and an agent working in one project loads only that project's index.
+
+- **Finding the project**: `matriarch install` writes `.matriarch.json` at the repository root. It records only the project code and the server profile name, with no token. When a hook fires, the client looks upward from the agent's working directory for the nearest `.matriarch.json` to determine the project; subdirectories of a monorepo can each bind to a different project, and the nearest one wins. Directories without a binding get no injection.
+- **Local storage**: one index per project at `~/.matriarch/cache/<project>/recall.json` (titles, summaries and triggers only). Full texts that have been read are cached in the same project directory, and personal memories are also kept per project in `~/.matriarch/personal/<project>/`.
+- **Public knowledge base**: sync sends the active memories of the current project plus the public knowledge base, so public entries appear in every project's index while other projects' memories never do. Server-side semantic search uses the same scope; memories from the current project get a 1.1× ranking boost, and public entries are labeled `（公共）` (public).
+- **Permissions**: the server checks the member's access to the project on every sync; nothing is sent for a project the member cannot access.
+
+The public knowledge base is stored once in each project's index. Indexes hold no full texts, so a few hundred public memories take only a few hundred KB.
+
 ## Building from source
 
 Requires [Bun](https://bun.sh) 1.4.5. On macOS, `scripts/setup-bun.sh` installs Bun into `temp/tools/bun/` inside the project without touching your home directory.
