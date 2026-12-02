@@ -708,25 +708,9 @@ Business settings live in the console under **Settings** and take effect immedia
 
 ## Troubleshooting
 
-**macOS says the developer cannot be verified.**
-`install.sh` removes the quarantine flag from the unpacked folder first. If you run the binaries by hand, use `xattr -dr com.apple.quarantine <folder>`.
+### Deployment and network
 
-**The client install waits for a password, or says there is no terminal.**
-Run the install command in an interactive terminal. If there really is none (for example, a remote script), set `MATRIARCH_PASSWORD` first.
-
-**The URL shown to team members has the wrong IP.**
-On machines with several network interfaces the auto-detected LAN IP can be wrong. Enter it during install, or later run `matriarch-server config set publicUrl http://<correct-address>:8741`.
-
-**`/tmp` on a team member's machine does not allow executables.**
-Point `TMPDIR` at an executable directory and run the install command again.
-
-**No service logs on Linux.**
-systemd older than 240 (e.g. RHEL 8, Ubuntu 18.04) cannot write log files. Use `journalctl --user -u matriarch` instead, or drop `--user` for a system-wide install.
-
-**I don't want the embedding model.**
-Install with `--no-model`, or set `MATRIARCH_EMBED=off`. Without the model, search falls back to keywords only.
-
-**On a private network, which parts need internet access?**
+#### 1. On a private network, which parts need internet access?
 
 | Part | Internet access | Model access |
 |---|---|---|
@@ -736,10 +720,24 @@ Install with `--no-model`, or set `MATRIARCH_EMBED=off`. Without the model, sear
 
 Without a configured model, automatic distillation and review do not run; admins can still bring in memories with **Import / export**, and members' recall and search keep working.
 
-**Do members need internet access to code with their agents?**
-Agent tools (Claude Code, Codex and others) need access to the model they use. That is a requirement of the agent tool, not of Matriarch. With a cloud model, members' computers need access to the model provider or your company's outbound proxy; with a model hosted on your network, they only need to reach that address (for example, Claude Code can point `ANTHROPIC_BASE_URL` at an internal gateway, and Codex can add a custom model provider in its config; Cursor and Gemini CLI generally depend on their vendors' cloud services). Matriarch does not change an agent's model settings or make it connect anywhere else; it only injects a few memory summaries into the agent's context. A deployment that never leaves your network needs all three: members' agents use an internal model, the server uses an internal model through the OpenAI-compatible API, and the embedding model is placed by hand.
+#### 2. Do members need internet access to code with their agents?
 
-**When a member works on several projects, does recall mix them up?**
+They need access to the model their agent uses. That is a requirement of the agent tool (Claude Code, Codex and others), not of Matriarch.
+
+- **Cloud models**: members' computers need access to the model provider or your company's outbound proxy.
+- **Models on your network**: members only need to reach that address. For example, Claude Code can point `ANTHROPIC_BASE_URL` at an internal gateway, and Codex can add a custom model provider in its config; Cursor and Gemini CLI generally depend on their vendors' cloud services.
+- **What Matriarch does**: it does not change an agent's model settings or make it connect anywhere else; it only injects a few memory summaries into the agent's context.
+
+A deployment that never leaves your network needs all three: members' agents use an internal model; the server uses an internal model through the OpenAI-compatible API; the embedding model is placed by hand (see question 1).
+
+#### 3. I don't want the embedding model.
+
+Install with `--no-model`, or set `MATRIARCH_EMBED=off`. Without the model, search falls back to keywords only.
+
+### Usage
+
+#### 4. When a member works on several projects, does recall mix them up?
+
 No. The client keeps a separate recall index per project, and an agent working in one project loads only that project's index.
 
 - **Finding the project**: `matriarch install` writes `.matriarch.json` at the repository root. It records only the project code and the server profile name, with no token. When a hook fires, the client looks upward from the agent's working directory for the nearest `.matriarch.json` to determine the project; subdirectories of a monorepo can each bind to a different project, and the nearest one wins. Directories without a binding get no injection.
@@ -748,6 +746,28 @@ No. The client keeps a separate recall index per project, and an agent working i
 - **Permissions**: the server checks the member's access to the project on every sync; nothing is sent for a project the member cannot access.
 
 The public knowledge base is stored once in each project's index. Indexes hold no full texts, so a few hundred public memories take only a few hundred KB.
+
+### Installation and diagnostics
+
+#### 5. macOS says the developer cannot be verified.
+
+`install.sh` removes the quarantine flag from the unpacked folder first. If you run the binaries by hand, use `xattr -dr com.apple.quarantine <folder>`.
+
+#### 6. The client install waits for a password, or says there is no terminal.
+
+Run the install command in an interactive terminal. If there really is none (for example, a remote script), set `MATRIARCH_PASSWORD` first.
+
+#### 7. The URL shown to team members has the wrong IP.
+
+On machines with several network interfaces the auto-detected LAN IP can be wrong. Enter it during install, or later run `matriarch-server config set publicUrl http://<correct-address>:8741`.
+
+#### 8. `/tmp` on a team member's machine does not allow executables.
+
+Point `TMPDIR` at an executable directory and run the install command again.
+
+#### 9. No service logs on Linux.
+
+systemd older than 240 (e.g. RHEL 8, Ubuntu 18.04) cannot write log files. Use `journalctl --user -u matriarch` instead, or drop `--user` for a system-wide install.
 
 ## Building from source
 
