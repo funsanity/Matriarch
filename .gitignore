@@ -36,7 +36,6 @@ docs/
 !.env.example
 *.pem
 *.key
-.claude/settings.local.json
 
 # ---- 日志 ----
 *.log
@@ -46,13 +45,8 @@ npm-debug.log*
 .superpowers/
 .matriarch.json
 
-# ---- 子任务并行用的 git worktree ----
-.claude/worktrees/
-
-# ---- 只在本地维护、不上传：测试、端到端脚本与报告、AI 协作说明 ----
+# ---- 只在本地维护、不上传：测试、端到端脚本与报告 ----
 # Git 里只放构建、运行、部署需要的内容
-AGENTS.md
-CLAUDE.md
 bunfig.toml
 tests/
 apps/*/test/

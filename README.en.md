@@ -706,6 +706,46 @@ Business settings live in the console under **Settings** and take effect immedia
 - **Git mirror** is strictly one-way and only pushes active and expired memories. Anything already pushed remains in Git history even after it is permanently deleted in Matriarch.
 - **Default account**: first start creates `admin` / `7410`. While it is still in use, your avatar in the top-right corner shows a reminder dot and the member is tagged "Default password" on the Members & Roles page. Click your account in the top-right corner to change it.
 
+### Continuous backup (optional: Litestream)
+
+The default backup is to stop the server and copy the data directory. For continuous backup without stopping the server, you can install the open-source tool [Litestream](https://litestream.io) (Apache-2.0) separately. It runs as its own process and keeps copying database changes to a backup location. Matriarch needs no configuration, and the packages do not include Litestream.
+
+- **Versions**: Matriarch v0.3.3 or later and Litestream v0.5 or later. With earlier Matriarch versions, a small share of writes fail while Litestream briefly locks the database.
+- **Backup location**: another disk on the same machine, a shared directory on your network (NFS, SMB), SFTP, or S3-compatible storage (such as a MinIO instance on your network); no internet access needed. See the Litestream documentation for S3 and SFTP settings.
+- **Platforms**: Litestream is available for macOS, Linux and Windows.
+
+**Turning on backup**
+
+1. Download the build for the server's platform from the Litestream [Releases page](https://github.com/benbjohnson/litestream/releases) and unpack the `litestream` binary.
+2. Create `litestream.yml`. The database is `matriarch.sqlite` in the data directory; `matriarch-server status` shows the data directory:
+
+   ```yaml
+   dbs:
+     - path: /srv/matriarch/data/matriarch.sqlite   # server database
+       replica:
+         path: /mnt/backup/matriarch                 # backup directory (local or shared)
+   ```
+
+3. Run `litestream replicate -config litestream.yml`. Register it as a system service so it starts with Matriarch (the Linux archive includes a systemd unit, `etc/litestream.service`).
+
+**Restoring from backup**
+
+1. Stop the server: `matriarch-server stop`.
+2. Move `matriarch.sqlite`, `matriarch.sqlite-wal` and `matriarch.sqlite-shm` out of the data directory.
+3. Restore: `litestream restore -o <data dir>/matriarch.sqlite file:///mnt/backup/matriarch`.
+4. Start the server: `matriarch-server start`.
+
+**Measured** (v0.3.3, Apple M2 Pro, backing up to a local directory; same data assumptions as the [Capacity benchmark](#capacity-benchmark)):
+
+| Size | Database | First full backup time | First full backup size | Restore time |
+|---|---|---|---|---|
+| 100 people | 160 MB | about 4 s | 131 MB | 1.2 s |
+| 500 people | 752 MB | about 9 s | 711 MB | 6.4 s |
+
+- With Litestream running, 3,000 concurrent writes in a row all succeeded. After force-killing the server and deleting the data directory, the restored database passed the integrity check, all 39 tables matched the data before the crash, and the server started and accepted writes normally.
+- While data is being written, changes within the retention period (24 hours by default) take extra space; reserve about twice the database size for backups.
+- Litestream keeps data from being lost and makes recovery fast, but it is not high availability: restoring is a manual step, and nothing fails over to another server automatically.
+
 ## Troubleshooting
 
 ### Deployment and network

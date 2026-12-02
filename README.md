@@ -673,6 +673,46 @@ matriarch check --ci --rules .matriarch/rules.json [--budget 毫秒]   # CI 里�
 - **Git 镜像**严格单向，只推送已生效和已过期的记忆。已推送的内容即使在系统里彻底删除，也还在 Git 历史里。
 - **默认账号**：首次启动内置 `admin` / `7410`。仍在使用默认密码时，右上角头像带提醒点，「成员与角色」页对应成员带「默认密码」标记；点右上角账号即可修改。
 
+### 实时备份（可选：Litestream）
+
+默认的备份方式是停服后复制数据目录。需要不停服的实时备份时，可以另外安装开源工具 [Litestream](https://litestream.io)（Apache-2.0 许可）。它作为独立进程运行，持续把数据库的变更复制到备份位置；Matriarch 不需要任何配置，安装包也不包含 Litestream。
+
+- **版本要求**：Matriarch v0.3.3 及以上、Litestream v0.5 及以上。更早的 Matriarch 版本在 Litestream 运行时，少量写入会因数据库被短暂加锁而失败。
+- **备份位置**：本机另一块磁盘、内网共享目录（NFS、SMB）、SFTP 或 S3 兼容存储（如内网自建的 MinIO），不需要外网。S3 与 SFTP 的配置见 Litestream 文档。
+- **平台**：Litestream 提供 macOS、Linux、Windows 版本。
+
+**开启备份**
+
+1. 从 Litestream 的 [Releases 页面](https://github.com/benbjohnson/litestream/releases)下载服务端所在平台的版本，解压得到 `litestream` 程序。
+2. 创建配置文件 `litestream.yml`。数据库文件是数据目录下的 `matriarch.sqlite`，数据目录可以用 `matriarch-server status` 查看：
+
+   ```yaml
+   dbs:
+     - path: /srv/matriarch/data/matriarch.sqlite   # 服务端数据库
+       replica:
+         path: /mnt/backup/matriarch                 # 备份目录（本机或共享目录）
+   ```
+
+3. 运行 `litestream replicate -config litestream.yml`。建议注册为系统服务，与 Matriarch 一起开机启动（Linux 的压缩包附带 systemd 服务文件 `etc/litestream.service`）。
+
+**从备份恢复**
+
+1. 停止服务端：`matriarch-server stop`。
+2. 把数据目录里原有的 `matriarch.sqlite`、`matriarch.sqlite-wal`、`matriarch.sqlite-shm` 移到别处。
+3. 恢复：`litestream restore -o <数据目录>/matriarch.sqlite file:///mnt/backup/matriarch`。
+4. 启动服务端：`matriarch-server start`。
+
+**实测**（v0.3.3，Apple M2 Pro，备份到本机目录；数据量假设与[容量实测](#容量实测)相同）：
+
+| 规模 | 数据库 | 首次完整备份耗时 | 首次完整备份占用 | 恢复耗时 |
+|---|---|---|---|---|
+| 100 人 | 160 MB | 约 4 秒 | 131 MB | 1.2 秒 |
+| 500 人 | 752 MB | 约 9 秒 | 711 MB | 6.4 秒 |
+
+- Litestream 运行期间连续 3,000 次并发写入全部成功。强制结束服务端并删除数据目录后，从备份恢复的数据库通过完整性检查，39 张表的数据与恢复前完全一致，服务端可正常启动和写入。
+- 有写入时，保留期内（默认 24 小时）的增量会额外占用空间，建议按数据库大小的 2 倍预留备份空间。
+- Litestream 保证数据不丢失、能快速恢复，但不是高可用：恢复需要人工执行，不会自动切换到另一台服务器。
+
 ## 常见问题
 
 ### 部署与网络

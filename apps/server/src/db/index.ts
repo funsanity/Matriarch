@@ -21,6 +21,11 @@ export function nowIso(now: Date = new Date()): string {
 /** 打开数据库并执行迁移；开启 WAL 与外键。 */
 export function openDb(path: string | ':memory:'): Database {
   const db = new Database(path, { create: true, strict: false });
+  // 外部进程（如 Litestream 备份）会短暂加锁：等待最多 5 秒再报 SQLITE_BUSY，而不是立即失败
+  db.run('pragma busy_timeout = 5000');
+  // 事务一律 BEGIN IMMEDIATE：先读后写的延迟事务在外部进程中途写入后会直接报 SQLITE_BUSY（不走等待）
+  const deferredTx = db.transaction.bind(db);
+  db.transaction = ((fn: (...args: any[]) => any) => deferredTx(fn).immediate) as typeof db.transaction;
   db.run('pragma journal_mode = WAL');
   db.run('pragma foreign_keys = ON');
   db.run('create table if not exists schema_version (version integer not null)');
